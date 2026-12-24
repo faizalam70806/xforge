@@ -162,16 +162,27 @@ export function randomTables(): string {
 }
 
 /** The queries whose results differ. */
+/** Queries in one script. */
+const SHARED = 25;
+
 export function compareWithSqlite(queries: { sql: string; lite: string }[]): string[] {
   const tables = randomTables();
   const lite = new DatabaseSync(':memory:');
   lite.exec(tables);
   const wrong: string[] = [];
-  for (const { sql, lite: other } of queries) {
-    const expected = lite.prepare(other).all().map((row) => Object.values(row).map((v) => (v === null ? null : String(v))));
-    const { rows, errors } = runSql(`${tables}\n${sql}`);
+  const expect = ({ lite: other }: { lite: string }): string => JSON.stringify(lite.prepare(other).all().map((row) => Object.values(row).map((v) => (v === null ? null : String(v)))));
+  const alone = (query: { sql: string; lite: string }): void => {
+    const expected = expect(query);
+    const { rows, errors } = runSql(`${tables}\n${query.sql}`);
     const got = errors.length ? errors.join('; ') : JSON.stringify(rows[0]);
-    if (got !== JSON.stringify(expected)) wrong.push(`${sql}\n  here:   ${got.slice(0, 300)}\n  sqlite: ${JSON.stringify(expected).slice(0, 300)}`);
+    if (got !== expected) wrong.push(`${query.sql}\n  here:   ${got.slice(0, 300)}\n  sqlite: ${expected.slice(0, 300)}`);
+  };
+  // To make the tables takes longer than a query, and a SELECT changes nothing. So many queries share a script.
+  // When anything in it is not as expected, each of them runs again by itself.
+  for (let i = 0; i < queries.length; i += SHARED) {
+    const some = queries.slice(i, i + SHARED);
+    const { rows, errors } = runSql([tables, ...some.map((q) => `${q.sql};`)].join('\n'));
+    if (errors.length || rows.length !== some.length || some.some((q, n) => JSON.stringify(rows[n]) !== expect(q))) some.forEach(alone);
   }
   return wrong;
 }

@@ -1,7 +1,8 @@
 // npm run compatibility            runs all tests and writes COMPATIBILITY.md
 // npm run compatibility -- check   only looks whether the file is up to date. CI does this on every push.
 
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -88,15 +89,18 @@ const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n ==
 const code = (names: string[]): string => (names.length ? names.map((n) => `\`${n}\``).join(', ') : 'none');
 
 /** Runs the other tests in a process of their own, and collects what they used. */
-function usedByOwnTests(): Set<string> {
+async function usedByOwnTests(): Promise<Set<string>> {
   const folder = mkdtempSync(join(tmpdir(), 'xpp-'));
   const file = join(folder, 'used.txt');
   const tests = readdirSync(join(root, 'tests')).filter((n) => n.endsWith('.test.ts') && n !== 'conformance.test.ts').map((n) => `tests/${n}`);
-  const result = spawnSync(process.execPath, ['--import', './tests/used.ts', '--test', ...tests], { cwd: root, encoding: 'utf8', env: { ...process.env, XPP_USED: file } });
+  const tested = spawn(process.execPath, ['--import', './tests/used.ts', '--test', ...tests], { cwd: root, env: { ...process.env, XPP_USED: file } });
+  let output = '';
+  for (const stream of [tested.stdout, tested.stderr]) stream.setEncoding('utf8').on('data', (text) => (output += text));
+  const [status] = (await once(tested, 'close')) as [number | null];
   const used = new Set(existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []);
   rmSync(folder, { recursive: true });
-  if (result.status !== 0) {
-    console.error(result.stdout);
+  if (status !== 0) {
+    console.error(output);
     throw new Error('Some tests fail, so there is nothing to write about.');
   }
   return used;
@@ -110,7 +114,8 @@ const refusals = NOT_SUPPORTED.map(([name, snippet]) => {
   return `| ${name} | \`${snippet}\` | ${message} |`;
 });
 
-const own = usedByOwnTests();
+// The tests run in processes of their own, at the same time as the cases below.
+const testing = usedByOwnTests();
 const used = trackUse();
 const real = new Set<string>();
 const passed: Case[] = [];
@@ -132,6 +137,7 @@ for (const c of cases) {
   if (c.expected === undefined) refused++;
   else for (const name of used) real.add(name);
 }
+const own = await testing;
 
 /** The checker and the VM do these two without their function. The tests are in docs.test.ts. */
 const ELSEWHERE = ['literalStr', 'DictClass.callStatic'];
