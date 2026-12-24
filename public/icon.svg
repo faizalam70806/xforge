@@ -1,5 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="6" fill="#17694e"/>
-  <path d="M5 9l8.5 14M13.5 9L5 23" stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"/>
-  <path d="M17 16h5M19.500 13.500v5M24 16h5M26.500 13.500v5" stroke="#ffc9d0" stroke-width="2.200" stroke-linecap="round" fill="none"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>XFORGE++</title>
+  <rect width="64" height="64" rx="14" fill="#401112"/>
+  <g transform="translate(5.8 5) scale(.83)">
+  <path fill="#fafafa" d="M2 29.500H20V25.500H61V33C52 34 45.500 37.500 45.500 43C45.500 46.500 47.500 48.800 52.500 49.800V57.500H18V49.800C23 48.800 26 46.500 26 43C26 39.800 23.500 38.200 18.500 37.500C10 36.300 4.500 34 2 29.500Z"/>
+  <path fill="#ffd68b" d="M28.7 6.5H34.3V11.7H39.5V17.3H34.3V22.5H28.7V17.3H23.5V11.7H28.7ZM47.7 1.5H53.3V6.7H58.5V12.3H53.3V17.5H47.7V12.3H42.5V6.7H47.7Z"/>
+  </g>
 </svg>

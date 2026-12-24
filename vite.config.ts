@@ -21,7 +21,7 @@ const contentSecurityPolicy: Plugin = {
 };
 
 export default defineConfig({
-  base: '/xpp-playground/',
+  base: '/xforge/',
   plugins: [contentSecurityPolicy],
   worker: { format: 'es' },
   build: { target: 'es2023', chunkSizeWarningLimit: 5000 },

@@ -22,6 +22,7 @@ const ICONS = {
   class: 'M2 4l5 8 M7 4l-5 8 M9 8h5 M11.5 5.5v5',
   enum: 'M2.6 4h.01 M5.8 4H14 M2.6 8h.01 M5.8 8H14 M2.6 12h.01 M5.8 12H11',
   table: 'M2 3.2h12v9.6H2z M2 6.4h12 M6.4 6.4v6.4 M2 9.6h12',
+  sql: 'M8 2.4c3 0 5 .8 5 1.9s-2 1.9-5 1.9s-5-.8-5-1.9s2-1.9 5-1.9z M3 4.3v7.4c0 1.1 2 1.9 5 1.9s5-.8 5-1.9V4.3 M3 8c0 1.1 2 1.9 5 1.9s5-.8 5-1.9',
   book: 'M8 4.2C6.4 3 4.4 2.8 2 3v9.4c2.4-.2 4.4 0 6 1.2c1.6-1.2 3.6-1.4 6-1.2V3c-2.4-.2-4.4 0-6 1.2z M8 4.2v9.4',
   play: 'M4.5 2.8v10.4l8.3-5.2z',
   stop: 'M4 4h8v8H4z',
@@ -30,12 +31,20 @@ const ICONS = {
   close: 'M4 4l8 8 M12 4l-8 8',
   search: 'M7 2.8a4.2 4.2 0 1 0 0 8.4a4.2 4.2 0 0 0 0-8.4 M10.2 10.2l3.3 3.3',
   chevron: 'M6 3.8l4.2 4.2L6 12.2',
+  flame: 'M8.2 1.6c.5 2.7 4 4.100 4 7.700a4.200 4.200 0 0 1-8.400 0c0-1.700.9-2.800 1.800-3.500.1 1.100.6 1.700 1.200 1.900C6.500 5.500 6.900 3.300 8.200 1.600z',
   sun: 'M8 5.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6 M8 1.3v1.4 M8 13.3v1.4 M1.3 8h1.4 M13.3 8h1.4 M3.3 3.3l1 1 M11.7 11.7l1 1 M12.7 3.3l-1 1 M4.3 11.7l-1 1',
   moon: 'M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z',
   info: 'M8 2a6 6 0 1 0 0 12a6 6 0 0 0 0-12 M8 7.4v3.4 M8 5.1h.01',
   warning: 'M8 2.4L14.2 13H1.8z M8 6.4v3.2 M8 11.3h.01',
   error: 'M8 2a6 6 0 1 0 0 12a6 6 0 0 0 0-12 M5.9 5.9l4.2 4.2 M10.1 5.9l-4.2 4.2',
   files: 'M2 3.5h12 M2 8h12 M2 12.5h12',
+  drive: 'M1.8 9.4h12.4v3.8H1.8z M1.8 9.4L3.9 3h8.2l2.1 6.4 M11.6 11.3h.01 M4.2 11.3h3',
+  unplugged: 'M1.8 9.4h12.4v3.8H1.8z M4.6 7l2.2-2.2 M6.8 7L4.6 4.8 M9.6 5.9h3 M11.6 11.3h.01',
+  download: 'M8 2.4v7.4 M4.8 6.8L8 10l3.2-3.2 M2.6 13.2h10.8',
+  wand: 'M2.6 13.4l7.2-7.2 M8.2 4.6l3.2 3.2 M12.4 1.8v2.4 M11.2 3h2.4 M13.6 9.6v2 M12.6 10.6h2 M5 2.4v2 M4 3.4h2',
+  build: 'M8 1.9l5.4 3v6.2L8 14.1l-5.4-3V4.9z M2.8 5L8 7.9L13.2 5 M8 7.9v6',
+  check: 'M3 8.6l3.3 3.3L13 4.8',
+  upload: 'M8 10V2.6 M4.8 5.6L8 2.4l3.2 3.2 M2.6 13.2h10.8',
 } as const;
 
 export type IconName = keyof typeof ICONS;
@@ -53,6 +62,37 @@ export function icon(name: IconName): SVGSVGElement {
 
 export function iconButton(name: IconName, label: string, onclick: (e: MouseEvent) => void, className = ''): HTMLButtonElement {
   return h('button', { type: 'button', class: `icon-button ${className}`.trim(), 'aria-label': label, title: label, onclick }, icon(name));
+}
+
+/** Shows on the screen that a key of the keyboard has pressed this one. */
+export function press(button: HTMLElement): void {
+  button.classList.add('down');
+  setTimeout(() => button.classList.remove('down'), 110);
+}
+
+/** A phone answers a key with a short tap. */
+export function addTaps(): void {
+  addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch' && (e.target as Element).closest?.('.key:not(:disabled), .themes label, .choice button, .panel-tabs button')) tap(8);
+  }, { passive: true });
+}
+
+export const tap = (pattern: number | number[]): void => void navigator.vibrate?.(pattern);
+
+const plates = new Map<string, { left: number; width: number }>();
+
+/** Moves the plate behind a row of choices to the chosen one, from where it was the last time. */
+export function slidePlate(chosen: HTMLElement, key: string): void {
+  const row = chosen.parentElement;
+  if (!row?.isConnected || !chosen.offsetWidth) return;
+  let plate = row.querySelector<HTMLElement>(':scope > .plate');
+  if (!plate) row.prepend((plate = h('span', { class: 'plate', 'aria-hidden': 'true' })));
+  const [left, width] = [chosen.offsetLeft, chosen.offsetWidth];
+  const before = plates.get(key);
+  plates.set(key, { left, width });
+  Object.assign(plate.style, { translate: `${left}px 0`, width: `${width}px` });
+  if (!before || (before.left === left && before.width === width) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  plate.animate([{ translate: `${before.left}px 0`, width: `${before.width}px` }, { translate: `${left}px 0`, width: `${width}px` }], { duration: 280, easing: 'cubic-bezier(.3,1.35,.5,1)' });
 }
 
 /** A strip between two areas that can be dragged, or moved with the arrow keys. */

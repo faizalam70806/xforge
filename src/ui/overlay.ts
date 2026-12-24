@@ -53,6 +53,8 @@ export function showMenu(entries: MenuEntry[], x: number, y: number): void {
   const { width, height } = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(4, Math.min(x, innerWidth - width - 4))}px`;
   menu.style.top = `${Math.max(4, Math.min(y, innerHeight - height - 4))}px`;
+  // It opens out of the place somebody has clicked.
+  menu.style.setProperty('--from', `${x + width > innerWidth - 4 ? '100%' : '0'} ${y + height > innerHeight - 4 ? '100%' : '0'}`);
   buttons.find((b) => !b.disabled)?.focus();
 }
 
@@ -97,7 +99,7 @@ export function choosePlace(title: string, places: { id: string; label: string }
         { method: 'dialog' },
         h('h2', {}, title),
         select,
-        h('div', { class: 'dialog-buttons' }, h('button', { value: '' }, 'Cancel'), h('button', { value: 'ok', class: 'primary' }, confirm)),
+        h('div', { class: 'dialog-buttons' }, h('button', { value: '', class: 'key' }, 'Cancel'), h('button', { value: 'ok', class: 'key strong' }, confirm)),
       ),
     );
     select.addEventListener('dblclick', () => dialog.close('ok'));

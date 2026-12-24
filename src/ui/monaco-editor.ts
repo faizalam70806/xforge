@@ -3,14 +3,133 @@ import 'monaco-editor/features/register.all.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 
 import type { Suggestion } from '../engine/complete.ts';
-import type { Diagnostic } from '../engine/source.ts';
+import { lineStarts, positionAt, type Diagnostic, type Fix } from '../engine/source.ts';
+import { SQL_KEYWORDS, SQL_TYPES } from '../engine/sql/words.ts';
 import { ALL_KEYWORDS, PRIMITIVE_TYPES } from '../engine/words.ts';
 import { h } from './dom.ts';
-import type { CodeEditor, EditorEvents } from './editor.ts';
+import type { CodeEditor, EditorEvents, ShowOptions } from './editor.ts';
+import type { Theme } from './view-state.ts';
 
 (globalThis as { MonacoEnvironment?: monaco.Environment }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
 const LANGUAGE = 'xpp';
+const SQL = 'tsql';
+
+/** The rest of a text such as "Makes the car faster. <b>" is no markdown. */
+const plain = (text: string): string => text.replace(/[\\`*_{}[\]()#+\-!<>|~]/g, '\\$&');
+const codeBlock = (code: string): string => `\`\`\`${LANGUAGE}\n${code}\n\`\`\``;
+
+/** Files that "go to definition" can lead to. Monaco wants a text for each of them, the page opens the real file. */
+const TARGET = 'xpp-target';
+
+/** Hover, help with parameters, go to definition, marks, renaming, quick fixes and formatting. */
+function registerHelp(events: EditorEvents, idOf: (model: monaco.editor.ITextModel) => string | undefined, errorsOf: (id: string) => Diagnostic[]): void {
+  const { languages } = monaco;
+  const spot = (model: monaco.editor.ITextModel, position: monaco.Position): [string, number] | undefined => {
+    const id = idOf(model);
+    return id === undefined ? undefined : [id, model.getOffsetAt(position)];
+  };
+  const rangeOf = (model: monaco.editor.ITextModel, start: number, end: number): monaco.Range => monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end));
+
+  languages.registerHoverProvider(LANGUAGE, {
+    async provideHover(model, position) {
+      const at = spot(model, position);
+      const hint = at && (await events.hint(...at));
+      if (!hint || model.isDisposed()) return null;
+      const contents = [codeBlock(hint.title), hint.help && plain(hint.help), hint.example && codeBlock(hint.example)];
+      return { range: rangeOf(model, hint.start, hint.end), contents: contents.filter((c) => c !== undefined && c !== '').map((value) => ({ value: value as string })) };
+    },
+  });
+
+  languages.registerSignatureHelpProvider(LANGUAGE, {
+    signatureHelpTriggerCharacters: ['(', ','],
+    signatureHelpRetriggerCharacters: [')'],
+    async provideSignatureHelp(model, position) {
+      const at = spot(model, position);
+      const call = at && (await events.call(...at));
+      if (!call) return null;
+      const parameters = call.params.map((p): monaco.languages.ParameterInformation => ({ label: [p.from, p.to], documentation: p.help }));
+      return { value: { signatures: [{ label: call.title, documentation: call.help, parameters }], activeSignature: 0, activeParameter: call.active }, dispose() {} };
+    },
+  });
+
+  const targets = new Map<string, monaco.editor.ITextModel>();
+  languages.registerDefinitionProvider(LANGUAGE, {
+    async provideDefinition(model, position) {
+      const at = spot(model, position);
+      const place = at && (await events.hint(...at))?.place;
+      const text = place && events.textOf(place.file);
+      if (!place || text === undefined) return null;
+      let target = targets.get(place.file);
+      if (!target) targets.set(place.file, (target = monaco.editor.createModel(text, 'plaintext', monaco.Uri.from({ scheme: TARGET, path: `/${place.file}` }))));
+      else if (target.getValue() !== text) target.setValue(text);
+      return { uri: target.uri, range: rangeOf(target, place.start, place.end) };
+    },
+  });
+  monaco.editor.registerEditorOpener({
+    openCodeEditor(_source, resource, where) {
+      if (resource.scheme !== TARGET) return false;
+      const { line, col } = !where ? { line: 1, col: 1 } : 'lineNumber' in where ? { line: where.lineNumber, col: where.column } : { line: where.startLineNumber, col: where.startColumn };
+      events.goTo(resource.path.slice(1), line, col);
+      return true;
+    },
+  });
+
+  languages.registerDocumentHighlightProvider(LANGUAGE, {
+    async provideDocumentHighlights(model, position) {
+      const at = spot(model, position);
+      const places = at ? await events.same(...at) : [];
+      return model.isDisposed() ? [] : places.map((p) => ({ range: rangeOf(model, p.start, p.end), kind: languages.DocumentHighlightKind.Text }));
+    },
+  });
+
+  languages.registerRenameProvider(LANGUAGE, {
+    async resolveRenameLocation(model, position) {
+      const at = spot(model, position);
+      const place = at && (await events.hint(...at));
+      const nowhere = { range: new monaco.Range(1, 1, 1, 1), text: '', rejectReason: 'Only names that your code declares can change.' };
+      if (!place?.place) return nowhere;
+      return { range: rangeOf(model, place.start, place.end), text: model.getValue().slice(place.start, place.end) };
+    },
+    async provideRenameEdits(model, position, to) {
+      const at = spot(model, position);
+      // The page changes the files itself, because most of them are not open here.
+      const rejectReason = at && (await events.rename(...at, to));
+      return rejectReason ? { edits: [], rejectReason } : { edits: [] };
+    },
+  });
+
+  languages.registerCodeActionProvider(LANGUAGE, {
+    provideCodeActions(model, range) {
+      const id = idOf(model);
+      const near = id === undefined ? [] : errorsOf(id).filter((d) => d.fixes && d.line <= range.endLineNumber && range.startLineNumber <= d.endLine);
+      const actions = near.flatMap((d) =>
+        d.fixes!.map((fix): monaco.languages.CodeAction => ({
+          title: fix.title, kind: 'quickfix', isPreferred: true,
+          diagnostics: [markerOf(d)],
+          edit: { edits: fix.edits.map((e) => ({ resource: model.uri, versionId: undefined, textEdit: { range: rangeOf(model, e.start, e.end), text: e.text } })) },
+        })),
+      );
+      return { actions, dispose() {} };
+    },
+  });
+
+  languages.registerDocumentFormattingEditProvider(LANGUAGE, {
+    async provideDocumentFormattingEdits(model) {
+      const before = model.getValue();
+      const after = await events.format(before);
+      if (after === undefined || model.isDisposed() || model.getValue() !== before) return [];
+      const [old, lines] = [before.split('\n'), after.split('\n')];
+      return lines.flatMap((text, i) => (text === old[i] ? [] : { range: new monaco.Range(i + 1, 1, i + 1, old[i].length + 1), text }));
+    },
+  });
+}
+
+const markerOf = (d: Diagnostic): monaco.editor.IMarkerData => ({
+  message: d.message,
+  severity: d.code === 'unsupported' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Error,
+  startLineNumber: d.line, startColumn: d.col, endLineNumber: d.endLine, endColumn: d.endCol,
+});
 
 function registerLanguage(suggest: (model: monaco.editor.ITextModel, offset: number) => Promise<Suggestion[]>): void {
   monaco.languages.register({ id: LANGUAGE });
@@ -33,6 +152,8 @@ function registerLanguage(suggest: (model: monaco.editor.ITextModel, offset: num
     ignoreCase: true,
     keywords: ALL_KEYWORDS.filter((w) => !PRIMITIVE_TYPES.includes(w) || w === 'void'),
     types: PRIMITIVE_TYPES.filter((t) => t !== 'void'),
+    // Many programs have a variable with such a name.
+    aggregates: ['count', 'sum', 'avg', 'minof', 'maxof'],
     tokenizer: {
       root: [
         [/\/\/.*$/, 'comment'],
@@ -44,7 +165,7 @@ function registerLanguage(suggest: (model: monaco.editor.ITextModel, offset: num
         [/["'].*$/, 'string.open'],
         [/[a-z_]\w*(?=\s*::)/, { cases: { '@types': 'type', '@default': 'type.class' } }],
         [/[a-z_]\w*(?=\s*\()/, { cases: { '@keywords': 'keyword', '@types': 'type', '@default': 'function' } }],
-        [/[a-z_]\w*/, { cases: { '@keywords': 'keyword', '@types': 'type', '@default': 'identifier' } }],
+        [/[a-z_]\w*/, { cases: { '@aggregates': 'identifier', '@keywords': 'keyword', '@types': 'type', '@default': 'identifier' } }],
         [/\d{4}-\d\d?-\d\d?T[\d:]+|\d\d?\\\d\d?\\\d{4}/, 'number'],
         [/0x[\da-f]+|\d+(\.\d+(e[+-]?\d+)?)?u?/, 'number'],
       ],
@@ -52,6 +173,48 @@ function registerLanguage(suggest: (model: monaco.editor.ITextModel, offset: num
         [/[^*]+/, 'comment'],
         [/\*\//, 'comment', '@pop'],
         [/\*/, 'comment'],
+      ],
+    },
+  });
+
+  monaco.languages.register({ id: SQL });
+  monaco.languages.setLanguageConfiguration(SQL, {
+    // @name and #name are one word.
+    wordPattern: /[@#]{0,2}[\p{L}_][\p{L}\p{N}_@#$]*|\d+(\.\d+)?/u,
+    comments: { lineComment: '--', blockComment: ['/*', '*/'] },
+    brackets: [['(', ')']],
+    autoClosingPairs: [
+      { open: '(', close: ')' },
+      { open: "'", close: "'", notIn: ['string', 'comment'] },
+    ],
+    indentationRules: { increaseIndentPattern: /^\s*(BEGIN|BEGIN\s+(TRY|CATCH))\s*$|\([^)]*$/i, decreaseIndentPattern: /^\s*(END\b|\))/i },
+  });
+  monaco.languages.setMonarchTokensProvider(SQL, {
+    ignoreCase: true,
+    keywords: [...SQL_KEYWORDS, 'GO', 'PROC', 'TRAN', 'NOCOUNT', 'OFF', 'OPTION', 'MAXRECURSION', 'APPLY', 'EXECUTE', 'RAISERROR'],
+    types: SQL_TYPES,
+    tokenizer: {
+      root: [
+        [/--.*$/, 'comment'],
+        [/\/\*/, 'comment', '@comment'],
+        [/N?'/, 'string', '@string'],
+        [/\[[^\]]*\]|"[^"]*"/, 'identifier'],
+        [/@@\w+/, 'function'],
+        [/[@#]+\w+/, 'macro'],
+        [/[a-z_]\w*(?=\s*\()/, { cases: { '@types': 'type', 'left|right|convert|coalesce|nullif': 'function', '@keywords': 'keyword', '@default': 'function' } }],
+        [/[a-z_]\w*/, { cases: { '@keywords': 'keyword', '@types': 'type', '@default': 'identifier' } }],
+        [/\d+(\.\d+)?(e[+-]?\d+)?/, 'number'],
+      ],
+      comment: [
+        [/[^*]+/, 'comment'],
+        [/\*\//, 'comment', '@pop'],
+        [/\*/, 'comment'],
+      ],
+      // A text can go over several lines. Two quotes in a row are one.
+      string: [
+        [/[^']+/, 'string'],
+        [/''/, 'string'],
+        [/'/, 'string', '@pop'],
       ],
     },
   });
@@ -66,30 +229,37 @@ function registerLanguage(suggest: (model: monaco.editor.ITextModel, offset: num
     value: monaco.languages.CompletionItemKind.EnumMember,
     macro: monaco.languages.CompletionItemKind.Constant,
     keyword: monaco.languages.CompletionItemKind.Keyword,
+    snippet: monaco.languages.CompletionItemKind.Snippet,
   };
   // Variables of the code come before the words everybody has.
-  const ORDER: Record<Suggestion['kind'], string> = { variable: '0', value: '0', macro: '0', field: '1', method: '1', function: '2', class: '3', enum: '3', keyword: '4' };
+  const { InsertAsSnippet } = monaco.languages.CompletionItemInsertTextRule;
+  const ORDER: Record<Suggestion['kind'], string> = { variable: '0', value: '0', macro: '0', field: '1', method: '1', function: '2', class: '3', enum: '3', keyword: '4', snippet: '4' };
 
-  monaco.languages.registerCompletionItemProvider(LANGUAGE, {
-    triggerCharacters: [':', '.', '#'],
+  monaco.languages.registerCompletionItemProvider([LANGUAGE, SQL], {
+    triggerCharacters: [':', '.', '#', '@'],
     async provideCompletionItems(model, position, context) {
       const before = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
       if (context.triggerCharacter === ':' && !before.endsWith('::')) return { suggestions: [] };
+      const isSql = model.getLanguageId() === SQL;
       const word = model.getWordUntilPosition(position);
       const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
       const items = await suggest(model, model.getOffsetAt(position));
       const open = model.getLineContent(position.lineNumber).charAt(position.column - 1) === '(';
+      // A piece of code replaces the bare word with the same name.
+      const snippets = new Set(items.filter((s) => s.kind === 'snippet').map((s) => s.label));
       return {
-        suggestions: items.map((item) => {
-          const callable = (item.kind === 'function' || item.kind === 'method') && !open;
+        suggestions: items.filter((item) => item.kind !== 'keyword' || !snippets.has(item.label)).map((item) => {
+          const callable = (item.kind === 'function' || item.kind === 'method') && !open && !/^@@|^CURRENT_/.test(item.label) && !(isSql && item.detail === 'procedure');
           return {
             label: item.label,
             kind: KINDS[item.kind],
             detail: item.detail || undefined,
-            documentation: item.help,
+            documentation: item.insert ? { value: codeBlock(item.insert.replace(/\$\{\d+:([^}]*)\}/g, '$1').replace(/\$\d+/g, '')) } : item.help,
             sortText: ORDER[item.kind] + item.label.toLowerCase(),
-            insertText: callable ? `${item.label}($0)` : item.label,
-            insertTextRules: callable ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet : undefined,
+            insertText: item.insert ?? (callable ? `${item.label}($0)` : item.label),
+            insertTextRules: callable || item.insert ? InsertAsSnippet : undefined,
+            // The help with the parameters opens together with the brackets.
+            command: callable && !isSql ? { id: 'editor.action.triggerParameterHints', title: '' } : undefined,
             range,
           };
         }),
@@ -105,7 +275,7 @@ function defineTheme(name: string, base: 'vs' | 'vs-dark', c: Record<string, str
     rules: [
       { token: '', foreground: c.ink },
       { token: 'comment', foreground: c.comment, fontStyle: 'italic' },
-      { token: 'keyword', foreground: c.keyword, fontStyle: 'bold' },
+      { token: 'keyword', foreground: c.keyword },
       { token: 'type', foreground: c.type },
       { token: 'function', foreground: c.function },
       { token: 'string', foreground: c.string },
@@ -132,19 +302,44 @@ function defineTheme(name: string, base: 'vs' | 'vs-dark', c: Record<string, str
       'editorError.foreground': `#${c.error}`,
       'editorWarning.foreground': `#${c.warning}`,
       'editorOverviewRuler.border': '#00000000',
+      'editorOverviewRuler.errorForeground': `#${c.error}b0`,
+      'editorOverviewRuler.warningForeground': `#${c.warning}b0`,
       'scrollbar.shadow': '#00000000',
+      'list.hoverBackground': `#${c.hover}`,
+      'editorHoverWidget.background': `#${c.raised}`,
+      'editorHoverWidget.border': `#${c.rule}`,
+      'editor.wordHighlightTextBackground': `#${c.selection}99`,
+      'editor.wordHighlightBackground': `#${c.selection}99`,
+      'editorBracketMatch.background': `#${c.selection}`,
+      'editorBracketMatch.border': '#00000000',
+      'editorIndentGuide.activeBackground1': `#${c.faint}`,
+      'editorCursor.foreground': `#${c.keyword}`,
+      'editorLightBulb.foreground': `#${c.warning}`,
+      'editorLightBulbAutoFix.foreground': `#${c.warning}`,
+      'menu.background': `#${c.raised}`,
+      'menu.foreground': `#${c.ink}`,
+      'menu.selectionBackground': `#${c.selection}`,
+      'menu.selectionForeground': `#${c.ink}`,
+      'menu.separatorBackground': `#${c.rule}`,
+      'widget.shadow': '#00000033',
+      'textCodeBlock.background': `#${c.hover}`,
       focusBorder: `#${c.keyword}`,
     },
   });
 }
 
+// The surfaces are those of the page (style.css).
 defineTheme('xpp-light', 'vs', {
-  surface: 'ffffff', raised: 'ffffff', ink: '1d2b27', faint: '8a9a94', line: 'f3f7f4', rule: 'd5dfd9', selection: 'cfe6db',
-  comment: '5f7069', keyword: '17694e', type: '80560a', function: '29518a', string: 'a03049', number: '29518a', error: 'c23a50', warning: 'a86b00',
+  surface: 'ffffff', raised: 'ffffff', ink: '151a24', faint: '6f7f95', line: 'f1f6fd', rule: 'd8e1ed', selection: 'c9e0fb', hover: 'e9f2fd',
+  comment: '55657a', keyword: '2257b5', type: '7440b4', function: '0a7466', string: 'a8390f', number: '9c1f63', error: 'b3202f', warning: '7f5200',
 });
 defineTheme('xpp-dark', 'vs-dark', {
-  surface: '1b2624', raised: '22302d', ink: 'dbe6e1', faint: '6b7f78', line: '20302b', rule: '30413c', selection: '2f5548',
-  comment: '8ca39a', keyword: '6fcfa8', type: 'e0bd72', function: '9dc0ee', string: 'f2a3ae', number: '9dc0ee', error: 'f08090', warning: 'e2b25c',
+  surface: '1c171d', raised: '262127', ink: 'd3d3d3', faint: '7f7782', line: '282229', rule: '3f3741', selection: '29466c', hover: '302931',
+  comment: '97919d', keyword: '5fff9f', type: 'ffa38f', function: 'ff96fd', string: '77c2ff', number: '9ca2ff', error: 'ef9a94', warning: 'd7cf8b',
+});
+defineTheme('xpp-red', 'vs-dark', {
+  surface: '241214', raised: '2b1618', ink: 'efe5e3', faint: '8f7270', line: '2f191b', rule: '4c2c2e', selection: '5e3337', hover: '3a2022',
+  comment: 'a68c89', keyword: 'e2938f', type: 'dba0bd', function: 'e3b487', string: 'a4bcd4', number: 'b0b4e6', error: 'f6ab9b', warning: 'e9c68f',
 });
 
 export class MonacoEditor implements CodeEditor {
@@ -153,16 +348,20 @@ export class MonacoEditor implements CodeEditor {
   private readonly models = new Map<string, monaco.editor.ITextModel>();
   private readonly views = new Map<string, monaco.editor.ICodeEditorViewState | null>();
   private readonly events: EditorEvents;
+  /** The errors of each text, as long as nobody has changed it since the check. */
+  private readonly errors = new Map<string, Diagnostic[]>();
   private id = '';
   /** True while a text from outside goes in, which is not typing. */
   private silent = false;
 
   constructor(events: EditorEvents) {
     this.events = events;
+    const idOf = (model: monaco.editor.ITextModel): string | undefined => [...this.models].find(([, m]) => m === model)?.[0];
     registerLanguage((model, offset) => {
-      const id = [...this.models].find(([, m]) => m === model)?.[0];
+      const id = idOf(model);
       return id ? events.suggest(id, offset) : Promise.resolve([]);
     });
+    registerHelp(events, idOf, (id) => this.errors.get(id) ?? []);
     this.editor = monaco.editor.create(this.element, {
       model: null,
       automaticLayout: true,
@@ -181,6 +380,13 @@ export class MonacoEditor implements CodeEditor {
       hideCursorInOverviewRuler: true,
       ariaLabel: 'Code',
       quickSuggestions: { other: true, comments: false, strings: false },
+      cursorSmoothCaretAnimation: 'on',
+      cursorBlinking: 'smooth',
+      smoothScrolling: true,
+      roundedSelection: true,
+      hover: { delay: 350, above: false },
+      lightbulb: { enabled: monaco.editor.ShowLightbulbIconMode.OnCode },
+      suggest: { localityBonus: true },
     });
     this.editor.onDidChangeCursorPosition(({ position }) => events.cursor(position.lineNumber, position.column));
     // A click in the moment a file opens can miss the text, which is drawn a little later.
@@ -190,10 +396,10 @@ export class MonacoEditor implements CodeEditor {
     void document.fonts.ready.then(() => monaco.editor.remeasureFonts());
   }
 
-  private model(id: string, text: string): monaco.editor.ITextModel {
+  private model(id: string, text: string, isSql: boolean): monaco.editor.ITextModel {
     let model = this.models.get(id);
     if (!model) {
-      model = monaco.editor.createModel(text, LANGUAGE, monaco.Uri.parse(`xpp:///${id}`));
+      model = monaco.editor.createModel(text, isSql ? SQL : LANGUAGE, monaco.Uri.from({ scheme: 'xpp', path: `/${id}` }));
       model.setEOL(monaco.editor.EndOfLineSequence.LF);
       model.updateOptions({
         tabSize: 4,
@@ -202,6 +408,7 @@ export class MonacoEditor implements CodeEditor {
       });
       const created = model;
       model.onDidChangeContent(() => {
+        this.errors.delete(id);
         if (!this.silent) this.events.changed(id, created.getValue());
       });
       this.models.set(id, model);
@@ -209,12 +416,12 @@ export class MonacoEditor implements CodeEditor {
     return model;
   }
 
-  show(id: string, text: string, readOnly = false): void {
+  show(id: string, text: string, { readOnly = false, isSql = false }: ShowOptions = {}): void {
     this.editor.updateOptions({ readOnly, readOnlyMessage: { value: 'This cannot be changed here. The line above the code says what to do.' } });
     if (id === this.id) return;
     if (this.models.has(this.id)) this.views.set(this.id, this.editor.saveViewState());
     this.id = id;
-    this.editor.setModel(this.model(id, text));
+    this.editor.setModel(this.model(id, text, isSql));
     this.colourText();
     const view = this.views.get(id);
     if (view) this.editor.restoreViewState(view);
@@ -225,6 +432,7 @@ export class MonacoEditor implements CodeEditor {
   close(id: string): void {
     this.models.get(id)?.dispose();
     this.models.delete(id);
+    this.errors.delete(id);
     this.views.delete(id);
     if (this.id === id) this.id = '';
   }
@@ -241,18 +449,25 @@ export class MonacoEditor implements CodeEditor {
   setErrors(id: string, errors: Diagnostic[]): void {
     const model = this.models.get(id);
     if (!model) return;
-    monaco.editor.setModelMarkers(
-      model,
-      LANGUAGE,
-      errors.map((d) => ({
-        message: d.message,
-        severity: d.code === 'unsupported' ? monaco.MarkerSeverity.Warning : monaco.MarkerSeverity.Error,
-        startLineNumber: d.line,
-        startColumn: d.col,
-        endLineNumber: d.endLine,
-        endColumn: d.endCol,
-      })),
-    );
+    this.errors.set(id, errors);
+    monaco.editor.setModelMarkers(model, LANGUAGE, errors.map(markerOf));
+  }
+
+  apply(edits: Fix['edits']): void {
+    const model = this.editor.getModel();
+    if (!model) return;
+    const starts = lineStarts(model.getValue());
+    this.editor.pushUndoStop();
+    this.editor.executeEdits('fix', edits.map(({ start, end, text }) => {
+      const [from, to] = [positionAt(starts, start), positionAt(starts, end)];
+      return { range: new monaco.Range(from.line, from.col, to.line, to.col), text };
+    }));
+    this.editor.pushUndoStop();
+    this.editor.focus();
+  }
+
+  format(): void {
+    void this.editor.getAction('editor.action.formatDocument')?.run();
   }
 
   goTo(line: number, col: number): void {
@@ -266,8 +481,8 @@ export class MonacoEditor implements CodeEditor {
     this.editor.focus();
   }
 
-  setDark(dark: boolean): void {
-    monaco.editor.setTheme(dark ? 'xpp-dark' : 'xpp-light');
+  setTheme(theme: Theme): void {
+    monaco.editor.setTheme(`xpp-${theme}`);
     this.colourText();
   }
 
