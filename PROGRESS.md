@@ -5,8 +5,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 ## Steps
 
 1. **Done: a thin version of the whole thing.** Editor, Run, Stop, Infolog, Error List, files and folders, a small part of the language.
-2. **Next: the whole language**, until the cases without D365 pass. Start with the most frequent gaps: `npm run conformance -- open` lists them (try, macros, local functions, arrays, const, containers).
-3. Classes, system classes, SysTestCase and the six rule tests from D365FO-Vendor-Delivery-Management.
+2. **Done: the whole language.** 221 of the 229 cases that need neither D365 nor .NET pass, the other 8 are in the skip list with a reason.
+3. **Next: classes**, system classes, SysTestCase and the six rule tests from D365FO-Vendor-Delivery-Management. Start with extends, super, abstract, interfaces, is and as in `checker.ts`. An object already looks up its methods by name when the program runs (`SEND` in `vm.ts`).
 4. Tables and data, with the cases that need a few tables.
 5. Working versions, examples, .zip, README, COMPATIBILITY.md, CI. Look at the page in light, dark and at 375 px.
 6. Show everything. Only after a yes: public repo, push, GitHub Pages, check the live page.
@@ -18,17 +18,24 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - `npm run conformance`: counts and wrong results against the real compiler; add `-- open` for the gaps
 - `npm run build`: type check and the page in `dist`
 
-## State after step 1
+## State after step 2
 
-- Conformance: 817 cases, 96 pass, 0 wrong. The other 721 end with "Not supported yet" or an unknown name. `tests/conformance.test.ts` fails as soon as one case gives a wrong result, or when fewer pass than before.
-- One million loop steps with an addition and a mod: about 60 ms in Node on this laptop.
-- The language: int, int64, real, str, str with a length, boolean, var, all operators except like, as and is, if, while, do while, for, switch, break, continue, return, `? :`, static methods with parameters and default values, calls between files.
-- Functions: info, warning, error, strFmt, int2Str, int642Str, strLen, strUpr, strLwr.
+- Conformance: 817 cases, 324 pass, 9 skipped, 484 open, 0 wrong. Without D365 and .NET: 221 of 229 pass, 8 skipped. The skip list with the reasons is in `tests/conformance/cases.ts`: six cases need label files of Microsoft, one is .NET without saying so, one crashes the real compiler. The ninth, with a D365 type, only differs in upper and lower case.
+- `tests/conformance.test.ts` fails when a case gives a wrong result, when one of the 229 is open without a reason, or when fewer pass than before.
+- One million loop steps with an addition and a mod: about 50 ms in Node on this laptop, with reals or a method call 60 to 70 ms, with anytype 170 ms.
+- The language: all primitive types, containers, arrays, enums, date, utcdatetime, guid, anytype, four extended data types, all operators except as and is, all statements except those for tables, macros, const, local functions, try, catch, finally, throw and retry, transactions, changecompany.
+- Classes, as far as the cases needed them: objects, new, this, variables and methods with and without static, const, default values, prmIsDefault.
+- 166 functions and methods of the system in `src/engine/library`. The examples of the reference are in `tests/library.test.ts`.
+- Enum files with a table for name, label and value.
 
 ## How it is built
 
 - `src/engine`: no UI code. `lexer` → `parser` (syntax tree in `ast`) → `checker` (names and types, writes into the tree) → `codegen` → `vm`. `engine.ts` is the way in, `complete.ts` makes the suggestions.
 - The numbers in the switch of `vm.ts` are those of `Op` in `bytecode.ts`. A test compares them.
+- `lexer.ts` replaces macros while it reads. Each token keeps the place in the file, so an error inside of a macro is shown where the macro is used.
+- `runtime.ts` holds what a value is and how it becomes text. date and utcdatetime are plain numbers, and `Box` keeps their type inside of an anytype or a container.
+- `library`: one file per group of functions. The list drives the checker, the VM and the suggestions.
+- An enum file is JSON with one element per line, so that line 2 is the first element (`enums.ts`).
 - `src/worker`: the same worker runs twice, once to check code while typing and once to run programs. Stop asks the program to end, and after 0.7 s throws its worker away.
 - `src/store`: `workspace.ts` holds projects, folders and files and knows nothing of the browser. `db.ts` writes them to IndexedDB and tells other tabs.
 - `src/ui` and `app.ts`: the page, without a framework.
@@ -39,6 +46,12 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - Run is stopped only by errors in the open file and in files it uses, not by a half-written file next to it.
 - Renaming a file also renames its class, because in F&O both always have the same name. Other files that use the class are not changed.
 - Tests run with Node's own test runner and type stripping, so there is no test library. A method cannot be called `declare`, Node stumbles over it.
+- A real result beats the reference. `num2Date` is one example: the reference is wrong by one day (case pG87).
+- An error of the playground itself, such as "Not supported yet" or a limit, never reaches a catch. Otherwise a program could hide it and go on with a wrong result.
+- A function stops with "Not supported yet" for values whose result no source tells, such as `subStr` from position 0 or `strCmp("a", "B")`.
+- `retry` and `infolog.clear` take messages back, so the Infolog also removes them from the screen.
+- Start values of class variables are calculated once before the program starts. They can use other const values, but no functions yet.
+- curUserId gives Admin and sessionId gives 1. The company is dat, the snippets run in usmf as the real ones did.
 - Limits of the playground: 5,000 open calls, 16 million characters in one text, 10,000 messages in the Infolog.
 - Fonts: Atkinson Hyperlegible Next and Mono (OFL), because 0, O, 1, l and I must look different to somebody who learns to code.
 - `dompurify` is raised to 3.5.2 in package.json, because npm audit reports the version that Monaco asks for.
@@ -53,13 +66,19 @@ No source answers these. The behaviour here is an assumption:
 - strFmt rounds a half away from zero (the documentation only says "rounded"). A value that contains %2 is not replaced again.
 - Two blocks next to each other can use the same variable name. `for (;;)` is allowed.
 - `<` and `>` between texts: letters are confirmed (case pD09), the order of digits, signs and accents is not.
+- The numbers of the enum Exception, except Error = 3 (case pH09). The numbers of some other system enums are not known either, and using them as a number stops with a message.
+- ttsLevel while a finally block runs, and ttsabort inside of a second ttsbegin.
+- changecompany to a company that does not exist works here.
+- print calculates its values and shows nothing.
+- An array as a parameter is shared with the caller. For an assignment this is confirmed (case pH93).
 
 These stop with "Not supported yet" at run time, because the right result is unknown: the smallest int or int64 divided by -1, and a real that is too large for the int or int64 it goes into.
 
 ## Known gaps
 
-- After an unsupported declaration, such as an array, each use of the variable is reported as not declared.
+- Not there yet from the reference: setPrefix and getPrefix, intvMax, intvName, intvNo and intvNorm, the correction flag of a real, systemDateSet, and all functions for tables, fields and classes by number.
+- datetime2Str has no text form, because the reference does not show one. strFmt and DateTimeUtil::toStr work.
 - Undo after a delete brings the files back, but not their open tabs. A reload ends the chance to undo.
 - On phones and tablets there is a plain text area: no colours, suggestions or underlines.
 - The Infolog names the place of a runtime error, not of each info line.
-- Drag and drop in the tree, the coloured underline of a text in dark and two tabs at the same time were not tried by hand.
+- Drag and drop in the tree, moving an enum file, the coloured underline of a text in dark and two tabs at the same time were not tried by hand.
