@@ -18,7 +18,7 @@ export const SUPPORTED_KEYWORDS = [
   'abstract', 'anytype', 'as', 'boolean', 'break', 'case', 'catch', 'changecompany', 'class', 'const', 'container', 'continue', 'date', 'default',
   'delegate', 'div', 'do', 'else', 'eventhandler', 'extends', 'false', 'final', 'finally', 'for', 'guid', 'if', 'implements', 'int', 'int64', 'interface', 'internal', 'is', 'like', 'mod', 'new', 'next', 'null', 'public', 'private',
   'protected', 'readonly', 'real', 'retry', 'return', 'static', 'str', 'super', 'switch', 'this', 'throw', 'timeofday', 'true', 'try',
-  'ttsabort', 'ttsbegin', 'ttscommit', 'utcdatetime', 'var', 'void', 'while',
+  'ttsabort', 'ttsbegin', 'ttscommit', 'utcdatetime', 'using', 'var', 'void', 'while', 'byref',
   'asc', 'avg', 'by', 'count', 'crosscompany', 'delete_from', 'desc', 'exists', 'firstonly', 'forupdate', 'from', 'group', 'in', 'index',
   'insert_recordset', 'join', 'maxof', 'minof', 'nofetch', 'notexists', 'order', 'outer', 'reverse', 'select', 'setting', 'sum', 'update_recordset', 'where',
 ];
@@ -27,12 +27,12 @@ export const SUPPORTED_KEYWORDS = [
 export const ALL_KEYWORDS = [
   ...RESERVED, 'date', 'guid', 'timeofday', 'asc', 'avg', 'by', 'changecompany', 'count', 'crosscompany', 'delete_from', 'desc',
   'exists', 'firstonly', 'forupdate', 'from', 'group', 'in', 'index', 'insert_recordset', 'internal', 'join', 'maxof', 'minof',
-  'next', 'notexists', 'order', 'outer', 'print', 'readonly', 'reverse', 'setting', 'sum', 'update_recordset', 'using',
+  'next', 'notexists', 'order', 'outer', 'print', 'readonly', 'reverse', 'setting', 'sum', 'update_recordset', 'using', 'byref',
   'validtimestate', 'where', 'eventhandler',
 ];
 
 /** Statements that start with one of these words come in a later step. */
-export const UNSUPPORTED_STATEMENTS: Record<string, string> = { using: 'using', breakpoint: 'breakpoint', flush: 'flush' };
+export const UNSUPPORTED_STATEMENTS: Record<string, string> = { breakpoint: 'breakpoint', flush: 'flush' };
 
 /** The runtime functions of the X++ reference, so that a missing one is named as such. */
 export const RUNTIME_FUNCTIONS = `

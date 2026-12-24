@@ -79,6 +79,18 @@ export const SYSTEM_ENUMS: EnumInfo[] = [
   names('JoinMode', ['InnerJoin', 'OuterJoin', 'ExistsJoin', 'NoExistsJoin']),
   names('QueryFetchMode', ['One2One', 'One2Many']),
   names('Uncheck', ['XDS', 'TableSecurityPermission']),
+  names('OrderMode', ['OrderBy', 'GroupBy']),
+  names('SelectionField', ['Database', 'Sum', 'Avg', 'Max', 'Min', 'Count']),
+  names('MenuItemType', ['Display', 'Output', 'Action']),
+  names('DataEventType', [
+    'InitializingRecord', 'InitializedRecord', 'Inserting', 'Inserted', 'Updating', 'Updated', 'Deleting', 'Deleted', 'ValidatingWrite', 'ValidatedWrite',
+    'ValidatingField', 'ValidatedField', 'ValidatingDelete', 'ValidatedDelete', 'ModifyingField', 'ModifiedField',
+  ]),
+  names('SysOperationExecutionMode', ['Synchronous', 'Asynchronous', 'ReliableAsynchronous', 'ScheduledBatch']),
+  names('SysOperationStartResult', ['Started', 'Canceled', 'ValidationFailed', 'AlreadyScheduled', 'NothingToDo']),
+  names('ConcurrencyModel', ['Auto', 'Optimistic', 'Pessimistic', 'RepeatableRead']),
+  // The list is in the reference, on the page of intvMax.
+  names('IntvScale', ['None', 'YearMonthDay', 'YearMonth', 'Year', 'MonthDay', 'Month', 'Day', 'YearQuarter', 'Quarter', 'YearWeek', 'Week', 'WeekDay']),
 ];
 
 export const SYSTEM_ENUM = Object.fromEntries(

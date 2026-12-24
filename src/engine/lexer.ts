@@ -38,7 +38,11 @@ const INT64_MAX = 0x7fffffffffffffffn;
 const MAX_MACRO_DEPTH = 40;
 
 /** The macro libraries of the system, as far as conformance pG43 and pH27 show them. */
-const LIBRARIES: Record<string, Record<string, string>> = { aot: { TablesPath: "'\\\\Data Dictionary\\\\Tables'" } };
+const LIBRARIES: Record<string, Record<string, string>> = {
+  aot: { TablesPath: "'\\\\Data Dictionary\\\\Tables'" },
+  // How often a program tries a transaction again after a conflict. No source here confirms the number.
+  occretrycount: { RetryNum: '5' },
+};
 /** Macros can multiply themselves. No honest file gets near this. */
 const MAX_TOKENS = 500_000;
 

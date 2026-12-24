@@ -1,9 +1,12 @@
 // Runtime values, their text form, and the errors a running program can end with.
 
 import type { Program } from './bytecode.ts';
+import type { Clr } from './clr/types.ts';
+import { boxElement, cast, toAnytype } from './clr/values.ts';
 import { dateText, dateTimeText } from './dates.ts';
 import { decCompare, decFromInt, decIsWhole, decParse, decToFixed, decToText, decTruncate, type Dec } from './decimal.ts';
 import { SYSTEM_ENUM, type EnumInfo } from './enums.ts';
+import { parentOf } from './ids.ts';
 import type { Question } from './library/dialogs.ts';
 import { copyRecord, newRecord } from './data/store.ts';
 import { RECID } from './tables.ts';
@@ -85,6 +88,8 @@ export interface Thrown {
   message: string;
   file: string;
   offset: number;
+  /** The .NET exception. An error of X++ gets one when a program asks for it. */
+  clr?: Clr;
 }
 
 /**
@@ -92,7 +97,7 @@ export interface Thrown {
  * and null stands for an object that is not set or an anytype without a value.
  * Everything is plain data: the state of a program can be copied, stored and inspected.
  */
-export type Value = number | bigint | string | boolean | Dec | Box | Con | Arr | Obj | Cursor | Thrown | null;
+export type Value = number | bigint | string | boolean | Dec | Box | Con | Arr | Obj | Cursor | Thrown | Clr | null;
 
 export type RunErrorKind =
   /** An error of the program, such as a division by zero. A catch can handle it. */
@@ -104,11 +109,14 @@ export type RunErrorKind =
 
 /** No source says which value of the enum Exception this error has. A plain catch gets it. */
 export const UNKNOWN_EXCEPTION = -1;
+/** An exception that neither Error nor Internal nor CLRError gets (conformance pL01 to pL03). Nobody knows about the others. */
+export const UNNAMED_EXCEPTION = -2;
 export const CLR_ERROR = SYSTEM_ENUM.Exception.CLRError;
 
 export class RunError extends Error {
   readonly kind: RunErrorKind;
   readonly exception: number;
+  clr?: Clr;
 
   constructor(message: string, kind: RunErrorKind = 'error', exception = UNKNOWN_EXCEPTION) {
     super(kind === 'unsupported' ? `Not supported yet: ${message}` : message);
@@ -155,7 +163,8 @@ export interface Place {
 
 /** What a program can reach outside of itself. */
 export interface Host {
-  log(level: LogLevel, text: string, at?: Place): void;
+  /** path: what setPrefix put in front, from the outside to the inside. */
+  log(level: LogLevel, text: string, at?: Place, path?: string[]): void;
   /** Keeps only the first messages of this run. infolog.clear and retry need it. */
   cutLog?(count: number): void;
   /** The clock of the computer, in milliseconds. */
@@ -167,23 +176,38 @@ export interface Context {
   host: Host;
   state: VmState;
   program: Program;
+  /** The method runs for a handler already, so it raises no events of its own. */
+  isRaw?: boolean;
   /** Turns the value of an anytype into a type. */
   convert(value: Value, key: string): Value;
 }
 
 /** Writes a message and remembers it for infolog.text. */
-export function say({ state, host }: Context, level: LogLevel, text: string): void {
-  const { messages } = state;
+/** What setPrefix put in front of the messages, from the outside to the inside. */
+export function prefixes({ state }: Context): string[] {
+  return state.frames.flatMap((f) => (f.prefix ? [f.prefix] : []));
+}
+
+const LEVELS: LogLevel[] = ['info', 'warning', 'error'];
+
+export function say(context: Context, level: LogLevel, text: string): void {
+  const { messages } = context.state;
+  const path = prefixes(context);
   messages.count++;
-  messages.texts.push(text);
-  if (messages.texts.length > 2000) messages.texts.splice(0, 1000);
-  host.log(level, text);
+  messages.texts.push([...path, text].join('\t'));
+  messages.levels.push(LEVELS.indexOf(level));
+  if (messages.texts.length > 2000) {
+    messages.texts.splice(0, 1000);
+    messages.levels.splice(0, 1000);
+  }
+  if (path.length) context.host.log(level, text, undefined, path);
+  else context.host.log(level, text);
 }
 
 export function cutMessages({ state, host }: Context, count: number): void {
   const { messages } = state;
   if (count >= messages.count) return;
-  messages.texts.length = Math.max(0, messages.texts.length - (messages.count - count));
+  messages.texts.length = messages.levels.length = Math.max(0, messages.texts.length - (messages.count - count));
   messages.count = count;
   host.cutLog?.(count);
 }
@@ -201,12 +225,13 @@ export const isDec = (v: Value): v is Dec => typeof v === 'object' && v !== null
 export const isBox = (v: Value): v is Box => typeof v === 'object' && v !== null && 't' in v;
 export const isCon = (v: Value): v is Con => typeof v === 'object' && v !== null && 'items' in v;
 export const isObj = (v: Value): v is Obj => typeof v === 'object' && v !== null && 'f' in v && !('b' in v);
+export const isClr = (v: Value): v is Clr => typeof v === 'object' && v !== null && 'c' in v;
 export const isRec = (v: Value): v is Rec => typeof v === 'object' && v !== null && 'b' in v;
 
 export const EMPTY_CON: Con = { items: [] };
 export const EMPTY_GUID = '00000000-0000-0000-0000-000000000000';
 
-export type Kind = 'null' | 'int' | 'int64' | 'real' | 'str' | 'boolean' | 'container' | 'object' | 'record' | Box['t'];
+export type Kind = 'null' | 'int' | 'int64' | 'real' | 'str' | 'boolean' | 'container' | 'object' | 'record' | 'clr' | Box['t'];
 
 /** The type a value of an anytype has. */
 export function kindOf(v: Value): Kind {
@@ -224,10 +249,11 @@ export function kindOf(v: Value): Kind {
   if ('m' in v) return 'real';
   if ('t' in v) return v.t;
   if ('items' in v) return 'container';
+  if ('c' in v) return 'clr';
   return 'b' in v ? 'record' : 'object';
 }
 
-const KIND_NAMES: Partial<Record<Kind, string>> = { null: 'an empty anytype', object: 'an object' };
+const KIND_NAMES: Partial<Record<Kind, string>> = { null: 'an empty anytype', object: 'an object', clr: 'a .NET object' };
 
 export function aKind(v: Value): string {
   const kind = kindOf(v);
@@ -420,6 +446,14 @@ export function truthOf(v: Value): boolean {
   }
 }
 
+/** A new guid in small letters. */
+export const newGuid = (): string => {
+  const digits = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16));
+  digits[12] = 4;
+  digits[16] = 8 + (digits[16] % 4);
+  return digits.map((d) => d.toString(16)).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+};
+
 /** The text of a guid without braces and in upper case, or the empty guid (reference, guid). */
 export function parseGuid(text: string): string {
   const match = /^(\{?)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(\}?)$/i.exec(text.trim());
@@ -443,6 +477,8 @@ export function fromAny(v: Value, key: string, program: Program): Value {
   switch (kind) {
     case 'anytype':
       return v;
+    case 'clr':
+      return cast(boxElement(v, program), detail);
     case 'int':
       return anyToInt(v, program);
     case 'int64':
@@ -495,6 +531,7 @@ export function fitRecord(rec: Rec, name: string, program: Program): Rec {
 /** The form a value has in an anytype. */
 export function toAny(value: Value, key: string): Value {
   const [t, e] = key.split(':');
+  if (t === 'clr') return toAnytype(value as Clr | null);
   if (t !== 'date' && t !== 'utcdatetime' && t !== 'guid' && t !== 'enum') return value;
   return e ? { t, v: value as number, e } : { t, v: value as number | string };
 }
@@ -502,7 +539,10 @@ export function toAny(value: Value, key: string): Value {
 /** Is this object of the class with this name, or of one that comes from it? The name is in lower case. */
 export function isInstance(o: Obj, name: string, program: Program): boolean {
   if (name === 'object') return true;
-  if (typeof o.cls === 'string') return o.cls.toLowerCase() === name;
+  if (typeof o.cls === 'string') {
+    for (let c: string | undefined = o.cls; c; c = parentOf(c)) if (c.toLowerCase() === name) return true;
+    return false;
+  }
   const { kinds, system } = program.classes[o.cls];
   return kinds.includes(name) || system.toLowerCase() === name;
 }
@@ -542,6 +582,8 @@ export function sameElement(a: Value, b: Value, program: Program): boolean {
       return (a as Box).v === (b as Box).v && (a as Box).e === (b as Box).e;
     case 'record':
       return unsupported('comparing records in a container');
+    case 'clr':
+      return a === b || unsupported('comparing .NET objects in a container');
     default:
       return a === b;
   }

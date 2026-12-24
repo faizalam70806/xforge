@@ -1,6 +1,7 @@
 // Text functions. The examples of the X++ reference are in tests/library.test.ts.
 
-import { checkLength, formatValue, parseGuid, unsupported, type Value } from '../runtime.ts';
+import { clrText } from '../clr/values.ts';
+import { checkLength, formatValue, isClr, parseGuid, RunError, UNNAMED_EXCEPTION, unsupported, type Context, type Value } from '../runtime.ts';
 import { BOOLEAN, INT, STR } from '../types.ts';
 import { params, type Builtin } from './builtin.ts';
 
@@ -84,6 +85,15 @@ export function matchPattern(pattern: string): RegExp {
 /** The characters strColSeq can map. The reference gives no readable result for æ, ø and å. */
 const PLAIN = 'aaaaaccceeeeeiiiiinnooooouuuuyyz';
 
+/** A value in strFmt. An object of .NET gives its ToString, a System.Decimal looks like a real (conformance pB45, pC26, pL06, pL07 and pL39). */
+function inText(v: Value, context: Context): string {
+  if (!isClr(v)) return formatValue(v, context.program);
+  if (v.c === 'System.Decimal') return formatValue(v.v, context.program);
+  // Conformance pL01 to pL03: the exception reaches only a catch without a type.
+  if (v.c === 'System.DateTime') throw new RunError('strFmt cannot write a System.DateTime. Use its ToString().', 'error', UNNAMED_EXCEPTION);
+  return clrText(v, context);
+}
+
 export const TEXT: Builtin[] = [
   {
     name: 'strFmt',
@@ -91,10 +101,10 @@ export const TEXT: Builtin[] = [
     variadic: true,
     returns: STR,
     help: 'Puts values into a text: %1 is the first value, %2 the second. A real gets two decimal places.',
-    run: ([format, ...values], { program }) => {
+    run: ([format, ...values], context) => {
       const result = text(format).replace(/%(\d+)/g, (written, digits: string) => {
         const n = Number(digits);
-        return n >= 1 && n <= values.length ? formatValue(values[n - 1], program) : written;
+        return n >= 1 && n <= values.length ? inText(values[n - 1], context) : written;
       });
       checkLength(result.length);
       return result;

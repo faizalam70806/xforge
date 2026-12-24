@@ -1,8 +1,8 @@
 // The Infolog, the session and what an object of the system can do.
 
 import { SYSTEM_ENUM } from '../enums.ts';
-import { cutMessages, say, unsupported, type LogLevel, type Value } from '../runtime.ts';
-import { BOOLEAN, INT, STR, type Type } from '../types.ts';
+import { cutMessages, say, unsupported, type Box, type Con, type Context, type LogLevel, type Value } from '../runtime.ts';
+import { BOOLEAN, CONTAINER, INT, STR, type Type } from '../types.ts';
 import { params, type Builtin } from './builtin.ts';
 
 const EXCEPTION: Type = { k: 'enum', name: 'Exception' };
@@ -18,6 +18,23 @@ function message(name: LogLevel, value: number, help: string): Builtin {
     help,
     run: ([t], context) => (say(context, name, text(t)), value),
   };
+}
+
+const { Info, Warning, Error: Failed } = SYSTEM_ENUM.Exception;
+
+function levelOf(exception: Value): LogLevel {
+  return exception === Info ? 'info' : exception === Warning ? 'warning' : exception === Failed ? 'error' : unsupported('a message with this value of the enum Exception');
+}
+
+/** The first element is no message, as in F&O. Each other one is the value of the enum Exception and the text. */
+function messages({ state }: Context, from: number, to: number): Con {
+  const { count, texts, levels } = state.messages;
+  const first = count - texts.length + 1;
+  if (from < first || to > count) unsupported(`the messages ${from} to ${to}, because the Infolog has ${count}`);
+  const values = [Info, Warning, Failed];
+  const items: Value[] = [{ items: [1] }];
+  for (let i = from; i <= to; i++) items.push({ items: [{ t: 'enum', v: values[levels[i - first]], e: 'Exception' }, texts[i - first]] });
+  return { items };
 }
 
 export const SYSTEM: Builtin[] = [
@@ -87,8 +104,7 @@ export const SYSTEM: Builtin[] = [
     params: params(['_line', INT]),
     returns: STR,
     help: 'Gives the text of a message in the Infolog. The first one is 1.',
-    run: ([, line], { state: { messages, shared } }) => {
-      if (shared.prefix) unsupported('infolog.text after setPrefix');
+    run: ([, line], { state: { messages } }) => {
       const at = messages.texts.length - (messages.count - (line as number)) - 1;
       return messages.texts[at] ?? unsupported(`infolog.text for the message ${line}`);
     },
@@ -101,6 +117,72 @@ export const SYSTEM: Builtin[] = [
     returns: { k: 'void' },
     help: 'Removes the messages of the Infolog behind this number.',
     run: ([, line = 0], context) => (cutMessages(context, line as number), null),
+  },
+  {
+    name: 'line',
+    cls: 'Info',
+    instance: true,
+    params: [],
+    returns: INT,
+    help: 'Counts the messages in the Infolog.',
+    run: (_, { state }) => state.messages.count,
+  },
+  {
+    name: 'add',
+    cls: 'Info',
+    instance: true,
+    params: params(['_exception', EXCEPTION], ['_txt', STR]),
+    returns: EXCEPTION,
+    help: 'Adds a message: infolog.add(Exception::Warning, "Careful").',
+    run: ([, exception, t], context) => (say(context, levelOf(exception), text(t)), exception),
+  },
+  {
+    name: 'infologData',
+    cls: 'Info',
+    instance: true,
+    params: [],
+    returns: CONTAINER,
+    help: 'Gives all messages. SysInfologEnumerator::newData reads them.',
+    run: (_, context) => messages(context, 1, context.state.messages.count),
+  },
+  {
+    name: 'copy',
+    cls: 'Info',
+    instance: true,
+    params: params(['_from', INT], ['_to', INT]),
+    returns: CONTAINER,
+    help: 'Gives the messages between two numbers. SysInfologEnumerator::newData reads them.',
+    run: ([, from, to], context) => messages(context, from as number, to as number),
+  },
+  {
+    name: 'cut',
+    cls: 'Info',
+    instance: true,
+    params: params(['_from?', INT], ['_to?', INT]),
+    returns: CONTAINER,
+    help: 'Gives all messages and removes them.',
+    run: ([, from = 1, to], context) => {
+      const { count } = context.state.messages;
+      if (from !== 1 || (to !== undefined && to !== count)) unsupported('infolog.cut for only some of the messages');
+      const data = messages(context, 1, count);
+      cutMessages(context, 0);
+      return data;
+    },
+  },
+  {
+    name: 'view',
+    cls: 'Info',
+    instance: true,
+    params: params(['_infologData', CONTAINER]),
+    returns: { k: 'void' },
+    help: 'Shows messages again that infologData, copy or cut gave.',
+    run: ([, data], context) => {
+      for (const entry of (data as Con).items.slice(1)) {
+        const [exception, t] = (entry as Con).items;
+        say(context, levelOf((exception as Box).v), t as string);
+      }
+      return null;
+    },
   },
   {
     name: 'currentRetryCount',

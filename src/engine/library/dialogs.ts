@@ -14,9 +14,12 @@ const { DialogButton } = SYSTEM_ENUM;
 
 export interface QuestionField {
   label: string;
-  /** What the page shows: a line of text, a number, a date or a list. */
-  input: 'text' | 'number' | 'date' | 'choice';
+  /** What the page shows: a line of text, a number, a date or a list. A group is only a title. */
+  input: 'text' | 'number' | 'date' | 'choice' | 'group';
   value: string;
+  help?: string;
+  /** Nobody can change it. */
+  isLocked?: boolean;
   /** The longest text, or the names of the choices. */
   length?: number;
   choices?: { value: string; label: string }[];
@@ -85,11 +88,12 @@ const items = (v: Value): Value[] => (v as Con).items;
 
 function empty(key: string): Value {
   const [kind] = key.split(':');
-  return kind === 'str' ? '' : kind === 'real' ? { m: 0n, s: 0 } : kind === 'int64' ? 0n : 0;
+  return kind === 'boolean' ? false : kind === 'str' ? '' : kind === 'real' ? { m: 0n, s: 0 } : kind === 'int64' ? 0n : 0;
 }
 
 /** The name of an enum or of an extended data type. */
 function typeOfField(name: string, program: Program): string {
+  if (['str', 'int', 'int64', 'real', 'date', 'boolean'].includes(name.toLowerCase())) return name.toLowerCase();
   const known = enumInfo(program, name);
   if (known) return `enum:${known.name}`;
   const type = EXTENDED_TYPES[name.toLowerCase()];
@@ -98,9 +102,17 @@ function typeOfField(name: string, program: Program): string {
 }
 
 function toInput(field: Obj, program: Program): QuestionField {
-  const [key, label, value] = field.f as [string, string, Value];
+  const [key, label, value, help, isLocked] = field.f as [string, string, Value, string, boolean];
+  return { ...inputOf(key, label, value, program), ...(help ? { help } : {}), ...(isLocked ? { isLocked } : {}) };
+}
+
+function inputOf(key: string, label: string, value: Value, program: Program): QuestionField {
   const [kind, detail] = key.split(':');
   switch (kind) {
+    case 'group':
+      return { label, input: 'group', value: '' };
+    case 'boolean':
+      return { label, input: 'choice', value: value ? '1' : '0', choices: [{ value: '0', label: 'No' }, { value: '1', label: 'Yes' }] };
     case 'str':
       return { label, input: 'text', value: value as string, length: detail ? Number(detail) : undefined };
     case 'date':
@@ -117,6 +129,8 @@ function toInput(field: Obj, program: Program): QuestionField {
 function fromInput(key: string, text: string): Value {
   const [kind, detail] = key.split(':');
   switch (kind) {
+    case 'boolean':
+      return text === '1';
     case 'str':
       return detail ? text.slice(0, Number(detail)) : text;
     case 'date': {
@@ -142,16 +156,40 @@ function boxed(key: string, value: Value): Value {
   return kind === 'date' ? { t: 'date', v: value as number } : kind === 'enum' ? { t: 'enum', v: value as number, e: detail } : value;
 }
 
+function newField(type: string, label: string, help: string, program: Program): Obj {
+  const key = typeOfField(type, program);
+  const own = EXTENDED_TYPES[type.toLowerCase()] ? type : '';
+  return { cls: 'DialogField', f: [key, label || own || enumInfo(program, type)?.name || type, empty(key), help, false] };
+}
+
 const DIALOG: Builtin[] = [
   create('Dialog', params(['_caption?', STR]), 'Makes a window that asks for values.', ([title = '']) => [title, { items: [] }, false]),
   method('Dialog', 'caption', params(['_caption', STR]), VOID, 'Sets the title.', (f, [t]) => ((f[0] = t), null)),
-  method('Dialog', 'addField', params(['_type', STR], ['_label?', STR]), classType('DialogField'),
-    'Adds a field. The type is the name of an extended data type or an enum: dialog.addField(extendedTypeStr(CustAccount), "Customer")', (f, [type, label = ''], { program }) => {
-      const key = typeOfField(type as string, program);
-      const field: Obj = { cls: 'DialogField', f: [key, (label as string) || (type as string), empty(key)] };
+  create('DialogRunbase', [...params(['_caption?', STR]), { name: '_caller', type: classType('Object'), optional: true }], 'The window of a class that extends RunBase.', ([title = '']) => [title, { items: [] }, false]),
+  method('Dialog', 'addField', params(['_type', STR], ['_label?', STR], ['_help?', STR]), classType('DialogField'),
+    'Adds a field. The type is the name of an extended data type or an enum: dialog.addField(extendedTypeStr(CustAccount), "Customer")', (f, [type, label = '', help = ''], { program }) => {
+      const field = newField(type as string, label as string, help as string, program);
       items(f[1]).push(field);
       return field;
     }),
+  method('Dialog', 'addFieldValue', [...params(['_type', STR]), { name: '_value', type: ANYTYPE }, ...params(['_label?', STR], ['_help?', STR])], classType('DialogField'),
+    'Adds a field with a start value.', (f, [type, value, label = '', help = ''], context) => {
+      const field = newField(type as string, label as string, help as string, context.program);
+      field.f[2] = context.convert(value, field.f[0] as string);
+      items(f[1]).push(field);
+      return field;
+    }),
+  method('Dialog', 'addGroup', params(['_caption?', STR]), classType('DialogGroup'), 'Starts a group of fields.', (f, [label = '']) => {
+    const group: Obj = { cls: 'DialogGroup', f: ['group', label, null] };
+    items(f[1]).push(group);
+    return group;
+  }),
+  method('Dialog', 'addTabPage', params(['_caption?', STR]), classType('DialogGroup'), 'Starts a group of fields. The playground shows no tabs.', (f, [label = '']) => {
+    const group: Obj = { cls: 'DialogGroup', f: ['group', label, null] };
+    items(f[1]).push(group);
+    return group;
+  }),
+  method('DialogGroup', 'caption', params(['_caption?', STR]), STR, 'Gives the title of the group, or sets it.', (f, [t]) => (t === undefined ? f[1] : (f[1] = t))),
   method('Dialog', 'addText', params(['_text', STR]), VOID, 'Adds a line of text.', (f, [text]) => ((f[3] = [f[3], text].filter(Boolean).join('\n')), null)),
   {
     ...method('Dialog', 'run', [], VOID, 'Shows the window and waits.', () => null),
@@ -169,6 +207,8 @@ const DIALOG: Builtin[] = [
     if (v !== undefined) f[2] = context.convert(v, key);
     return boxed(key, f[2]);
   }),
+  method('DialogField', 'enabled', params(['_enabled', BOOLEAN]), VOID, 'With false, nobody can change the value.', (f, [on]) => ((f[4] = !on), null)),
+  method('DialogField', 'helpText', params(['_help', STR]), VOID, 'Sets the text that explains the field.', (f, [t]) => ((f[3] = t), null)),
   method('DialogField', 'label', params(['_label?', STR]), STR, 'Gives the text in front of the field, or sets it.', (f, [t]) => (t === undefined ? f[1] : (f[1] = t))),
 ];
 
@@ -177,7 +217,12 @@ export function answerValue(question: Question, target: Value, answer: Answer): 
   if (question.kind === 'box') return DialogButton[answer.button];
   const { f } = target as Obj;
   f[2] = answer.button === 'Ok';
-  if (f[2]) items(f[1]).forEach((field, i) => ((field as Obj).f[2] = fromInput((field as Obj).f[0] as string, answer.values?.[i] ?? '')));
+  if (f[2]) {
+    items(f[1]).forEach((field, i) => {
+      const own = (field as Obj).f;
+      if (own[0] !== 'group' && !own[4]) own[2] = fromInput(own[0] as string, answer.values?.[i] ?? '');
+    });
+  }
   return null;
 }
 

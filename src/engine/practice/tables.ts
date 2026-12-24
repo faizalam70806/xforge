@@ -76,6 +76,16 @@ const LIST: Practice[] = [
       ['CustGroup', 'CustGroupId', 'Customer group'], ['CurrencyCode', 'CurrencyCode!', 'Currency'], ['Payment', 'PaymTermId', 'Terms of payment'],
       ['SalesStatus', 'SalesStatus', 'Status'], ['DeliveryDate', 'date', 'Requested receipt date'],
     ],
+    code: `
+    public void initFromCustTable(CustTable _account = CustTable::find(this.CustAccount))
+    {
+        this.SalesName = _account.name();
+        this.InvoiceAccount = _account.AccountNum;
+        this.CustGroup = _account.CustGroup;
+        this.CurrencyCode = _account.Currency;
+        this.Payment = _account.PaymTermId;
+    }
+`,
   },
   {
     name: 'SalesLine', label: 'Sales order lines', index: ['SalesLineIdx', 'SalesId', 'LineNum'], keys: [['SalesId', '_salesId'], ['LineNum', '_lineNum']],
@@ -89,6 +99,20 @@ const LIST: Practice[] = [
     {
         return SalesTable::find(this.SalesId);
     }
+
+    public void initFromSalesTable(SalesTable _order)
+    {
+        this.SalesId = _order.SalesId;
+        this.CurrencyCode = _order.CurrencyCode;
+        this.CustAccount = _order.CustAccount;
+        this.SalesStatus = _order.SalesStatus;
+    }
+
+    /** Quantity times unit price, without discounts and charges. */
+    public AmountCur calcLineAmount(SalesQty _qty = this.SalesQty)
+    {
+        return _qty * this.SalesPrice;
+    }
 `,
   },
   {
@@ -98,6 +122,16 @@ const LIST: Practice[] = [
       ['VendGroup', 'VendGroupId', 'Vendor group'], ['CurrencyCode', 'CurrencyCode!', 'Currency'], ['Payment', 'PaymTermId', 'Terms of payment'],
       ['PurchStatus', 'PurchStatus', 'Status'], ['DeliveryDate', 'date', 'Requested receipt date'],
     ],
+    code: `
+    public void initFromVendTable(VendTable _account = VendTable::find(this.OrderAccount))
+    {
+        this.PurchName = _account.name();
+        this.InvoiceAccount = _account.AccountNum;
+        this.VendGroup = _account.VendGroup;
+        this.CurrencyCode = _account.Currency;
+        this.Payment = _account.PaymTermId;
+    }
+`,
   },
   {
     name: 'PurchLine', label: 'Purchase order lines', index: ['PurchLineIdx', 'PurchId', 'LineNumber'], keys: [['PurchId', '_purchId'], ['LineNumber', '_lineNumber']],
@@ -110,6 +144,20 @@ const LIST: Practice[] = [
     public PurchTable purchTable()
     {
         return PurchTable::find(this.PurchId);
+    }
+
+    public void initFromPurchTable(PurchTable _order)
+    {
+        this.PurchId = _order.PurchId;
+        this.CurrencyCode = _order.CurrencyCode;
+        this.VendAccount = _order.OrderAccount;
+        this.PurchStatus = _order.PurchStatus;
+    }
+
+    /** Quantity times unit price, without discounts and charges. */
+    public AmountCur calcLineAmount(PurchQty _qty = this.PurchQty)
+    {
+        return _qty * this.PurchPrice;
     }
 `,
   },
@@ -131,6 +179,32 @@ const LIST: Practice[] = [
 `,
   },
 ];
+
+LIST.push(
+  {
+    name: 'DataArea', label: 'Companies', index: ['IdIdx', 'Id'], keys: [], company: false,
+    fields: [['Id', 'str 4!', 'Company'], ['Name', 'Name', 'Name']],
+  },
+  {
+    name: 'CompanyInfo', label: 'Legal entities', index: ['DataAreaIdx', 'DataArea'], keys: [], company: false,
+    fields: [['DataArea', 'str 4!', 'Company'], ['Name', 'Name', 'Name']],
+    code: `    public static CompanyInfo find(boolean _forUpdate = false)
+    {
+        return CompanyInfo::findDataArea(curExt(), _forUpdate);
+    }
+
+    public static CompanyInfo findDataArea(str 4 _dataArea, boolean _forUpdate = false)
+    {
+        CompanyInfo companyInfo;
+
+        companyInfo.selectForUpdate(_forUpdate);
+        select firstonly companyInfo
+            where companyInfo.DataArea == _dataArea;
+        return companyInfo;
+    }
+`,
+  },
+);
 
 const small = (name: string): string => name[0].toLowerCase() + name.slice(1);
 

@@ -2,6 +2,7 @@
 
 import type { BinaryOp } from './ast.ts';
 import type { Program } from './bytecode.ts';
+import { makeException } from './clr/values.ts';
 import { decAdd, decCompare, decDiv, decMul, decSub, type Dec } from './decimal.ts';
 import {
   aKind, anyToInt, anyToInt64, anyToReal, checkLength, CLR_ERROR, compareText, kindOf, RunError, sameContainer, unsupported, type Box,
@@ -10,7 +11,9 @@ import {
 
 export function divisionByZero(): never {
   // Conformance pN51 to pN53.
-  throw new RunError('A number is divided by zero.', 'error', CLR_ERROR);
+  const error = new RunError('A number is divided by zero.', 'error', CLR_ERROR);
+  error.clr = makeException('System.DivideByZeroException', 'Attempted to divide by zero.');
+  throw error;
 }
 
 function order(op: BinaryOp, order: number): boolean {

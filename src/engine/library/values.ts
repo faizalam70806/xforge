@@ -3,7 +3,7 @@
 import { decToFixed } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import {
-  anyToInt, anyToInt64, anyToReal, anyToText, element, EMPTY_CON, EMPTY_GUID, enumInfo, enumLabel, enumNumber, isBox, kindOf, parseGuid, sameElement,
+  aKind, anyToInt, anyToInt64, anyToReal, anyToText, element, EMPTY_CON, EMPTY_GUID, enumInfo, enumLabel, enumNumber, isBox, isClr, kindOf, newGuid, parseGuid, sameElement,
   textToReal, toInt32, unsupported, type Arr, type Box, type Con, type Context, type Kind, type Value,
 } from '../runtime.ts';
 import { ANYTYPE, CONTAINER, DATE, GUID, INT, INT64, REAL, STR, type Type } from '../types.ts';
@@ -17,6 +17,8 @@ const { Types } = SYSTEM_ENUM;
 const TYPE_OF: Record<Kind, number> = {
   null: Types.AnyType, int: Types.Integer, int64: Types.Int64, real: Types.Real, str: Types.String, boolean: Types.Enum, date: Types.Date,
   utcdatetime: Types.UtcDateTime, guid: Types.Guid, enum: Types.Enum, container: Types.Container, object: Types.Class, record: Types.Record,
+  // No source tells it. typeOf below stops before it comes here.
+  clr: Types.Class,
 };
 
 const SEPARATORS = ['', '.', ',', "'", ' '];
@@ -157,19 +159,14 @@ export const VALUES: Builtin[] = [
     params: [],
     returns: GUID,
     help: 'Makes a new guid.',
-    run: () => {
-      const digits = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16));
-      digits[12] = 4;
-      digits[16] = 8 + (digits[16] % 4);
-      return digits.map((d) => d.toString(16)).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5').toUpperCase();
-    },
+    run: () => newGuid().toUpperCase(),
   },
   {
     name: 'typeOf',
     params: params(['_object', ANYTYPE]),
     returns: { k: 'enum', name: 'Types' },
     help: 'Tells the type of a value.',
-    run: ([v]) => (typeof v === 'boolean' ? unsupported('typeOf a boolean') : TYPE_OF[kindOf(v)]),
+    run: ([v]) => (typeof v === 'boolean' || isClr(v) ? unsupported(`typeOf ${aKind(v)}`) : TYPE_OF[kindOf(v)]),
   },
   { name: 'maxInt', global: true, params: [], returns: INT, help: 'Gives the largest int.', run: () => 2147483647 },
   { name: 'intMax', global: true, params: [], returns: INT, help: 'Gives the largest int.', run: () => 2147483647 },
@@ -295,9 +292,13 @@ export const VALUES: Builtin[] = [
     run: ([t, separator = ',']) => {
       if (t === '' || separator === '') return unsupported('str2Con with an empty text');
       const parts = (t as string).split(separator as string);
-      // No source says whether 5 becomes a number or stays a text.
-      if (parts.some((p) => /^\s*[+-]?\d+\s*$/.test(p))) unsupported('str2Con with numbers in the text');
-      return { items: parts };
+      return {
+        items: parts.map((p) => {
+          // Whole numbers become ints. No source says what happens to 007, to +5 or to a number with spaces around it.
+          if (/^(0|-?[1-9]\d{0,8})$/.test(p)) return Number(p);
+          return /^\s*[+-]?\d+\s*$/.test(p) ? unsupported(`str2Con with the number ${p.trim()} in this form`) : p;
+        }),
+      };
     },
   },
 ];

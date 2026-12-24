@@ -134,6 +134,7 @@ export const Op = {
   NEXT_RECORD: 112,
   CHANGE: 113, // like SEARCH. Leaves the records whose method the program has to call.
   NEXT_CHANGE: 114, // slot of these records, target when none is left
+  CLR: 115, // what to do with .NET values (see clr/run.ts), number of values
 } as const;
 
 /** The operators of ANY_BINARY. The position is the number in the bytecode. */
@@ -141,7 +142,7 @@ export const ANY_OPERATORS = ['+', '-', '*', '/', 'div', 'mod', '&', '|', '^', '
 
 /** What the VM needs to know about a try statement. */
 export interface TryCode {
-  catches: { /** Missing in a catch that takes everything. */ exception?: number; target: number }[];
+  catches: { /** Missing in a catch that takes everything. */ exception?: number; /** catch (e): the .NET type of the variable. */ clr?: string; target: number }[];
   /** Where the code of finally starts, for an exception that no catch takes. */
   finally?: number;
   /** This slot tells how finally goes on, and the next one holds the exception or the value to return. */
@@ -163,6 +164,8 @@ export interface FunctionCode {
   initial: Value[];
   variables: string[];
   params: number;
+  /** How many of them a call must give, because they have no default. */
+  required: number;
   /** The types of the parameters without the object, and of the result. A call that is found at run time needs them. */
   types: string[];
   returns: string;
@@ -205,6 +208,22 @@ export interface ClassCode {
   system: string;
   /** Set for a table. */
   table?: TableCode;
+  about: ClassInfo;
+  /** Functions that run in the place of insert, update and others, because handlers wait for these events. */
+  events?: Record<string, number>;
+}
+
+/** What a program can ask about a class while it runs. */
+export interface ClassInfo {
+  /** The function that makes an object without values, when the class allows that. */
+  make?: number;
+  isAbstract: boolean;
+  /** Position of the base class in the class table. */
+  base?: number;
+  /** The parameters of the methods, by the name of the method in lower case. */
+  parameters: Record<string, { name: string; /** Set for a class of the project. */ cls?: string }[]>;
+  /** The methods with [DataMember], in the order of the dialog. */
+  members: { method: string; type: string; label: string; help: string }[];
 }
 
 export interface Program {
@@ -214,6 +233,8 @@ export interface Program {
   enums: Record<string, EnumInfo>;
   statics: Value[];
   staticArrays: ArrayStart[];
+  /** Tables whose files have mistakes, in lower case. SQL does not know them. */
+  broken: string[];
 }
 
 /** The source offset that belongs to an instruction. */

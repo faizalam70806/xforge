@@ -1,15 +1,16 @@
 // Query, its data sources and ranges, and QueryRun: a search that the program puts together while it runs.
 
-import { fetch, fieldNumber, fieldType, openCursor, rangeTest, type JoinKind, type QueryPlan, type Term } from '../data/query.ts';
+import { fetch, fieldNumber, fieldType, openCursor, rangeTest, type Aggregate, type JoinKind, type QueryPlan, type Term } from '../data/query.ts';
 import { decToText, type Dec } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
-import { enumInfo, kindOf, RunError, unsupported, type Box, type Con, type Context, type Cursor, type Obj, type Rec, type Value } from '../runtime.ts';
-import { ANYTYPE, BOOLEAN, INT, STR, type Type } from '../types.ts';
+import { enumInfo, kindOf, RunError, there, unsupported, type Box, type Con, type Context, type Cursor, type Obj, type Rec, type Value } from '../runtime.ts';
+import { fieldId, RECID, type TableCode } from '../tables.ts';
+import { ANYTYPE, BOOLEAN, INT, INT64, STR, type Type } from '../types.ts';
 import { params, type Builtin } from './builtin.ts';
 import { classType, create, method, VOID } from './objects.ts';
 import { recordOf, theTable } from './records.ts';
 
-const { SortOrder, JoinMode, QueryFetchMode } = SYSTEM_ENUM;
+const { SortOrder, JoinMode, OrderMode, QueryFetchMode, SelectionField } = SYSTEM_ENUM;
 const enumType = (name: string): Type => ({ k: 'enum', name });
 const items = (v: Value): Obj[] => (v as Con).items as Obj[];
 const empty = (): Con => ({ items: [] });
@@ -19,14 +20,15 @@ const RANGE = classType('QueryBuildRange');
 
 // The variables of the objects:
 // Query: data sources in their order, all companies
-// QueryBuildDataSource: table, name, ranges, order (field, desc), parent, links (parent field, field), join mode, fetch mode, for update, query
+// QueryBuildDataSource: table, name, ranges, order (field, desc), parent, links (parent field, field), join mode, fetch mode, for update, query,
+//   enabled, first only, order mode, group by (fields), selection (field, function), relations of the tables
 // QueryBuildRange: field, value, data source
 // QueryRun: query, cursor, records
 
 function source(query: Obj, table: Value, name: Value | undefined, parent: Obj | null, context: Context): Obj {
   const made: Obj = {
     cls: 'QueryBuildDataSource',
-    f: [theTable(table, context).id, name ?? `${theTable(table, context).name}_${items(query.f[0]).length + 1}`, empty(), empty(), parent, empty(), JoinMode.InnerJoin, null, false, query],
+    f: [theTable(table, context).id, name ?? `${theTable(table, context).name}_${items(query.f[0]).length + 1}`, empty(), empty(), parent, empty(), JoinMode.InnerJoin, null, false, query, true, false, OrderMode.OrderBy, empty(), empty(), false],
   };
   items(query.f[0]).push(made);
   return made;
@@ -66,6 +68,30 @@ const QUERY: Builtin[] = [
     (f[3] as Con).items.push({ items: [id, direction === SortOrder.Descending] });
     return null;
   }),
+  method('QueryBuildDataSource', 'addOrderByField', [...params(['_field', INT]), { name: '_direction', type: enumType('SortOrder'), optional: true }], VOID, 'Orders by a field.', (f, [id, direction], context) => {
+    fieldNumber(theTable(f[0], context), id);
+    (f[3] as Con).items.push({ items: [id, direction === SortOrder.Descending] });
+    return null;
+  }),
+  method('QueryBuildDataSource', 'addGroupByField', params(['_field', INT]), VOID, 'Gives one record per value of the field.', (f, [id], context) => {
+    fieldNumber(theTable(f[0], context), id);
+    (f[13] as Con).items.push(id);
+    return null;
+  }),
+  method('QueryBuildDataSource', 'orderMode', [{ name: '_mode', type: enumType('OrderMode'), optional: true }], enumType('OrderMode'), 'With GroupBy, the fields of addSortField make groups.', (f, [mode]) => (mode === undefined ? f[12] : (f[12] = mode))),
+  method('QueryBuildDataSource', 'addSelectionField', [...params(['_field', INT]), { name: '_selection', type: enumType('SelectionField'), optional: true }], VOID,
+    'Reads a field, or a result such as SelectionField::Sum.', (f, [id, fn = SelectionField.Database], context) => {
+      fieldNumber(theTable(f[0], context), id);
+      (f[14] as Con).items.push({ items: [id, fn] });
+      return null;
+    }),
+  method('QueryBuildDataSource', 'relations', params(['_relations?', BOOLEAN]), BOOLEAN, 'With true, the tables are joined over the fields that belong together. The playground knows these for the practice tables.', (f, [on]) => (on === undefined ? f[15] : (f[15] = on))),
+  method('QueryBuildDataSource', 'enabled', params(['_enabled?', BOOLEAN]), BOOLEAN, 'With false, the query leaves out this table and those below it.', (f, [on]) => (on === undefined ? f[10] : (f[10] = on))),
+  method('QueryBuildDataSource', 'firstOnly', params(['_firstOnly?', BOOLEAN]), BOOLEAN, 'With true, the query gives at most one record.', (f, [on]) => (on === undefined ? f[11] : (f[11] = on))),
+  method('QueryBuildDataSource', 'firstFast', params(['_firstFast', BOOLEAN]), BOOLEAN, 'Asks for the first records quickly. It does not change the result.', (_, [on]) => on),
+  method('QueryBuildDataSource', 'clearLinks', [], VOID, 'Removes what addLink added.', (f) => ((f[5] = empty()), null)),
+  method('QueryBuildDataSource', 'sortClear', [], VOID, 'Removes the order.', (f) => ((f[3] = empty()), null)),
+  method('QueryBuildDataSource', 'parentDataSource', [], DATASOURCE, 'Gives the data source above this one, or null.', (f) => f[4]),
   method('QueryBuildDataSource', 'addLink', params(['_parentField', INT], ['_field', INT]), VOID, 'Says which field of the table above belongs to which field of this one.', (f, [above, id], context) => {
     const parent = (f[4] as Obj | null) ?? unsupported('addLink for the first data source');
     fieldNumber(theTable(parent.f[0], context), above);
@@ -78,15 +104,39 @@ const QUERY: Builtin[] = [
   method('QueryBuildDataSource', 'update', params(['_update', BOOLEAN]), BOOLEAN, 'With true, the records are read for update.', (f, [on]) => (f[8] = on)),
 
   method('QueryBuildRange', 'value', params(['_value?', STR]), STR, 'The condition, such as a or a,b or a..b or !a or >a or a*.', (f, [v]) => (v === undefined ? f[1] : (f[1] = v))),
+  method('QueryBuildRange', 'status', [{ name: '_status' }], ANYTYPE, 'Says whether the user can see the condition. Only a form shows it.', (_, [v]) => v),
   method('QueryBuildRange', 'field', [], INT, 'Gives the number of the field.', (f) => f[0]),
 ];
 
 // ---- running it
 
+const FUNCTIONS: [number, Aggregate][] = [
+  [SelectionField.Sum, 'sum'], [SelectionField.Avg, 'avg'], [SelectionField.Max, 'maxof'], [SelectionField.Min, 'minof'], [SelectionField.Count, 'count'],
+];
+
+/** Which fields of the practice tables belong together. */
+const RELATIONS: [string, string, string, string][] = [
+  ['CustGroup', 'CustGroup', 'CustTable', 'CustGroup'], ['PaymTerm', 'PaymTermId', 'CustTable', 'PaymTermId'], ['PaymTerm', 'PaymTermId', 'VendTable', 'PaymTermId'],
+  ['PaymTerm', 'PaymTermId', 'CustGroup', 'PaymTermId'], ['PaymSched', 'Name', 'PaymTerm', 'PaymSched'], ['CustTable', 'AccountNum', 'SalesTable', 'CustAccount'],
+  ['VendTable', 'AccountNum', 'PurchTable', 'OrderAccount'], ['SalesTable', 'SalesId', 'SalesLine', 'SalesId'], ['PurchTable', 'PurchId', 'PurchLine', 'PurchId'],
+  ['InventTable', 'ItemId', 'SalesLine', 'ItemId'], ['InventTable', 'ItemId', 'PurchLine', 'ItemId'], ['CustTable', 'AccountNum', 'SalesLine', 'CustAccount'],
+  ['VendTable', 'AccountNum', 'PurchLine', 'VendAccount'], ['DirPartyTable', 'RecId', 'CustTable', 'Party'], ['DirPartyTable', 'RecId', 'VendTable', 'Party'],
+];
+
+function relation(above: TableCode, table: TableCode): Value[] | undefined {
+  const id = (t: TableCode, name: string): number => (name === 'RecId' ? fieldId(RECID) : t.fields.find((f) => f.name === name)!.id);
+  for (const [one, key, many, reference] of RELATIONS) {
+    if (above.name === one && table.name === many) return [id(above, key), id(table, reference)];
+    if (above.name === many && table.name === one) return [id(above, reference), id(table, key)];
+  }
+  return undefined;
+}
+
 const KINDS: [number, JoinKind][] = [[JoinMode.InnerJoin, 'inner'], [JoinMode.OuterJoin, 'outer'], [JoinMode.ExistsJoin, 'exists'], [JoinMode.NoExistsJoin, 'notexists']];
 
 function build(query: Obj, context: Context): { plan: QueryPlan; records: Rec[] } {
-  const sources = items(query.f[0]);
+  const isOn = ({ f }: Obj): boolean => f[10] === true && (f[4] === null || isOn(f[4] as Obj));
+  const sources = items(query.f[0]).filter(isOn);
   if (!sources.length) throw new RunError('This query has no data source.');
   const plan: QueryPlan = { sources: [], aggregates: [], group: [], order: [], companies: query.f[1] ? 'all' : 'current', forUpdate: false, pessimistic: false };
   const records = sources.map(({ f }) => {
@@ -99,11 +149,18 @@ function build(query: Obj, context: Context): { plan: QueryPlan; records: Rec[] 
     const terms: Term[] = [];
     if (i > 0) {
       const parent = sources.indexOf(f[4] as Obj);
-      if (parent !== i - 1) unsupported('two data sources below the same one');
-      if ((f[6] === JoinMode.InnerJoin || f[6] === JoinMode.OuterJoin) && f[7] !== QueryFetchMode.One2One) unsupported('a joined data source without fetchMode(QueryFetchMode::One2One)');
-      if (!(f[5] as Con).items.length) unsupported('a joined data source without addLink');
-      for (const link of items(f[5])) {
-        const [above, id] = (link as unknown as Con).items;
+      const isTest = (d: Obj): boolean => d.f[6] !== JoinMode.InnerJoin && d.f[6] !== JoinMode.OuterJoin;
+      // One chain of tables gives the same records either way. Two tables below the same one do so only in one search.
+      if (parent !== i - 1 && !isTest(sources[i]) && sources.some((d) => d !== sources[i] && d.f[4] === f[4] && !isTest(d)) && f[7] !== QueryFetchMode.One2One) {
+        unsupported('two data sources below the same one without fetchMode(QueryFetchMode::One2One)');
+      }
+      if (f[7] === QueryFetchMode.One2Many) unsupported('fetchMode(QueryFetchMode::One2Many)');
+      const known = f[15] ? relation(theTable(sources[parent].f[0], context), table) : undefined;
+      const links = items(f[5]).map((link) => (link as unknown as Con).items);
+      if (known) links.push(known);
+      else if (f[15] && !links.length) unsupported(`relations(true) between ${theTable(sources[parent].f[0], context).name} and ${table.name}. Use addLink`);
+      if (!links.length) unsupported('a joined data source without addLink or relations(true)');
+      for (const [above, id] of links) {
         const at = fieldNumber(table, id);
         const aboveAt = fieldNumber(theTable(sources[parent].f[0], context), above);
         const type = fieldType(table, at).split(':')[0];
@@ -129,9 +186,22 @@ function build(query: Obj, context: Context): { plan: QueryPlan; records: Rec[] 
     });
     for (const entry of items(f[3])) {
       const [id, desc] = (entry as unknown as Con).items;
-      plan.order.push({ source: i, at: fieldNumber(table, id), desc: desc as boolean });
+      const at = fieldNumber(table, id);
+      if (f[12] === OrderMode.GroupBy) plan.group.push({ source: i, at });
+      else plan.order.push({ source: i, at, desc: desc as boolean });
     }
+    for (const id of (f[13] as Con).items) plan.group.push({ source: i, at: fieldNumber(table, id) });
+    for (const entry of items(f[14])) {
+      const [id, fn] = (entry as unknown as Con).items;
+      const name = FUNCTIONS.find(([value]) => value === fn)?.[1];
+      if (name) plan.aggregates.push({ source: i, at: fieldNumber(table, id), fn: name });
+    }
+    if (f[11]) plan.first = 1;
   });
+  if (plan.aggregates.length || plan.group.length) {
+    const wrong = plan.order.find((o) => !plan.group.some((g) => g.source === o.source && g.at === o.at));
+    if (wrong) unsupported('a query with groups that is ordered by a field outside of them');
+  }
   return { plan, records };
 }
 
@@ -197,5 +267,43 @@ export const QUERIES: Builtin[] = [
   { name: 'queryValue', global: true, params: params(['_value', ANYTYPE]), returns: STR, help: 'Gives the text of a value for a range.', run: ([v], context) => rangeValue(v, context) },
   helper('value', params(['_value', ANYTYPE]), 'Gives the text of a value for a range.', ([v], context) => rangeValue(v, context)),
   helper('range', params(['_from', ANYTYPE], ['_to', ANYTYPE]), 'Gives a range from one value to another: 1..2', ([a, b], context) => `${rangeValue(a, context)}..${rangeValue(b, context)}`),
+  helper('valueNot', params(['_value', ANYTYPE]), 'Gives the range for all other values: !10', ([v], context) => `!${rangeValue(v, context)}`),
+  helper('valueUnlimited', [], 'Gives the range for all values, an empty text.', () => ''),
+  helper('valueNotEmptyString', [], 'Gives the range for all texts that are not empty.', () => '!""'),
+  {
+    name: 'findOrCreateDataSource', cls: 'SysQuery', params: [{ name: '_query', type: classType('Query') }, ...params(['_table', INT])], returns: DATASOURCE,
+    help: 'Gives the data source of a table, and adds it when it is missing.',
+    run: ([query, table], context) => {
+      const found = items(there(query).f[0]).find((d) => d.f[0] === table);
+      if (!found && items(there(query).f[0]).length) unsupported('findOrCreateDataSource for a second table');
+      return found ?? source(there(query), table, undefined, null, context);
+    },
+  },
+  {
+    name: 'findOrCreateRange', cls: 'SysQuery', params: [{ name: '_dataSource', type: DATASOURCE }, ...params(['_field', INT])], returns: RANGE,
+    help: 'Gives the condition for a field, and adds it when it is missing.',
+    run: ([owner, id], context) => {
+      const { f } = there(owner);
+      fieldNumber(theTable(f[0], context), id);
+      const found = items(f[2]).find((r) => r.f[0] === id);
+      if (found) return found;
+      const range: Obj = { cls: 'QueryBuildRange', f: [id, ''] };
+      items(f[2]).push(range);
+      return range;
+    },
+  },
+  {
+    name: 'countTotal', cls: 'SysQuery', params: [{ name: '_queryRun', type: classType('QueryRun') }], returns: INT64, help: 'Counts the records that a query finds.',
+    run: ([run], context) => {
+      const { plan, records } = build(there(run).f[0] as Obj, context);
+      return BigInt(openCursor(plan, [], records, context).rows.length);
+    },
+  },
+  { name: 'queryRange', global: true, params: params(['_from', ANYTYPE], ['_to', ANYTYPE]), returns: STR, help: 'Gives a range from one value to another: 1..2', run: ([a, b], context) => `${rangeValue(a, context)}..${rangeValue(b, context)}` },
+  { name: 'queryNotValue', global: true, params: params(['_value', ANYTYPE]), returns: STR, help: 'Gives the range for all other values: !10', run: ([v], context) => `!${rangeValue(v, context)}` },
+  {
+    name: 'queryRangeConcat', global: true, params: params(['_range', STR], ['_value', ANYTYPE]), returns: STR, help: 'Adds a value to a range: 10,20',
+    run: ([range, v], context) => (range === '' ? rangeValue(v, context) : `${range},${rangeValue(v, context)}`),
+  },
   helper('valueEmptyString', [], 'Gives the range for an empty text.', () => '""'),
 ];

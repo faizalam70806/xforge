@@ -6,6 +6,14 @@ export const FIRST_ENUM = 80_000;
 export const FIRST_EXTENDED = 70_000;
 export const FIRST_TABLE = 90_000;
 
+/** Classes of the system that add something to another one. */
+const PARENTS: Record<string, string> = {
+  dialogrunbase: 'Dialog', sysdictenum: 'DictEnum', sysdictclass: 'DictClass', sysdicttable: 'DictTable', sysdictfield: 'DictField', sysdicttype: 'DictType',
+  sysqueryrun: 'QueryRun',
+};
+
+export const parentOf = (name: string): string | undefined => PARENTS[name.toLowerCase()];
+
 /** Conformance pI26. */
 const TABLES: Record<string, number> = { custtable: 10_347, common: 0 };
 

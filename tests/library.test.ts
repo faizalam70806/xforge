@@ -205,8 +205,9 @@ test('containers', () => {
     ['con2Str(conPoke([1, 2, 3], 2, 9))', '1,9,3'],
     ['conLen(conNull()) + conLen([1, [2, 3]])', '2'],
     ['conLen(str2Con("a;b;c", ";"))', '3'],
+    ['conPeek(str2Con("4,5"), 2) + 1', '6'],
   ]);
-  open(['conLen(conIns([1], 5, 2))', 'conLen(conDel([1], 3, 1))', 'conLen(str2Con("1,2"))']);
+  open(['conLen(conIns([1], 5, 2))', 'conLen(conDel([1], 3, 1))', 'conLen(str2Con("007,2"))']);
 });
 
 test('date and time', () => {

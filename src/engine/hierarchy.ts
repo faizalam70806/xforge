@@ -2,6 +2,7 @@
 
 import type { Expr, MethodDecl, Stmt } from './ast.ts';
 import { BUILTINS, builtinSignature, memberIndex, SYSTEM_CLASSES } from './builtins.ts';
+import { findType } from './clr/check.ts';
 import { sameParameters, type FileUnit, type ProjectSymbols } from './checker.ts';
 import {
   ancestors, attributeFlag, EXTENDABLE, findAttribute, findMethod, nameArgument, originalMethod, systemAttribute, systemMember, type ClassSymbol, type Found,
@@ -37,7 +38,9 @@ export function linkClasses(symbols: ProjectSymbols): void {
       const system = SYSTEM_CLASSES.get(base.name.toLowerCase());
       const report = (message: string): void => bag.add('name', message, base.start, base.end);
       if (!found) {
-        if (!system) bag.add('unknown', missing(`class ${base.name}`), base.start, base.end);
+        const net = findType(base.name, unit.ast.usings);
+        if (net ?? base.name.includes('.')) bag.unsupported(`a class of X++ that extends ${net ?? base.name} of .NET`, base.start, base.end);
+        else if (!system) bag.add('unknown', missing(`class ${base.name}`), base.start, base.end);
         else if (!EXTENDABLE.has(system.toLowerCase()) || decl.isInterface) bag.unsupported(`extends ${system}`, base.start, base.end);
         else cls.system = system;
       } else {
@@ -51,7 +54,10 @@ export function linkClasses(symbols: ProjectSymbols): void {
     }
     for (const ref of interfaces) {
       const found = symbols.classes.get(ref.name.toLowerCase());
-      if (!found) bag.add('unknown', missing(`interface ${ref.name}`), ref.start, ref.end);
+      const net = found ? undefined : findType(ref.name, unit.ast.usings);
+      if (net === 'System.IDisposable') cls.isDisposable = true;
+      else if (net ?? ref.name.includes('.')) bag.unsupported(`a class of X++ that implements ${net ?? ref.name}`, ref.start, ref.end);
+      else if (!found) bag.add('unknown', missing(`interface ${ref.name}`), ref.start, ref.end);
       else if (!found.decl.isInterface) bag.add('name', `${found.name} is a class, not an interface. Use extends.`, ref.start, ref.end);
       else {
         unit.uses.add(found.file);
@@ -153,7 +159,7 @@ export function checkMembers(symbols: ProjectSymbols): void {
         if (!isAbstract) report(`${method.name} is abstract, so the class ${name} must be abstract too.`);
         if (method.modifiers.some((w) => w === 'static' || w === 'final' || w === 'private')) report(`An abstract method cannot be static, final or private.`);
       }
-      if (key === 'typenew' && method.body.length) bag.unsupported('typeNew', method.nameStart, method.nameEnd);
+      if (key === 'typenew' && (!method.modifiers.includes('static') || method.params.length)) report('typeNew must be static and have no parameters.');
       if (key === 'new') {
         if (method.modifiers.includes('static')) report('new cannot be static.');
         if ((cls.target || cls.systemTarget) && (method.params.length || method.body.length)) {
@@ -290,8 +296,7 @@ function attributes(symbols: ProjectSymbols, { bag, uses }: FileUnit, list: Meth
     const key = a.name.toLowerCase();
     const cls = symbols.classes.get(key) ?? symbols.classes.get(`${key}attribute`);
     if (!cls) {
-      const known = /^(pre|post)handlerfor$/.test(key);
-      if (known) bag.unsupported(`${a.name}. Use next in an extension instead`, a.start, a.end);
+      if (/^form\w*eventhandler$/.test(key)) bag.unsupported(`${a.name}, because the playground has no forms`, a.start, a.end);
       else bag.add('unknown', missing(`attribute ${a.name}`), a.start, a.end);
     } else {
       uses.add(cls.file);

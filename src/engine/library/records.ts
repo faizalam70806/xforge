@@ -1,14 +1,15 @@
 // What every record can do, and the classes that work with records and tables.
 
 import {
-  copyRecord, clearRecord, deleteRecord, fieldName, insertRecord, insertRecords, isTemporary, newRecord, realTable, tableOf, temporaryKey, updateRecord,
+  copyRecord, clearRecord, deleteRecord, fieldName, insertRecord, insertRecords, isTemporary, newRecord, realTable, rowsOf, tableOf, temporaryKey, updateRecord,
 } from '../data/store.ts';
+import type { Program } from '../bytecode.ts';
 import { compareValues, fieldNumber, fieldType } from '../data/query.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
-import { FIRST_CLASS, FIRST_EXTENDED, systemClassOf } from '../ids.ts';
-import { className, Invoke, isObj, isRec, RunError, say, truthOf, unsupported, type Con, type Context, type Rec, type Value } from '../runtime.ts';
-import { fieldAt, SYSTEM_FIELDS, type TableCode } from '../tables.ts';
-import { BOOLEAN, CONTAINER, EXTENDED, INT, INT64, STR, type Type } from '../types.ts';
+import { FIRST_CLASS, FIRST_ENUM, FIRST_EXTENDED, systemClassOf } from '../ids.ts';
+import { className, fromAny, Invoke, isObj, isRec, RunError, say, toAny, truthOf, unsupported, type Con, type Context, type Rec, type Value } from '../runtime.ts';
+import { fieldAt, RECID, SYSTEM_FIELDS, type TableCode } from '../tables.ts';
+import { ANYTYPE, BOOLEAN, CONTAINER, EXTENDED, INT, INT64, STR, type Type } from '../types.ts';
 import { params, type Builtin, type BuiltinParameter } from './builtin.ts';
 import { create, method, VOID } from './objects.ts';
 
@@ -29,7 +30,8 @@ const own = ([self]: Type[]): Type => self;
 
 /** Calls a method that the table can have its own version of. */
 function call(rec: Rec, name: 'insert' | 'update', { program }: Context): never | undefined {
-  const target = program.classes[rec.cls as number].methods[name];
+  const { methods, events } = program.classes[rec.cls as number];
+  const target = methods[name] ?? events?.[name];
   if (target !== undefined) throw new Invoke(target, [rec]);
   return undefined;
 }
@@ -66,6 +68,31 @@ const RECORDS: Builtin[] = [
     if (on !== undefined) rec.b.forUpdate = on as boolean;
     return rec.b.forUpdate ?? false;
   }),
+
+  record('reread', [], VOID, 'Reads the record again from its table.', nothing((rec, _, context) => {
+    const row = rowsOf(context, rec).get(rec.f[RECID] as bigint);
+    if (!row) unsupported('reread for a record that is not in its table');
+    rec.f = row!.slice();
+    rec.b.orig = row!.slice();
+  })),
+  record('disableCache', params(['_disable?', BOOLEAN]), BOOLEAN, 'Reads from the database, not from the cache. The playground has no cache.', (_, [on]) => (on ?? false)),
+  record('selectLocked', params(['_locked?', BOOLEAN]), BOOLEAN, 'Says whether a select reads locked records. In the playground nobody else locks one.', (_, [on]) => (on ?? true)),
+  record('concurrencyModel', [{ name: '_model', type: { k: 'enum', name: 'ConcurrencyModel' }, optional: true }], { k: 'enum', name: 'ConcurrencyModel' }, 'Says how a select for update locks. In the playground nobody else works with the tables.', (_, [model]) =>
+    (model ?? SYSTEM_ENUM.ConcurrencyModel.Auto)),
+  record('getFieldValue', params(['_fieldName', STR]), ANYTYPE, 'Gives the value of the field with this name.', (rec, [name], { program }) => {
+    const { at, type } = named(rec, name, program);
+    return toAny(rec.f[at], type);
+  }),
+  record('setFieldValue', [...params(['_fieldName', STR]), { name: '_value' }], VOID, 'Changes the field with this name.', nothing((rec, [name, v], { program }) => {
+    const { at, type } = named(rec, name, program);
+    if (at < SYSTEM_FIELDS.length) unsupported(`a value for the field ${name}, which the system fills`);
+    rec.f[at] = fromAny(v, type, program);
+  })),
+  {
+    ...record('playgroundRaw', params(['_name', STR]), ANYTYPE, 'Runs a method of the system without its events.', (rec, [name, ...args], context) =>
+      raw(name as string).run([rec, ...args], { ...context, state: context.state, isRaw: true })),
+    variadic: true,
+  },
 
   record('validateWrite', [], BOOLEAN, 'Tells whether all mandatory fields have a value.', (rec, _, context) => {
     let ok = true;
@@ -104,6 +131,28 @@ const RECORDS: Builtin[] = [
   skip('skipDeleteActions', 'delete actions'),
   skip('skipAosValidation', 'the check of access rights'),
 ];
+
+function named(rec: Rec, name: Value, program: Program): { at: number; type: string } {
+  const table = realTable(program, rec);
+  const at = [...SYSTEM_FIELDS, ...table.fields].findIndex((f) => f.name.toLowerCase() === (name as string).toLowerCase());
+  if (at < 0) throw new RunError(`The table ${table.name} has no field ${name}.`);
+  return { at, type: fieldType(table, at) };
+}
+
+const raw = (name: string): Builtin => RECORDS.find((b) => b.name.toLowerCase() === name.toLowerCase())!;
+
+/** When handlers wait for an event of the table, the function that calls them runs in the place of the method. */
+function withEvents(b: Builtin): Builtin {
+  const key = b.name.toLowerCase();
+  return {
+    ...b,
+    run: (args, context) => {
+      const target = context.isRaw ? undefined : context.program.classes[(args[0] as Rec).cls as number].events?.[key];
+      if (target !== undefined) throw new Invoke(target, args);
+      return b.run(args, context);
+    },
+  };
+}
 
 function share(rec: Rec, from: Rec, { program, state }: Context, isTempDb: boolean): void {
   if (rec.cls !== from.cls) throw new RunError(`These records belong to different tables: ${className(rec, program)} and ${className(from, program)}.`);
@@ -201,6 +250,13 @@ function dictTable(cls: string): Builtin[] {
       const table = it(f, context);
       return table.fields[(n as number) - 1]?.id ?? unsupported(`fieldCnt2Id for the count ${n}`);
     }),
+    method(cls, 'fieldNext', params(['_fieldId', INT]), INT, 'Gives the number of the field behind this one. It starts with 0 and ends with 0.', (f, [id], context) => {
+      const { fields } = it(f, context);
+      const at = id === 0 ? -1 : fields.findIndex((x) => x.id === id);
+      if (id !== 0 && at < 0) unsupported('fieldNext for a field of the system');
+      return fields[at + 1]?.id ?? 0;
+    }),
+    method(cls, 'indexCnt', [], INT, 'Counts the indexes.', (f, _, context) => it(f, context).indexes.length),
     method(cls, 'fieldName2Id', params(['_name', STR]), INT, 'Gives the number of a field.', (f, [name], context) =>
       it(f, context).fields.find((x) => x.name.toLowerCase() === (name as string).toLowerCase())?.id ?? unsupported(`fieldName2Id for ${name}`)),
     method(cls, 'fieldName', params(['_fieldId', INT]), STR, 'Gives the name of a field.', (f, [id], context) => {
@@ -238,6 +294,23 @@ const DICTIONARY: Builtin[] = [
     return fieldName(table, at);
   }),
   method('DictField', 'id', [], INT, 'Gives the number of the field.', (f) => f[1]),
+  method('DictField', 'isSystem', [], BOOLEAN, 'Tells whether the system fills the field, such as RecId.', (f, _, context) => field(f, context).at < SYSTEM_FIELDS.length),
+  method('DictField', 'isSql', [], BOOLEAN, 'Tells whether the database has the field.', (f, _, context) => (field(f, context), true)),
+  method('DictField', 'arraySize', [], INT, 'Gives 1, because the fields of the playground are no arrays.', () => 1),
+  method('DictField', 'stringLen', [], INT, 'Gives the length of a text field, or 0.', (f, _, context) => {
+    const { table, at } = field(f, context);
+    const [kind, length] = fieldType(table, at).split(':');
+    return kind !== 'str' ? 0 : length ? Number(length) : unsupported('stringLen for a text without a length');
+  }),
+  method('DictField', 'enumId', [], INT, 'Gives the number of the enum of the field, or 0.', (f, _, context) => {
+    const { table, at } = field(f, context);
+    const [kind, name] = fieldType(table, at).split(':');
+    return kind === 'enum' ? FIRST_ENUM + Object.keys(context.program.enums).indexOf(name.toLowerCase()) : 0;
+  }),
+  create('SysDictField', params(['_tableId', INT], ['_fieldId', INT]), 'Describes a field: new SysDictField(tableNum(CustTable), fieldNum(CustTable, AccountNum)).', ([table, id], context) => {
+    field([table, id], context);
+    return [table, id];
+  }),
   method('DictField', 'label', [], STR, 'Gives the label of the field.', (f, _, context) => design(field(f, context)).label),
   method('DictField', 'mandatory', [], BOOLEAN, 'Tells whether the field needs a value.', (f, _, context) => design(field(f, context)).mandatory),
   method('DictField', 'type', [], { k: 'enum', name: 'Types' }, 'Gives the type. For an extended data type it is UserType.', (f, _, context) => {
@@ -331,4 +404,6 @@ const LISTS: Builtin[] = [
   }),
 ];
 
-export const TABLE_LIBRARY: Builtin[] = [...RECORDS, ...NAMES, ...DICTIONARY, ...LISTS];
+const EVENT_METHODS = ['insert', 'update', 'delete', 'initValue', 'validateWrite', 'validateDelete', 'validateField', 'modifiedField'];
+
+export const TABLE_LIBRARY: Builtin[] = [...RECORDS.map((b) => (EVENT_METHODS.includes(b.name) ? withEvents(b) : b)), ...NAMES, ...DICTIONARY, ...LISTS];

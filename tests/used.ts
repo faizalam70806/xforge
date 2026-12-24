@@ -2,8 +2,11 @@
 
 import { appendFileSync } from 'node:fs';
 import { BUILTINS } from '../src/engine/builtins.ts';
-import { Ask } from '../src/engine/runtime.ts';
+import { Ask, Invoke } from '../src/engine/runtime.ts';
 import { TestFailure } from '../src/engine/library/tests.ts';
+
+/** The parts that only the classes of the system themselves use. */
+export const PUBLIC = BUILTINS.filter((b) => !/^playground/i.test(b.cls ?? '') && !/^playground/i.test(b.name));
 
 export const nameOf = ({ cls, name }: { cls?: string; name: string }): string => (cls ? `${cls}.${name}` : name);
 
@@ -18,8 +21,8 @@ export function trackUse(): Set<string> {
         used.add(nameOf(b));
         return value;
       } catch (e) {
-        // A window and a failed test also leave the function this way. All other errors show nothing about the result.
-        if (e instanceof Ask || e instanceof TestFailure) used.add(nameOf(b));
+        // A window, a failed test and a method of the project also leave the function this way. All other errors show nothing about the result.
+        if (e instanceof Ask || e instanceof Invoke || e instanceof TestFailure) used.add(nameOf(b));
         throw e;
       }
     };

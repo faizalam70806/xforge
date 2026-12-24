@@ -1,18 +1,25 @@
 // The way into the engine: compile a project, start a program, run it in slices.
 
-import type { FunctionCode, Program } from './bytecode.ts';
+import type { MethodDecl } from './ast.ts';
+import type { ClassInfo, FunctionCode, Program } from './bytecode.ts';
 import { checkProject, type FieldSymbol, type FileUnit, type ProjectSymbols } from './checker.ts';
-import { ancestors, dispatchTable, findField, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
-import { arrayStart, calculation, constantValue, defaultValue, generate, starter, staticsOf, testStarter } from './codegen.ts';
+import { ancestors, dispatchTable, findAttribute, findField, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
+import { arrayStart, calculation, constantValue, defaultValue, generate, maker, starter, staticsOf, testStarter } from './codegen.ts';
 import { showTable, type TableView } from './data/show.ts';
-import { storeTable, type StoredData } from './data/store.ts';
+import { loadData, storeTable, type Data, type StoredData } from './data/store.ts';
 import { parseEnum } from './enums.ts';
 import { tableId } from './ids.ts';
 import type { Answer, Question } from './library/dialogs.ts';
 import { parseFile } from './parser.ts';
 import { CACHED, PRACTICE_TABLES } from './practice/tables.ts';
 import { formatValue, type Host, type Value } from './runtime.ts';
+import type { Suggestion } from './complete.ts';
+import { suggestSql } from './sql/complete.ts';
+import { openSession, sessions } from './sql/run.ts';
+import { checkSql, type SqlHost } from './sql/session.ts';
 import { DiagnosticBag, positionAt, type Diagnostic, type SourceFile } from './source.ts';
+import { isSystemFile, systemFiles } from './system/files.ts';
+import { eventsOf, HANDLER_FILE, writeHandlers } from './system/handlers.ts';
 import { fieldId, parseTable, SYSTEM_FIELDS, TABLEID, type TableCode, type TableInfo } from './tables.ts';
 import { isExtended, typeKey } from './types.ts';
 import { answer, runSlice, startState, type StartOptions, type VmState } from './vm.ts';
@@ -24,9 +31,14 @@ export interface Compilation {
   diagnostics: Diagnostic[];
 }
 
+/** Is this a file of the project, and not one of the playground? */
+const isOwnFile = (id: string): boolean => !isSystemFile(id) && !PRACTICE_TABLES.some((p) => p.id === id);
+
 /** Reads and checks all files of a project together. */
-export function compile(files: SourceFile[]): Compilation {
-  const units: FileUnit[] = [...files, ...PRACTICE_TABLES].map((file): FileUnit => {
+export function compile(all: SourceFile[]): Compilation {
+  // Scripts are for checkScript and startScript. The classes and tables of a project do not know them.
+  const files = all.filter((f) => f.kind !== 'sql');
+  const read = (file: SourceFile): FileUnit => {
     const bag = new DiagnosticBag(file);
     const isEnum = file.kind === 'enum';
     const table = file.kind === 'table' ? parseTable(file, bag) : undefined;
@@ -34,15 +46,22 @@ export function compile(files: SourceFile[]): Compilation {
     return {
       id: file.id,
       name: file.name,
-      ast: isEnum ? { classes: [], macros: [] } : parseFile(file.text, bag),
+      ast: isEnum ? { classes: [], usings: [], macros: [] } : parseFile(file.text, bag, isSystemFile(file.id)),
       enum: isEnum ? parseEnum(file, bag) : undefined,
       table: table && (practice ? { ...table, practice, cached: CACHED.has(file.name) } : table),
       bag,
       locals: [],
       uses: new Set(),
     };
-  });
+  };
+  const units: FileUnit[] = [...files, ...PRACTICE_TABLES].map(read);
+  const handlers = writeHandlers(units);
+  units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' ? [] : [f.text])), handlers?.file.text ?? '']).map(read));
+  if (handlers) units.push(read(handlers.file));
   const symbols = checkProject(units);
+  handlers?.report(units.at(-1)!.bag);
+  // Whoever uses a class or table with handlers also runs the handlers.
+  if (handlers) for (const cls of symbols.classes.values()) if (cls.file !== HANDLER_FILE && symbols.classes.has(eventsOf(cls.name).toLowerCase())) units.find((u) => u.id === cls.file)!.uses.add(HANDLER_FILE);
   const diagnostics = units.flatMap((unit) => unit.bag.items.sort((a, b) => a.start - b.start));
   return { symbols, diagnostics };
 }
@@ -64,7 +83,67 @@ function withDependencies({ units }: ProjectSymbols, file: string): FileUnit[] {
 export function viewTable({ symbols }: Compilation, name: string, stored: StoredData, limit: number): TableView | undefined {
   const cls = symbols.classes.get(name.toLowerCase());
   const unit = cls?.table && symbols.units.find((u) => u.id === cls.file);
+  if (!cls && stored.sql?.tables[name.toLowerCase()]) return viewSqlTable(symbols, name, stored, limit);
   return unit && !unit.bag.items.length ? showTable(link(symbols, new Set()), name, stored, limit) : undefined;
+}
+
+/** SELECT * also works out the computed columns. */
+function viewSqlTable(symbols: ProjectSymbols, name: string, stored: StoredData, limit: number): TableView | undefined {
+  const program = link(symbols, new Set());
+  let view: TableView | undefined;
+  const show: SqlHost['show'] = (item) => {
+    if (item.k === 'grid') view = { label: '', columns: item.grid.columns.map((c) => ({ ...c, label: c.type })), rows: item.grid.rows.slice(0, limit), total: item.grid.total };
+  };
+  for (const _ of openSession(program, loadData(program, stored), { ...SILENT, show }).script(`SELECT * FROM [${name.replaceAll(']', ']]')}]`));
+  return view;
+}
+
+// ---- SQL scripts
+
+/** The mistakes that a script shows before it runs. */
+export function checkScript({ symbols }: Compilation, file: SourceFile, stored: StoredData): Diagnostic[] {
+  const program = link(symbols, new Set());
+  const session = openSession(program, loadData(program, stored), SILENT);
+  const bag = new DiagnosticBag(file);
+  for (const e of checkSql(file.text, session.catalog, SILENT)) {
+    const start = Math.min(e.at ?? 0, file.text.length);
+    const word = /^(?:[\p{L}\p{N}_@#$]+|"[^"]*"|\[[^\]]*\]|'[^']*'|\S)/u.exec(file.text.slice(start))?.[0].length ?? 0;
+    bag.add(e.isOurs ? 'unsupported' : e.severity === 15 ? 'syntax' : 'name', e.message, start, start + word);
+  }
+  return bag.items;
+}
+
+export function suggestInScript({ symbols }: Compilation, text: string, offset: number, stored: StoredData): Suggestion[] {
+  const program = link(symbols, new Set());
+  return suggestSql(openSession(program, loadData(program, stored), SILENT).catalog, text, offset);
+}
+
+export interface ScriptRun {
+  /** Each step is a small part of the work. */
+  steps: Generator<void, void>;
+  readonly changes: StoredData | undefined;
+}
+
+export function startScript({ symbols }: Compilation, text: string, stored: StoredData, host: SqlHost): ScriptRun {
+  const program = link(symbols, new Set());
+  const data = loadData(program, stored);
+  const session = openSession(program, data, host);
+  return {
+    steps: session.script(text),
+    get changes() {
+      return changesOf(program, data);
+    },
+  };
+}
+
+const SILENT: SqlHost = { show: () => undefined, now: () => 0, random: () => 0, company: 'dat', user: 'Admin' };
+
+function changesOf(program: Program, data: Data): StoredData | undefined {
+  const keys = Object.keys(data.changed);
+  const catalog = sessions.get(data)?.catalog;
+  const sql = catalog?.isChanged ? catalog.store : undefined;
+  if (!keys.length && !sql) return undefined;
+  return { nextRecId: data.nextRecId, tables: Object.fromEntries(keys.map((key) => [key, storeTable(program, data, key)])), ...(sql ? { sql } : {}) };
 }
 
 export type StartResult =
@@ -79,7 +158,7 @@ export type StartPoint = { cls: string; method: string } | undefined;
 /** Prepares a file to run: main(Args _args) of a class, or loose statements. */
 export function start(compilation: Compilation, file: string, host: Host, entry?: StartPoint, options?: StartOptions): StartResult {
   const started = prepare(compilation, file, host, entry, options);
-  if (started.ok) started.execution.files = withDependencies(compilation.symbols, file).filter((u) => !PRACTICE_TABLES.some((p) => p.id === u.id)).map((u) => u.id);
+  if (started.ok) started.execution.files = withDependencies(compilation.symbols, file).filter((u) => isOwnFile(u.id)).map((u) => u.id);
   return started;
 }
 
@@ -157,14 +236,56 @@ function link(symbols: ProjectSymbols, used: Set<FileUnit>): Program {
       kinds: ancestors(cls).map((c) => c.name.toLowerCase()),
       system: cls.system,
       table: cls.table && tableCode(cls, cls.table),
+      about: aboutClass(cls),
+      events: files.has(HANDLER_FILE) && cls.table ? eventFunctions(symbols, cls) : undefined,
     };
   });
+  for (const cls of symbols.classes.values()) {
+    if (!files.has(cls.file)) continue;
+    const { about } = classes[cls.index];
+    const isOpen = !about.isAbstract && !cls.decl.isInterface && !cls.table && !cls.target && !cls.systemTarget;
+    if (isOpen && !findMethod(cls, 'new')?.method.params.some((p) => !p.init)) about.make = functions.push(maker(cls)) - 1;
+  }
   return {
     functions,
     classes,
     enums: Object.fromEntries(symbols.enums),
     statics: symbols.statics.map((f) => startValue(f)),
     staticArrays: symbols.statics.flatMap((f) => arrayStart(f.decl.variable, f.index) ?? []),
+    broken: [...symbols.classes.values()].filter((c) => c.table && symbols.units.find((u) => u.id === c.file)!.bag.items.length).map((c) => c.name.toLowerCase()),
+  };
+}
+
+/** The functions that raise the events of a table, by the name of the method in lower case. */
+function eventFunctions(symbols: ProjectSymbols, table: ClassSymbol): Record<string, number> | undefined {
+  const raises = symbols.classes.get(eventsOf(table.name).toLowerCase());
+  return raises && Object.fromEntries([...raises.methods].map(([name, m]) => [name, m.info!.index]));
+}
+
+/** What a program can ask about a class while it runs. */
+function aboutClass(cls: ClassSymbol): ClassInfo {
+  const text = (method: MethodDecl, name: string): string => {
+    const value = findAttribute(method.attributes, name)?.args[0];
+    const inner = value?.k === 'call' ? value.args[0] : value;
+    return inner?.k === 'str' ? inner.value : inner?.k === 'int' ? String(inner.value) : '';
+  };
+  const parameters: ClassInfo['parameters'] = {};
+  const members: (ClassInfo['members'][number] & { order: number })[] = [];
+  for (let c: ClassSymbol | undefined = cls; c; c = c.base) {
+    for (const [key, method] of c.methods) {
+      if (key in parameters || !method.info!.self) continue;
+      parameters[key] = method.info!.params.map((type, i) => ({ name: method.params[i].name, cls: type.k === 'class' ? type.name : undefined }));
+      if (!findAttribute(method.attributes, 'DataMember') || !method.params.length) continue;
+      const { type } = method.params[0];
+      members.push({
+        method: method.name, type: type.name, label: text(method, 'SysOperationLabel') || text(method, 'DataMember') || method.name, help: text(method, 'SysOperationHelpText'),
+        order: Number(text(method, 'SysOperationDisplayOrder') || 0),
+      });
+    }
+  }
+  return {
+    isAbstract: cls.decl.modifiers.includes('abstract'), base: cls.base?.index, parameters,
+    members: members.map((m, i) => ({ m, i })).sort((a, b) => a.m.order - b.m.order || a.i - b.i).map(({ m: { order: _, ...rest } }) => rest),
   };
 }
 
@@ -229,7 +350,7 @@ function fillStartValues(program: Program, symbols: ProjectSymbols, used: Set<Fi
 }
 
 const EMPTY: FunctionCode = {
-  name: '', file: '', code: new Int32Array(), constants: [], initial: [], variables: [], params: 0, types: [], returns: 'void', tries: [], searches: [], positions: new Int32Array(),
+  name: '', file: '', code: new Int32Array(), constants: [], initial: [], variables: [], params: 0, required: 0, types: [], returns: 'void', tries: [], searches: [], positions: new Int32Array(),
 };
 
 export interface RunFailure {
@@ -314,9 +435,7 @@ export class Execution {
    */
   get changes(): StoredData | undefined {
     const { data } = this.state;
-    const keys = Object.keys(data.changed);
-    if (this.tests || !keys.length) return undefined;
-    return { nextRecId: data.nextRecId, tables: Object.fromEntries(keys.map((key) => [key, storeTable(this.program, data, key)])) };
+    return this.tests ? undefined : changesOf(this.program, data);
   }
 
   /** Did the program end without an error, or did all of its tests pass? */

@@ -3,12 +3,13 @@
 
 import type {
   AssignOp, Attribute, BinaryOp, CatchBlock, Change, ClassDecl, Expr, FieldDecl, FieldRef, FileAst, MethodDecl, Parameter, Query, Source, Stmt,
-  SwitchCase, TypeRef, Variable,
+  SwitchCase, TypeRef, Using, Variable,
 } from './ast.ts';
 import type { Aggregate, JoinKind } from './data/query.ts';
 import type { Dec } from './decimal.ts';
 import { tokenize, type Token } from './lexer.ts';
-import type { DiagnosticBag } from './source.ts';
+import { FUNCTION_HABITS, OPERATOR_HABITS, STATEMENT_HABITS } from './habits.ts';
+import { change, type DiagnosticBag, type Fix } from './source.ts';
 import { PRIMITIVE_TYPES, RESERVED, UNSUPPORTED_STATEMENTS } from './words.ts';
 
 /** Thrown to leave the current statement. The message is already in the bag. */
@@ -32,10 +33,14 @@ const JOINS = new Set(['join', 'outer', 'exists', 'notexists']);
 
 const MAX_NESTING = 200;
 
-export function parseFile(text: string, bag: DiagnosticBag): FileAst {
+/** Only a file of the system can have methods such as ttsbegin (Connection). */
+export function parseFile(text: string, bag: DiagnosticBag, isSystem = false): FileAst {
   const { tokens, macros } = tokenize(text, bag);
-  return { ...new Parser(tokens, bag).file(), macros };
+  return { ...new Parser(tokens, bag, isSystem).file(), macros };
 }
+
+/** Does the name have points, < > or [ ]? */
+const isNetName = (ref: TypeRef): boolean => ref.name.includes('.') || ref.args !== undefined || ref.ranks !== undefined;
 
 class Parser {
   private at = 0;
@@ -43,9 +48,12 @@ class Parser {
   private readonly tokens: Token[];
   private readonly bag: DiagnosticBag;
 
-  constructor(tokens: Token[], bag: DiagnosticBag) {
+  private readonly isSystem: boolean;
+
+  constructor(tokens: Token[], bag: DiagnosticBag, isSystem = false) {
     this.tokens = tokens;
     this.bag = bag;
+    this.isSystem = isSystem;
   }
 
   // ---- token helpers
@@ -84,14 +92,16 @@ class Parser {
 
   private expect(word: string, where: string): Token {
     if (this.is(word)) return this.next();
+    const add: Fix = { title: `Add ${word}`, edits: [{ start: this.previousEnd, end: this.previousEnd, text: word }] };
     if (word === ';') {
       // The mistake is at the end of the statement, not at the next word.
       const end = this.previousEnd;
-      this.bag.add('syntax', `A ; is missing ${where}.`, Math.max(0, end - 1), end);
+      this.bag.add('syntax', `A ; is missing ${where}.`, Math.max(0, end - 1), end, [add]);
       if (this.is('}') || this.bag.lineOf(this.token.start) > this.bag.lineOf(end)) return this.token;
       throw new Abandon();
     }
-    return this.fail(`${this.describe()}, but a ${word} belongs ${where}.`);
+    this.foreign();
+    return this.fail(`${this.describe()}, but a ${word} belongs ${where}.`, this.token.start, this.token.end, (word === ')' || word === ']') && ['', ';', '{', ')'].includes(this.token.word) && this.token.kind !== 'str' ? [add] : []);
   }
 
   private describe(): string {
@@ -102,9 +112,46 @@ class Parser {
     return `Here is ${t.text}`;
   }
 
-  private fail(message: string, start = this.token.start, end = this.token.end): never {
-    this.bag.add('syntax', message, start, end);
+  private fail(message: string, start = this.token.start, end = this.token.end, fixes: Fix[] = []): never {
+    this.bag.add('syntax', message, start, end, fixes);
     throw new Abandon();
+  }
+
+  /** A word of another language stands where X++ has its own. */
+  private foreign(): void {
+    const { text, word, start, end } = this.token;
+    const ours = Object.hasOwn(OPERATOR_HABITS, word) ? OPERATOR_HABITS[word] : undefined;
+    if (ours) this.fail(`X++ writes ${ours} instead of ${text}.`, start, end, [change(ours, start, end)]);
+  }
+
+  private foreignStatement(): void {
+    const t = this.token;
+    const after = this.peek();
+    const ours = after.word === '(' && Object.hasOwn(STATEMENT_HABITS, t.word) ? STATEMENT_HABITS[t.word] : undefined;
+    if (ours) this.fail(`X++ writes ${ours} instead of ${t.text}.`, t.start, t.end, [change(ours, t.start, t.end)]);
+    if (t.word === 'foreach' && after.word === '(') this.fail('X++ has no foreach. Use for with a number, while select for the rows of a table, or getEnumerator for a List.', t.start, t.end);
+    if (MODIFIERS.has(t.word) && after.kind === 'id') {
+      this.fail(`${t.text} belongs to a method of a class. Leave it out here.`, t.start, t.end, [{ title: `Remove ${t.text}`, edits: [{ start: t.start, end: after.start, text: '' }] }]);
+    }
+    // System.out.println(...), Console.WriteLine(...) and console.log(...)
+    if ((t.word !== 'system' && t.word !== 'console') || after.word !== '.') return;
+    let i = 0;
+    while (this.peek(i + 1).word === '.' && this.peek(i + 2).kind === 'id') i += 2;
+    const last = this.peek(i);
+    if (this.peek(i + 1).word !== '(' || !(Object.hasOwn(FUNCTION_HABITS, last.word) || ['print', 'write'].includes(last.word))) return;
+    this.fail('X++ shows a line of text with info(...).', t.start, last.end, [change('info', t.start, last.end)]);
+  }
+
+  private noAssignment(): void {
+    const { start, end } = this.token;
+    if (this.is('=')) this.fail('One = gives a variable a value. Use == to compare.', start, end, [change('==', start, end)]);
+  }
+
+  /** <> and === are two signs for the lexer. */
+  private foreignComparison(first: Token): void {
+    const { word, start, end } = this.token;
+    const ours = first.end !== start ? undefined : first.word === '<' && word === '>' ? '!=' : (first.word === '==' || first.word === '!=') && word === '=' ? first.word : undefined;
+    if (ours) this.fail(`X++ writes ${ours} instead of ${first.word}${word}.`, first.start, end, [change(ours, first.start, end)]);
   }
 
   private unsupported(feature: string, start = this.token.start, end = this.token.end): never {
@@ -149,6 +196,7 @@ class Parser {
   file(): Omit<FileAst, 'macros'> {
     const classes: ClassDecl[] = [];
     const statements: Stmt[] = [];
+    const usings: Using[] = [];
     let looseStart = -1;
     while (this.token.kind !== 'eof') {
       const from = this.at;
@@ -161,6 +209,10 @@ class Parser {
       try {
         if (this.startsClass()) {
           classes.push(this.classDecl());
+        } else if (this.startsUsing()) {
+          const directive = this.usingDirective();
+          if (classes.length || statements.length) this.bag.add('syntax', 'using with the name of a namespace belongs at the top of the file.', directive.start, directive.end);
+          usings.push(directive);
         } else {
           if (looseStart < 0) looseStart = this.token.start;
           const statement = this.statement();
@@ -174,15 +226,44 @@ class Parser {
         this.skipStatement(from);
       }
     }
-    if (looseStart < 0) return { classes };
+    if (looseStart < 0) return { classes, usings };
     const end = this.previousEnd;
     return {
       classes,
+      usings,
       loose: {
         name: '', nameStart: looseStart, nameEnd: looseStart, modifiers: ['static'], attributes: [], params: [], body: statements,
         returns: { name: 'void', start: looseStart, end: looseStart }, start: looseStart, end,
       },
     };
+  }
+
+  private startsUsing(): boolean {
+    return this.is('using') && this.peek().kind === 'id' && ['.', ';', '='].includes(this.peek(2).word);
+  }
+
+  /** using System.IO; or using IO = System.IO; */
+  private usingDirective(): Using {
+    const { start } = this.next();
+    let name = this.dottedName();
+    let alias: string | undefined;
+    if (this.accept('=')) {
+      alias = name;
+      name = this.dottedName();
+    }
+    this.expect(';', 'after this using');
+    return { name, alias, start, end: this.previousEnd };
+  }
+
+  /** System.Text.StringBuilder */
+  private dottedName(): string {
+    let name = this.name('a type').text;
+    while (this.accept('.')) {
+      const part = this.token;
+      if (part.kind !== 'id') this.fail(`${this.describe()}, but a name belongs after the point.`);
+      name += `.${this.next().text}`;
+    }
+    return name;
   }
 
   private startsClass(): boolean {
@@ -217,7 +298,7 @@ class Parser {
   }
 
   private noDotNet(name: Token): void {
-    if (this.is('.') || this.is('<')) this.unsupported('.NET types', name.start, this.token.end);
+    if (this.is('.') || this.is('<')) this.unsupported('a .NET type as a base class or an attribute', name.start, this.token.end);
   }
 
   private classRef(what: string): TypeRef {
@@ -247,7 +328,11 @@ class Parser {
     const interfaces: TypeRef[] = [];
     if (this.accept('implements')) {
       if (isInterface) this.fail('An interface cannot implement another one. Use extends.');
-      do interfaces.push(this.classRef('an interface'));
+      do {
+        // System.IDisposable makes the class fit a using statement.
+        const at = this.token.start;
+        interfaces.push(this.peek().word === '.' ? { name: this.dottedName(), start: at, end: this.previousEnd } : this.classRef('an interface'));
+      }
       while (this.accept(','));
     }
     if (this.is('extends')) this.fail('extends belongs in front of implements.');
@@ -289,10 +374,9 @@ class Parser {
     // The return type can be left out: void new() and new() are the same.
     let returns: TypeRef = { name: 'void', start, end: start };
     if (!(this.token.kind === 'id' && this.peek().word === '(')) {
-      this.refuseDotNet();
       returns = this.typeRef();
     }
-    const name = this.is('new') ? this.next() : this.name('a method or variable');
+    const name = this.is('new') || (this.isSystem && this.peek().word === '(') ? this.next() : this.name('a method or variable');
     if (!this.is('(')) {
       if (isDelegate) this.fail('A delegate needs parameters in ( ), even if it has none.', name.start, name.end);
       if (inInterface) this.fail('An interface has only methods.', name.start, name.end);
@@ -335,8 +419,7 @@ class Parser {
     if (this.accept(')')) return params;
     do {
       const start = this.token.start;
-      if (this.is('byref')) this.unsupported('byref parameters');
-      this.refuseDotNet();
+      if (this.is('byref')) this.unsupported('byref in front of a parameter. It belongs in front of a value that a call gives to a method of .NET');
       const type = this.typeRef();
       const name = this.name('a parameter');
       const isArray = this.accept('[');
@@ -359,15 +442,88 @@ class Parser {
     if (t.kind !== 'id' || (RESERVED.has(t.word) && !PRIMITIVE_TYPES.includes(t.word))) {
       return this.fail(`${this.describe()}, but a type such as int or str belongs here.`);
     }
+    if (!PRIMITIVE_TYPES.includes(t.word)) return this.netTypeRef();
     this.next();
-    if (this.is('.')) this.unsupported('.NET types', t.start, this.token.end);
-    if (this.is('<')) this.unsupported('.NET types', t.start, t.end);
     let length: number | undefined;
     if (t.word === 'str' && this.token.kind === 'int') {
       length = this.next().value as number;
       if (length < 1) this.fail('The length of a str must be at least 1.', t.start, this.previousEnd);
     }
-    return { name: t.text, length, start: t.start, end: this.previousEnd };
+    return this.arrayRef({ name: t.text, length, start: t.start, end: this.previousEnd });
+  }
+
+  /** A name, which can have points, < > and [ ] when it is a type of .NET. */
+  private netTypeRef(): TypeRef {
+    const { start } = this.token;
+    const ref: TypeRef = { name: this.dottedName(), start, end: this.previousEnd };
+    if (this.is('<')) {
+      ref.args = this.typeArguments();
+      // Conformance pL18.
+      if (this.is('.')) this.fail('X++ has no name for a type inside of a generic type.', start, this.peek().end);
+    }
+    return this.arrayRef(ref);
+  }
+
+  /** The [ ] behind a type, such as System.String[] and System.Int32[,]. */
+  private arrayRef(ref: TypeRef): TypeRef {
+    while (this.is('[') && [']', ','].includes(this.peek().word)) {
+      this.next();
+      let rank = 1;
+      while (this.accept(',')) rank++;
+      this.expect(']', 'after the [');
+      (ref.ranks ??= []).push(rank);
+    }
+    ref.end = this.previousEnd;
+    return ref;
+  }
+
+  /** <str, System.Int32> */
+  private typeArguments(): TypeRef[] {
+    this.next();
+    const list: TypeRef[] = [];
+    do list.push(this.typeRef());
+    while (this.accept(','));
+    // The lexer reads the end of List<List<int>> as one sign.
+    if (this.is('>>')) this.tokens[this.at] = { ...this.token, text: '>', word: '>', start: this.token.start + 1 };
+    else this.expect('>', 'after the types');
+    return list;
+  }
+
+  /** How many tokens a type takes when one starts here, or 0. Looks ahead only. */
+  private typeLength(): number {
+    let i = 0;
+    const dotted = (): boolean => {
+      if (this.peek(i).kind !== 'id') return false;
+      while (this.peek(i + 1).word === '.' && this.peek(i + 2).kind === 'id') i += 2;
+      i++;
+      return true;
+    };
+    if (!dotted()) return 0;
+    if (this.peek(i).word === '<') {
+      i = this.argumentsLength(i);
+      if (!i) return 0;
+    }
+    while (this.peek(i).word === '[' && [']', ','].includes(this.peek(i + 1).word)) {
+      i++;
+      while (this.peek(i).word === ',') i++;
+      if (this.peek(i).word !== ']') return 0;
+      i++;
+    }
+    return i;
+  }
+
+  /** The position behind the > that closes the < at "from", or 0 when this is a comparison. */
+  private argumentsLength(from: number): number {
+    let depth = 0;
+    for (let i = from; i < from + 200; i++) {
+      const { kind, word } = this.peek(i);
+      if (word === '<') depth++;
+      else if (word === '>' || word === '>>') {
+        depth -= word.length;
+        if (depth <= 0) return depth === 0 ? i + 1 : 0;
+      } else if (kind !== 'id' && !['.', ',', '[', ']'].includes(word)) return 0;
+    }
+    return 0;
   }
 
   // ---- statements
@@ -401,24 +557,12 @@ class Parser {
       return !['like', 'is', 'as', 'in', 'div', 'mod'].includes(after.word) && (!RESERVED.has(t.word) || PRIMITIVE_TYPES.includes(t.word));
     }
     if (t.word === 'str' && after.kind === 'int') return true;
-    return PRIMITIVE_TYPES.includes(t.word) && !RESERVED.has(after.word) && after.word !== '(' && after.word !== '=' && RESERVED.has(t.word);
-  }
-
-  /** Names such as System.String s, System.Math::Abs or Object[] stand for .NET types. */
-  private refuseDotNet(): void {
-    let i = 0;
-    while (this.peek(i).kind === 'id' && this.peek(i + 1).word === '.') i += 2;
-    if (this.peek(i).kind !== 'id') return;
-    const after = this.peek(i + 1);
-    // List<System.Int32> has only names between < and >, a comparison such as a.b < 3 does not.
-    let j = i + 2;
-    while (this.peek(j).kind === 'id' && this.peek(j + 1).word === '.') j += 2;
-    const isGeneric = after.word === '<' && this.peek(j).kind === 'id' && this.peek(j + 1).word === '>';
-    const isName = after.kind === 'id' && !RESERVED.has(after.word) && !BEHIND_FIELDS.has(after.word);
-    const dotted = i > 0 && (after.word === '::' || isName || isGeneric);
-    if (dotted || (after.word === '[' && [']', ','].includes(this.peek(i + 2).word))) {
-      this.unsupported('.NET types', this.token.start, this.peek(i).end);
+    const length = this.typeLength();
+    if (length > 1) {
+      const name = this.peek(length);
+      return name.kind === 'id' && !['like', 'is', 'as', 'in', 'div', 'mod'].includes(name.word) && !BEHIND_FIELDS.has(name.word);
     }
+    return PRIMITIVE_TYPES.includes(t.word) && !RESERVED.has(after.word) && after.word !== '(' && after.word !== '=' && RESERVED.has(t.word);
   }
 
   private statement(): Stmt {
@@ -580,13 +724,16 @@ class Parser {
       }
     }
 
+    if (t.word === 'using' && this.peek().word === '(') return this.usingStatement();
+    if (this.startsUsing()) this.fail('using with the name of a namespace belongs at the top of the file.', t.start, t.end);
+
     const wraps = t.word === 'next' && this.peek(2).word === '(';
     if (!wraps && Object.hasOwn(UNSUPPORTED_STATEMENTS, t.word)) {
       const variable = this.peek().word === '=' || this.peek().word === '.';
       if (!variable || RESERVED.has(t.word)) this.unsupported(UNSUPPORTED_STATEMENTS[t.word]);
     }
 
-    this.refuseDotNet();
+    this.foreignStatement();
     if (!wraps && this.startsDeclaration()) {
       if (this.startsFunction()) return done(this.localFunction());
       const declaration = this.declaration();
@@ -600,7 +747,7 @@ class Parser {
 
   /** int twice(int _n) { ... } inside of a method */
   private startsFunction(): boolean {
-    const name = this.peek().kind === 'int' ? 2 : 1;
+    const name = this.peek().kind === 'int' ? 2 : this.typeLength() || 1;
     return this.peek(name).kind === 'id' && this.peek(name + 1).word === '(';
   }
 
@@ -610,6 +757,20 @@ class Parser {
     const name = this.name('a function');
     const method = this.methodRest(name, returns, ['static'], start);
     return { k: 'function', method, start, end: this.previousEnd };
+  }
+
+  /** using (var x = new System.IO.StringWriter()) { ... } */
+  private usingStatement(): Stmt {
+    const { start } = this.next();
+    this.next();
+    if (!this.startsDeclaration()) this.fail(`${this.describe()}, but using needs a new variable, such as using (var writer = new System.IO.StringWriter()).`);
+    const resource = this.declaration();
+    const [first, second] = resource.vars;
+    if (second) this.fail('using takes one variable.', second.start, second.end);
+    if (!first.init) this.fail(`${first.name} needs a value here, such as = new System.IO.StringWriter().`, first.start, first.end);
+    this.expect(')', 'after the variable of using');
+    const body = this.blockOnly('using');
+    return { k: 'using', resource, body, start, end: this.previousEnd };
   }
 
   private blockOnly(owner: string): Stmt {
@@ -627,6 +788,11 @@ class Parser {
       if (this.accept('(')) {
         what = this.expression();
         if (this.is(',')) this.unsupported('a table in catch');
+        if (what.k === 'member' && this.token.kind === 'id') {
+          const type = this.bag.file.text.slice(what.start, what.end);
+          this.fail(`X++ declares this variable before try: ${type} ${this.token.text}; and then writes catch (${this.token.text}).`, what.start, this.token.end);
+        }
+        if (what.k === 'name' && this.token.kind === 'id') this.fail('A catch takes a value of the enum Exception, not a variable.', what.start, this.token.end, [change('Exception::Error', what.start, this.token.end)]);
         this.expect(')', 'after the exception');
       }
       const before = catches.at(-1);
@@ -648,7 +814,7 @@ class Parser {
   private condition(owner: string): Expr {
     this.expect('(', `after ${owner}`);
     const test = this.expression();
-    if (this.is('=')) this.fail('One = gives a variable a value. Use == to compare.');
+    this.noAssignment();
     this.expect(')', `after the condition of ${owner}`);
     return test;
   }
@@ -720,7 +886,7 @@ class Parser {
     if (!this.is(';')) init = this.startsDeclaration() ? this.declaration() : this.simpleStatement();
     this.expect(';', 'after the start of the for loop');
     const test = this.is(';') ? undefined : this.expression();
-    if (this.is('=')) this.fail('One = gives a variable a value. Use == to compare.');
+    this.noAssignment();
     this.expect(';', 'after the condition of the for loop');
     const update = this.is(')') ? undefined : this.simpleStatement();
     this.expect(')', 'after the step of the for loop');
@@ -832,7 +998,10 @@ class Parser {
         source[word as 'order' | 'group'].push(...this.fieldList(false));
       } else break;
     }
-    if (this.accept('where')) source.where = this.expression();
+    if (this.accept('where')) {
+      source.where = this.expression();
+      this.noAssignment();
+    }
     if (this.is('order') || this.is('group') || this.is('index')) this.fail(`${this.token.text} belongs in front of where.`);
     if (this.is('having')) this.fail('X++ has no having.');
     if (this.is('where')) this.fail('There is one where already. Combine the conditions with &&.');
@@ -893,7 +1062,10 @@ class Parser {
       } while (this.accept(','));
     }
     const first: Source = { join: 'inner', name: name.text, order: [], group: [], start: name.start, end: name.end };
-    if (this.accept('where')) first.where = this.expression();
+    if (this.accept('where')) {
+      first.where = this.expression();
+      this.noAssignment();
+    }
     const query: Query = { sources: [first], forUpdate: false, pessimistic: false, reverse: false, noFetch: false, start, end: start };
     while (JOINS.has(this.token.word)) {
       const { word } = this.token;
@@ -927,8 +1099,10 @@ class Parser {
     const operators = [LOGICAL, RELATIONAL, ADDITIVE, MULTIPLICATIVE][level];
     let left = this.binaryLevel(level + 1);
     while (operators.has(this.token.word)) {
-      const op = this.next().word as BinaryOp;
-      const right = this.binaryLevel(level + 1);
+      const sign = this.next();
+      this.foreignComparison(sign);
+      const op = sign.word as BinaryOp;
+      const right = (op === 'is' || op === 'as') && this.typeLength() > 1 ? this.typeName() : this.binaryLevel(level + 1);
       left = { k: 'binary', op, left, right, start: left.start, end: right.end };
       if (operators === RELATIONAL && RELATIONAL.has(this.token.word)) {
         this.fail('Two comparisons in a row need parentheses, such as (a < b) == true.');
@@ -949,11 +1123,23 @@ class Parser {
     return this.postfix();
   }
 
+  private typeName(): Expr {
+    const ref = this.typeRef();
+    return { k: 'typeName', ref, start: ref.start, end: ref.end };
+  }
+
   private args(): Expr[] {
     const args: Expr[] = [];
     this.expect('(', 'before the values of the call');
     if (this.accept(')')) return args;
-    do args.push(this.expression());
+    do {
+      const { start } = this.token;
+      if (this.is('byref') && this.peek().kind === 'id') {
+        this.next();
+        const x = this.unary();
+        args.push({ k: 'byref', x, start, end: x.end });
+      } else args.push(this.expression());
+    }
     while (this.accept(','));
     this.expect(')', 'after the values of the call');
     return args;
@@ -975,6 +1161,7 @@ class Parser {
         const name = this.token;
         if (name.kind !== 'id') this.fail(`${this.describe()}, but a name belongs after the point.`);
         this.next();
+        this.noGenericMethod(name);
         if (this.is('(')) {
           const args = this.args();
           x = { k: 'methodCall', x, name: name.text, nameStart: name.start, nameEnd: name.end, args, start: x.start, end: this.previousEnd };
@@ -990,6 +1177,13 @@ class Parser {
         return x;
       }
     }
+  }
+
+  /** Conformance pB88. */
+  private noGenericMethod(name: Token): void {
+    if (!this.is('<')) return;
+    const end = this.argumentsLength(0);
+    if (end && this.peek(end).word === '(') this.fail(`${name.text} is a generic method, and X++ cannot call these.`, name.start, this.peek(end - 1).end);
   }
 
   private primary(): Expr {
@@ -1023,7 +1217,7 @@ class Parser {
             return { k: 'selectExpr', query, start, end: this.previousEnd };
           }
           const inner = this.expression();
-          if (this.is('=')) this.fail('One = gives a variable a value. Use == to compare.');
+          this.noAssignment();
           this.expect(')', 'to close the (');
           return inner;
         }
@@ -1036,6 +1230,7 @@ class Parser {
           this.expect(']', 'after the last value of the container');
           return { k: 'container', items, start, end: this.previousEnd };
         }
+        if (t.word === '{') this.fail('An array gets its values one by one, as in a[1] = 5; and a[2] = 7; while a container takes them together, as in [5, 7].');
         if (t.word === '++' || t.word === '--') this.fail(`${t.word} is a statement of its own, not part of an expression.`);
         break;
       case 'id':
@@ -1067,10 +1262,21 @@ class Parser {
     }
     if (t.word === 'new') {
       this.next();
-      const cls = this.name('a class');
-      if (this.is('.') || this.is('<')) this.unsupported('.NET types', cls.start, cls.end);
+      if (this.token.kind !== 'id' || RESERVED.has(this.token.word)) this.name('a class');
+      const ref = this.typeRef();
+      const sizes: Expr[] = [];
+      if (this.is('[')) {
+        this.next();
+        do sizes.push(this.expression());
+        while (this.accept(','));
+        this.expect(']', 'after the size of the array');
+        const more = this.arrayRef({ ...ref, ranks: undefined }).ranks ?? [];
+        ref.ranks = [sizes.length, ...more];
+        ref.end = this.previousEnd;
+        if (!this.is('(')) this.fail('X++ needs ( ) behind the size of a .NET array: new System.String[2]().', start, this.previousEnd);
+      }
       const args = this.args();
-      return { k: 'new', cls: cls.text, args, start, end: this.previousEnd };
+      return { k: 'new', cls: ref.name, ref: isNetName(ref) ? ref : undefined, sizes: sizes.length ? sizes : undefined, args, start, end: this.previousEnd };
     }
     if (t.word === 'this') {
       this.next();
@@ -1093,19 +1299,22 @@ class Parser {
     if (RESERVED.has(t.word) && !(PRIMITIVE_TYPES.includes(t.word) && this.peek().word === '::')) {
       this.fail(`${this.describe()}, but a value belongs here.`);
     }
-    this.refuseDotNet();
-    this.next();
+    const length = this.typeLength();
+    const ref = length > 1 && this.peek(length).word === '::' ? this.typeRef() : undefined;
+    if (!ref) this.next();
     if (this.accept('::')) {
       const name = this.token;
+      const cls = ref?.name ?? t.text;
       if (name.kind !== 'id') this.fail(`${this.describe()}, but a name belongs after ::.`);
       this.next();
+      this.noGenericMethod(name);
       if (this.is('(')) {
         const args = this.args();
         return {
-          k: 'staticCall', cls: t.text, name: name.text, nameStart: name.start, nameEnd: name.end, args, start, end: this.previousEnd,
+          k: 'staticCall', cls, ref, name: name.text, nameStart: name.start, nameEnd: name.end, args, start, end: this.previousEnd,
         };
       }
-      return { k: 'staticMember', cls: t.text, name: name.text, nameStart: name.start, start, end: name.end };
+      return { k: 'staticMember', cls, ref, name: name.text, nameStart: name.start, start, end: name.end };
     }
     if (this.is('(')) {
       const args = this.args();

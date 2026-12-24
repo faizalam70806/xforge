@@ -5,10 +5,12 @@ import type { Builtin } from './library/builtin.ts';
 import { COLLECTIONS } from './library/collections.ts';
 import { DATES } from './library/dates.ts';
 import { DIALOGS } from './library/dialogs.ts';
+import { GLOBALS } from './library/global.ts';
 import { NUMBERS } from './library/numbers.ts';
 import { OBJECTS } from './library/objects.ts';
 import { QUERIES } from './library/query.ts';
 import { classNumbers, TABLE_LIBRARY } from './library/records.ts';
+import { SQL } from './library/sql.ts';
 import { SYSTEM } from './library/system.ts';
 import { TESTS } from './library/tests.ts';
 import { TEXT } from './library/text.ts';
@@ -18,7 +20,7 @@ import { typeName } from './types.ts';
 export type { Builtin, BuiltinParameter } from './library/builtin.ts';
 
 export const BUILTINS: Builtin[] = [
-  ...SYSTEM, ...TEXT, ...VALUES, ...NUMBERS, ...DATES, ...COLLECTIONS, ...OBJECTS, ...DIALOGS, ...TESTS, ...TABLE_LIBRARY, ...QUERIES,
+  ...SYSTEM, ...TEXT, ...VALUES, ...NUMBERS, ...DATES, ...COLLECTIONS, ...OBJECTS, ...DIALOGS, ...TESTS, ...TABLE_LIBRARY, ...QUERIES, ...GLOBALS, ...SQL,
 ];
 
 /** By their name in lower case. A type can be in the list before its methods are. Common is no class but the table above all tables. */

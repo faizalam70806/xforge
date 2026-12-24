@@ -5,6 +5,7 @@ import type { Program } from '../bytecode.ts';
 import { secondsNow } from '../dates.ts';
 import { decToText, type Dec } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
+import type { SqlStore } from '../sql/tables.ts';
 import { RunError, unsupported, type Context, type Rec, type Value } from '../runtime.ts';
 import {
   CREATEDBY, CREATEDDATETIME, DATAAREAID, MODIFIEDBY, MODIFIEDDATETIME, RECID, RECVERSION, SYSTEM_FIELDS, TABLEID, type TableCode,
@@ -29,6 +30,7 @@ export interface Data {
   touched: boolean;
   /** Tables with changes that are not stored in the browser yet. */
   changed: Record<string, true>;
+  sql?: SqlStore;
 }
 
 /** The form in which rows leave the engine. Fields are found by their names, because a table can get new ones. */
@@ -41,6 +43,8 @@ export interface StoredTable {
 export interface StoredData {
   nextRecId: bigint;
   tables: Record<string, StoredTable>;
+  /** What the SQL scripts of the project made: tables, views, procedures and functions. */
+  sql?: SqlStore;
 }
 
 /** RecIds in a real environment are large numbers too. */
@@ -52,7 +56,7 @@ const systemTypes = ['int64', 'int', 'str:4', 'int', 'utcdatetime', 'str:20', 'u
 
 export function loadData(program: Program, stored?: StoredData): Data {
   const data: Data = {
-    tables: {}, nextRecId: stored?.nextRecId ?? FIRST_RECID, temporary: {}, nextKey: 1, before: {}, transaction: 0, touched: false, changed: {},
+    tables: {}, nextRecId: stored?.nextRecId ?? FIRST_RECID, temporary: {}, nextKey: 1, before: {}, transaction: 0, touched: false, changed: {}, sql: stored?.sql,
   };
   for (const [key, table] of Object.entries(stored?.tables ?? {})) {
     const cls = program.classes.find((c) => c.table?.name.toLowerCase() === key);
@@ -157,7 +161,7 @@ function uniqueKeys(table: TableCode, rows: Rows): Unique[] {
 }
 
 /** Puts rows into a table, or none of them when one breaks a unique index. */
-function putRows(table: TableCode, rows: Rows, list: Row[]): void {
+export function putRows(table: TableCode, rows: Rows, list: Row[]): void {
   const { indexes, company } = table;
   const keys = uniqueKeys(table, rows);
   const ids = new Set(list.map((row) => row[RECID]));
@@ -203,9 +207,12 @@ function change({ state }: Context, table: TableCode, rec: Rec, program: Program
     if (state.tts > 0) data.touched = true;
     return;
   }
-  const key = table.name.toLowerCase();
+  touch(data, table.name.toLowerCase(), state.tts > 0);
+}
+
+export function touch(data: Data, key: string, isOpen: boolean): void {
   data.changed[key] = true;
-  if (state.tts > 0 && !(key in data.before)) data.before[key] = new Map(data.tables[key]);
+  if (isOpen && !(key in data.before)) data.before[key] = new Map(data.tables[key]);
 }
 
 export function beginTransaction(data: Data): void {
@@ -214,12 +221,17 @@ export function beginTransaction(data: Data): void {
   data.transaction++;
 }
 
+/** What the SQL of a program did in the transaction ends with it too. */
+export const transactionEnds = new WeakMap<Data, (isAborted: boolean) => void>();
+
 export function commitTransaction(data: Data): void {
   data.before = {};
+  transactionEnds.get(data)?.(false);
 }
 
 /** Puts back every table that the transaction changed. The numbers it used are gone, as in a real database. */
 export function abortTransaction(data: Data): void {
+  transactionEnds.get(data)?.(true);
   Object.assign(data.tables, data.before);
   data.before = {};
 }
@@ -307,7 +319,7 @@ export function deleteRecord(context: Context, rec: Rec): void {
   rec.b.update = undefined;
 }
 
-function removeRows(table: TableCode, rows: Rows, list: Row[]): void {
+export function removeRows(table: TableCode, rows: Rows, list: Row[]): void {
   forget(table, uniqueKeys(table, rows), list);
   for (const row of list) rows.delete(row[RECID] as bigint);
 }

@@ -2,6 +2,7 @@
 
 import type { Attribute, ClassDecl, Expr, FieldDecl, MethodDecl } from './ast.ts';
 import { memberIndex, SYSTEM_CLASSES } from './builtins.ts';
+import { parentOf } from './ids.ts';
 import type { TableInfo } from './tables.ts';
 import type { Type } from './types.ts';
 
@@ -29,6 +30,8 @@ export interface ClassSymbol {
   /** The class of the system that this one comes from in the end. */
   system: string;
   interfaces: ClassSymbol[];
+  /** implements System.IDisposable */
+  isDisposable?: boolean;
   /** For a class with [ExtensionOf]: what it extends, or the name of a class of the system. */
   target?: ClassSymbol;
   systemTarget?: string;
@@ -49,6 +52,8 @@ export const EXTENDABLE = new Set(['object', 'systestcase', 'sysattribute', 'com
 
 /** The class of the system above another one. Everything else comes directly from Object. */
 export function systemParent(name: string): string | undefined {
+  const above = parentOf(name);
+  if (above) return above;
   // Conformance pI28: a record has no method toString, so it is no object.
   return ['object', 'common'].includes(name.toLowerCase()) ? undefined : 'Object';
 }
@@ -172,7 +177,12 @@ export function dispatchTable(cls: ClassSymbol): Record<string, number> {
 // ---- attributes
 
 const ATTRIBUTES = new Map(
-  ['DataContract', 'DataMember', 'ExtensionOf', 'Hookable', 'Replaceable', 'SubscribesTo', 'SysEntryPoint', 'SysObsolete', 'SysTestMethod', 'Wrappable'].map(
+  [
+    'DataContract', 'DataMember', 'ExtensionOf', 'Hookable', 'Replaceable', 'SubscribesTo', 'SysEntryPoint', 'SysObsolete', 'SysTestMethod', 'Wrappable',
+    'DataEventHandler', 'PreHandlerFor', 'PostHandlerFor', 'SysOperationLabel', 'SysOperationHelpText', 'SysOperationDisplayOrder',
+    // These say something to parts of F&O that the playground does not have, so they change nothing here.
+    'SysClientCacheDataMethod', 'SysClientAccessibleDataMethod', 'SysObsoleteAttribute', 'SysTestTarget', 'SysTestGranularity', 'SysTestCategory', 'SysTestPriority', 'SuppressBPWarning', 'Hidden', 'SysCodeOwner',
+  ].map(
     (name) => [name.toLowerCase(), name],
   ),
 );

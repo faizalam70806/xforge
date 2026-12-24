@@ -1,6 +1,6 @@
 // SysTestCase: the assertions of a test class.
 
-import { formatValue, RunError, sameElement, unsupported, aKind, kindOf, compareText, type Context, type Value } from '../runtime.ts';
+import { formatValue, isClr, RunError, sameElement, unsupported, aKind, kindOf, compareText, type Context, type Value } from '../runtime.ts';
 import { ANYTYPE, BOOLEAN, STR } from '../types.ts';
 import { decCompare, type Dec } from '../decimal.ts';
 import type { Builtin, BuiltinParameter } from './builtin.ts';
@@ -29,6 +29,7 @@ function equal(a: Value, b: Value, { program }: Context): boolean {
   const whole = (k: string): boolean => k === 'int' || k === 'int64';
   if (whole(x) && whole(y)) return BigInt(a as number) === BigInt(b as number);
   if (x !== y) return unsupported(`assertEquals with ${aKind(a)} and ${aKind(b)}`);
+  if (isClr(a)) return unsupported('assertEquals with two objects of .NET');
   if (x === 'str') return a !== b && compareText(a as string, b as string) === 0 ? unsupported('assertEquals with texts that differ only in case') : a === b;
   if (x === 'real') return decCompare(a as Dec, b as Dec) === 0;
   return sameElement(a, b, program);

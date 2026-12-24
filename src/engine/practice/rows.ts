@@ -78,6 +78,7 @@ const SECOND: Lists = {
 
 /** The companies of the practice rows. A program starts in the first one. */
 export const COMPANIES = ['dat', 'nord'];
+const COMPANY_NAMES = ['Summit Trading', 'Summit Trading North'];
 
 function keyOf(type: string): string {
   const [name, length] = type.split(' ');
@@ -145,5 +146,18 @@ export function practiceData(companies = COMPANIES): StoredData {
       }
     }
   });
+  companies.forEach((id, i) => {
+    add('DataArea', '', [id, COMPANY_NAMES[i]]);
+    add('CompanyInfo', '', [id, COMPANY_NAMES[i]]);
+  });
   return { nextRecId: next, tables };
+}
+
+/** Adds the practice tables that did not exist yet when a project got its rows. */
+export function completeData(data: StoredData): StoredData {
+  const all = practiceData();
+  let { nextRecId } = data;
+  const added = Object.entries(all.tables).filter(([key]) => !(key in data.tables)).map(([key, table]): [string, StoredTable] =>
+    [key, { ...table, rows: table.rows.map((row) => [nextRecId++, ...row.slice(1)]) }]);
+  return added.length ? { ...data, nextRecId, tables: { ...data.tables, ...Object.fromEntries(added) } } : data;
 }

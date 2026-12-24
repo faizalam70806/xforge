@@ -51,16 +51,18 @@ export function loadCases(): Case[] {
 
 const LIMIT = 5_000_000;
 
+const SQL_TEXT = 'The case compares the SQL text that goes to the database server of a real environment. The playground has its own data store and no such text, and the engine says so.';
+
 const LABELS = 'The texts behind @SYS1 are in label files of Microsoft, which do not belong in this project. The engine says so.';
 
 const MAPS = 'CustVendTable is a table map of Microsoft. Table maps are not part of the playground, and the engine says so.';
 const INHERITED = 'DirPerson and its relatives are tables that extend another table. The playground has no table inheritance, and the engine says so.';
 const VALID_TIME = 'The table keeps records with a validity period (validTimeState). The playground has none of these, and the engine says so.';
+const ENVIRONMENT = 'EnvironmentFactory tells about the installation of a real environment, which the playground does not have. The engine says so.';
 const ENTITY = 'CustCustomerGroupEntity is a data entity. The playground has no data entities, and the engine says so.';
 
 /** Cases that cannot pass here, and why. */
 export const SKIPPED: Record<string, string> = {
-  pB03_usingDirective: 'Path is the .NET class System.IO.Path. The test only looks like X++ because its using line is not part of the snippet.',
   pF87_changeCompany: 'The first value is USMF only because the test session was opened with capital letters. All later ones are usmf.',
   pG34_classConst: 'IfxAuditHelper is a class of Microsoft whose code does not belong in this project.',
   pG35_globalPrefix: 'The case only shows that Global::strMax is not empty. Which text it gives is not known.',
@@ -81,7 +83,7 @@ export const SKIPPED: Record<string, string> = {
   pI80_mapWithArgument: MAPS,
   pH07_queryRange: 'The query Cust is a query file of Microsoft. The playground has no query files, and the engine says so.',
   pH08_sysDa: 'The SysDa classes are not part of the playground, and the engine says so.',
-  pH71_selectGenerateOnly: 'The case shows the SQL text that goes to the database server. The playground has no SQL, and the engine says so.',
+  pH71_selectGenerateOnly: SQL_TEXT,
   pM32_polymorphicBuffer: INHERITED,
   pM33_validTimeStateEqualsRangeWhere: VALID_TIME,
   pM87_validTimeStateDateCounts: VALID_TIME,
@@ -97,12 +99,58 @@ export const SKIPPED: Record<string, string> = {
   pN17_selectFromEntity: ENTITY,
   pN18_countFromEntity: ENTITY,
   pK31_retryThroughFinallyInCatch: 'The real compiler crashes, so there is no value to compare. The engine says that it does not support this.',
+  pM54_sqlDivInWhere: SQL_TEXT,
+  pM55_sqlModInWhere: SQL_TEXT,
+  pM56_sqlOuterJoinConditionOnJoined: SQL_TEXT,
+  pM57_sqlWherePrecedence: SQL_TEXT,
+  pM58_sqlJoinWithoutWhere: SQL_TEXT,
+  pM59_sqlWhereReferencesLaterJoinedTable: SQL_TEXT,
+  pM60_sqlGroupByAcrossJoin: SQL_TEXT,
+  pM61_sqlAggregateWithJoin: SQL_TEXT,
+  pM62_sqlFieldListOnJoin: SQL_TEXT,
+  pM63_sqlOrderByJoinedField: SQL_TEXT,
+  pM64_sqlExistsJoin: SQL_TEXT,
+  pM65_sqlNotExistsJoin: SQL_TEXT,
+  pM66_sqlLikeLiteralCharacters: SQL_TEXT,
+  pM67_sqlTruthiness: SQL_TEXT,
+  pM68_sqlEnumAndFieldArithmetic: SQL_TEXT,
+  pM69_sqlValidTimeState: SQL_TEXT,
+  pM70_sqlCrossCompanyFirstOnly10: SQL_TEXT,
+  pM71_sqlForUpdateAndIndexHint: SQL_TEXT,
+  pM72_sqlProjectionSingleField: SQL_TEXT,
+  pM73_sqlOrInJoinCondition: SQL_TEXT,
+  pM74_sqlReverseAndFunctionValue: SQL_TEXT,
+  pM75_sqlThreeTableJoin: SQL_TEXT,
+  pM76_sqlNestedParenthesesAndNot: SQL_TEXT,
+  pM77_sqlDateAndUtcCompare: SQL_TEXT,
+  pM79_sqlIndexPlain: SQL_TEXT,
+  pM80_sqlIndexWithReverseAndJoin: SQL_TEXT,
+  pM81_sqlIndexWithJoin: SQL_TEXT,
+  pM82_sqlIndexWithReverse: SQL_TEXT,
+  pM83_sqlIndexOnJoinedTable: SQL_TEXT,
+  pM84_sqlValidTimeStateDateRange: SQL_TEXT,
+  pM85_sqlValidTimeStateAsOfDate: SQL_TEXT,
+  pM86_sqlValidTimeStateDateTimeRange: SQL_TEXT,
+  pN16_sqlSelectFromView: SQL_TEXT,
+  pN23_extensibleEnumInWhere: SQL_TEXT,
+  pN09_sqlDerivedTable: SQL_TEXT,
+  pB22_nestedType: 'The real compiler crashes here, so there is no value to compare. The playground runs it, because other cases use the same type.',
+  pB24_utcFromDateTime: 'The real compiler loses the value and gives an empty text. The engine says so and shows how to write it.',
+  pB82_genericDictionary: 'The real compiler loses the value that TryGetValue puts into the variable. The engine says so and shows how to write it.',
+  pB93_staticMemberAssign: 'The case reads the folder that the server runs in. The playground has none, and the engine says so.',
+  pC03_nullableParam: 'The real compiler stops here, so there is no value to compare. The engine says that it does not support System.Nullable.',
+  pC07_implicitOperatorOnAssign: 'The real compiler makes the year 1 out of the date. The engine says so and shows how to write it.',
+  pC33_clrPropertyChainThroughInterface: ENVIRONMENT,
+  pC34_clrPropertyChainNoGet: ENVIRONMENT,
+  pC39_xmlDoc: 'The XML classes of .NET are not part of the playground, and the engine says so.',
+  pE11_httpRangeNullableArgs: 'Azure.HttpRange belongs to a library of Azure, not to .NET. The engine says that it does not support it.',
+  pK13_doubleNegate: 'The real compiler ends the whole server here. The engine says so and shows how to write it.',
+  pL20_eventSubscribe: 'Events of .NET objects are not part of the playground, so it says "Not supported yet" where the real compiler refuses the handler.',
+  pL26_jObjectIndexer: 'Newtonsoft.Json is a library of its own. The engine says "Not supported yet" where the real compiler refuses the [ ].',
+  pL33_dateToDateTimeKind: 'The Kind of a System.DateTime depends on how the utcdatetime was made, which a value does not show. The engine stops when a program asks for it.',
 };
 
-/**
- * The snippets were compiled inside of this class, so they use its members without a prefix.
- * It is the part of DEVXppProbe in tools/conformance-tool.js that needs neither .NET nor a table.
- */
+/** The snippets were compiled inside of this class, so they use its members without a prefix. It is DEVXppProbe from tools/conformance-tool.js without its tables. */
 const PROBE = `
   public static int counter;
   public static int staticValue;
@@ -121,24 +169,25 @@ const PROBE = `
     if (!prmIsDefault(_value)) { instanceValue = _value; }
     return instanceValue;
   }
+  public static System.Text.StringBuilder builder;
+  public static System.Text.StringBuilder makeBuilder() { return new System.Text.StringBuilder('abc'); }
+  public System.Text.StringBuilder builderOf() { return new System.Text.StringBuilder('inst'); }
+  public static str readBuilder(System.Text.StringBuilder _builder) { return _builder.ToString(); }
+  public static System.String[] makeArray() { System.String[] ret = new System.String[2](); ret.SetValue('y', 1); return ret; }
+  public static System.Text.StringBuilder nullBuilder() { return null; }
 }`;
+/** The file of the real class starts with these lines. */
+const USINGS = 'using System.IO; using IO = System.IO;';
 
-/** Methods of DEVXppProbe that work with .NET objects. */
-const DOT_NET_PROBE = /\.?\b(makeBuilder|builderOf)\(/;
-
-/** Snippets that need .NET. Microsoft documents them as part of X++, but this project leaves them out. */
+/** Snippets that need .NET. */
 export function usesDotNet({ source }: Case): boolean {
-  return (
-    DOT_NET_PROBE.test(source) ||
-    /\bSystem\.|\busing\b|CLRInterop|Microsoft\.|Azure\.|\bIO\.|<\s*\w+\s*>|Newtonsoft|Dictionary|\bConvert::|StringBuilder|HttpRange|Regex/.test(source)
-  );
+  return /\bSystem\.|\busing\b|CLRInterop|Microsoft\.|Azure\.|\bIO\.|\bPath::|Newtonsoft|\b(?:makeBuilder|builderOf|readBuilder|makeArray|nullBuilder|builder)\b/.test(source);
 }
 
 export function runCase(c: Case): Outcome {
   if (c.name in SKIPPED) return { status: 'skip', detail: SKIPPED[c.name] };
-  if (DOT_NET_PROBE.test(c.source)) return { status: 'open', detail: 'needs a .NET object' };
 
-  const text = `public class DEVXppProbe { public static str run() {\n${c.source}\n}\n${PROBE}`;
+  const text = `${USINGS} public class DEVXppProbe { public static str run() {\n${c.source}\n}\n${PROBE}`;
   const tables = tablesFor(c.source);
   const compilation = compile([{ id: 'case', name: c.name, text }, ...tables]);
   const errors = compilation.diagnostics;

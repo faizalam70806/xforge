@@ -4,8 +4,11 @@
 import type { BinaryOp } from './ast.ts';
 import { anyBinary, divisionByZero } from './anytype.ts';
 import { BUILTINS, type Builtin } from './builtins.ts';
+import { isSystemFile } from './system/files.ts';
 import { ANY_OPERATORS, GOES_ON_THROWING, sourceOffset, type ArrayStart, type FunctionCode, type Program } from './bytecode.ts';
 import { systemMember } from './classes.ts';
+import { catches, rememberException, runClr } from './clr/run.ts';
+import type { Clr } from './clr/types.ts';
 import { changeRecords } from './data/change.ts';
 import { fetch, fieldNumber, fieldType, openCursor } from './data/query.ts';
 import { abortTransaction, beginTransaction, commitTransaction, loadData, newRecord, realTable, type Data, type StoredData } from './data/store.ts';
@@ -13,7 +16,7 @@ import { answerValue, type Answer, type Question } from './library/dialogs.ts';
 import { decAdd, decCompare, decDiv, decFromInt, DecimalOverflow, decMul, decNeg, decSub, decTruncate, type Dec } from './decimal.ts';
 import { SYSTEM_ENUM } from './enums.ts';
 import {
-  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, element, EMPTY_GUID, enumNumber, fitRecord, fromAny, Invoke, isInstance, isLike, isRec, numberToEnum, RunError, there, sameContainer, toAny, truthOf, UNKNOWN_EXCEPTION,
+  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, element, EMPTY_GUID, enumNumber, fitRecord, fromAny, Invoke, isInstance, isLike, isRec, numberToEnum, RunError, there, sameContainer, toAny, truthOf, UNKNOWN_EXCEPTION, UNNAMED_EXCEPTION,
   unsupported, type Arr, type Box, type Con, type Context, type Cursor, type Host, type Obj, type Rec, type RunErrorKind, type Thrown, type Value,
 } from './runtime.ts';
 import { SYSTEM_FIELDS } from './tables.ts';
@@ -30,6 +33,8 @@ export interface Frame {
   outer: number;
   /** The caller found the method while the program runs and wants the result as an anytype. */
   late?: boolean;
+  /** What setPrefix put in front of the messages of this call. */
+  prefix?: string;
 }
 
 /** A try that is still open. */
@@ -71,11 +76,13 @@ export interface VmState {
   ttsAt?: { file: string; offset: number };
   company: string;
   /** The messages of this run: how many, and the texts of the latest ones. */
-  messages: { count: number; texts: string[] };
+  messages: { count: number; texts: string[]; levels: number[] };
   /** The rows of all tables. */
   data: Data;
   /** Objects that belong to the session, such as the global cache. */
-  shared: { cache?: Obj; prefix?: boolean };
+  shared: { cache?: Obj; objectCache?: Obj };
+  /** For .NET: what CLRInterop::getLastException gives, if a function made an utcdatetime, and the language that the program chose. */
+  net: { last?: Clr; madeDates?: boolean; culture?: string };
   /** What the program wants to know while it waits, and the object for the answer. */
   question?: { question: Question; target: Value };
 }
@@ -97,7 +104,7 @@ export function startState(program: Program, fn: number, options: StartOptions =
   for (const array of program.staticArrays) statics[array.index] = fresh(program, array);
   return {
     status: 'running', frames: [{ fn, ip: 0, base: 0, passed: 0, outer: 0 }], stack: program.functions[fn].initial.slice(), steps: 0,
-    result: null, handlers: [], statics, tts: 0, company: options.company ?? 'dat', messages: { count: 0, texts: [] }, shared: {},
+    result: null, handlers: [], statics, tts: 0, company: options.company ?? 'dat', messages: { count: 0, texts: [], levels: [] }, shared: {}, net: {},
     data: loadData(program, options.data),
   };
 }
@@ -773,6 +780,16 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           break;
         }
 
+        case 115 /* CLR */: {
+          const passed = code[ip + 1];
+          sp -= passed;
+          const does = fn.constants[code[ip]] as string;
+          ip += 2;
+          stack[sp] = runClr(does, stack.slice(sp, sp + passed), context);
+          sp++;
+          break;
+        }
+
         default:
           throw new Error(`Unknown instruction ${code[ip - 1]} in ${fn.name}`);
       }
@@ -796,8 +813,9 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
       e.values.forEach((v, i) => (stack[sp + i] = v));
       const target = program.functions[e.fn];
       sp += e.values.length;
-      if (e.values.length === target.params) {
-        for (let i = 1; i <= target.types.length; i++) stack[sp - i] = fromAny(stack[sp - i], target.types.at(-i)!, program);
+      if (e.values.length >= target.required && e.values.length <= target.params) {
+        const self = target.params - target.types.length;
+        for (let i = self; i < e.values.length; i++) stack[sp - e.values.length + i] = fromAny(stack[sp - e.values.length + i], target.types[i - self], program);
         frame.ip = ip;
         frame = open(program, frames, stack, sp, e.fn, e.values.length, 0);
         frame.late = true;
@@ -808,17 +826,18 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         ip = 0;
         continue;
       }
-      e = new RunError(`${target.name} needs ${target.params} values, but the call has ${e.values.length}.`);
+      e = new RunError(`${target.name} does not take ${e.values.length} ${e.values.length === 1 ? 'value' : 'values'}.`);
     }
     const failure = e instanceof DecimalOverflow ? new RunError('This result is too large for a real.') : e;
     if (!(failure instanceof RunError)) throw e;
-    const place = { file: fn.file, offset: sourceOffset(fn, ip - 1) };
     frame.ip = ip;
+    const place = placeOf(program, frames);
     if (failure.kind !== 'error') {
       state.steps += budget - left;
       return fail(state, failure, place);
     }
-    const thrown = failure instanceof Again ? failure.thrown : { x: failure.exception, message: failure.message, ...place };
+    const thrown = failure instanceof Again ? failure.thrown : { x: failure.exception, message: failure.message, clr: failure.clr, ...place };
+    if (failure.clr) rememberException(state, failure.clr);
     const height = raise(program, state, thrown);
     if (height === undefined) {
       state.steps += budget - left;
@@ -837,6 +856,13 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
     ip = frame.ip;
     base = frame.base;
   }
+}
+
+/** Where the program stands. Inside of a class of the system, this is the line of the project that called it. */
+function placeOf(program: Program, frames: Frame[]): { file: string; offset: number } {
+  const frame = frames.findLast((f) => !isSystemFile(program.functions[f.fn].file)) ?? frames.at(-1)!;
+  const fn = program.functions[frame.fn];
+  return { file: fn.file, offset: sourceOffset(fn, frame.ip - 1) };
 }
 
 /** Lets a waiting program go on. */
@@ -875,6 +901,8 @@ function uncaught(program: Program, exception: number): string {
 }
 
 const IN_TRANSACTION = [SYSTEM_ENUM.Exception.UpdateConflict, SYSTEM_ENUM.Exception.DuplicateKeyException];
+/** The types of catch that do not get an UNNAMED_EXCEPTION. */
+const NOT_FOR_IT = [SYSTEM_ENUM.Exception.Error, SYSTEM_ENUM.Exception.Internal, SYSTEM_ENUM.Exception.CLRError];
 
 /**
  * Finds the catch or finally for an exception and moves the program there. Gives back the height
@@ -892,9 +920,13 @@ function raise(program: Program, state: VmState, thrown: Thrown): number | undef
         if (handler.tts > 0) {
           // Inside a transaction, only these two reach a catch, and only one that names them (conformance pH43 to pI58).
           if (c.exception === thrown.x && IN_TRANSACTION.includes(thrown.x)) target = c.target;
+        } else if (c.clr !== undefined) {
+          const takes = catches(c.clr, thrown);
+          if (takes === undefined) return -1;
+          if (takes) target = c.target;
         } else if (c.exception === undefined || c.exception === thrown.x) {
           target = c.target;
-        } else if (thrown.x === UNKNOWN_EXCEPTION) {
+        } else if (thrown.x === UNKNOWN_EXCEPTION || (thrown.x === UNNAMED_EXCEPTION && !NOT_FOR_IT.includes(c.exception))) {
           return -1;
         }
         if (target !== undefined) break;

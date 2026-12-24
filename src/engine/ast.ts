@@ -36,11 +36,12 @@ export type Expr = ExprNode &
     | { k: 'binary'; op: BinaryOp; left: Expr; right: Expr }
     | { k: 'conditional'; test: Expr; yes: Expr; no: Expr }
     | { k: 'call'; name: string; nameEnd: number; args: Expr[] }
-    | { k: 'staticCall'; cls: string; name: string; nameStart: number; nameEnd: number; args: Expr[] }
-    | { k: 'staticMember'; cls: string; name: string; nameStart: number }
+    /** ref is set for the name of a .NET type with points or < >. */
+    | { k: 'staticCall'; cls: string; ref?: TypeRef; name: string; nameStart: number; nameEnd: number; args: Expr[] }
+    | { k: 'staticMember'; cls: string; ref?: TypeRef; name: string; nameStart: number }
     | { k: 'member'; x: Expr; name: string; nameStart: number }
     | { k: 'methodCall'; x: Expr; name: string; nameStart: number; nameEnd: number; args: Expr[] }
-    | { k: 'new'; cls: string; args: Expr[]; /** checker */ index?: number; /** checker: the constructor, and the methods that calculate start values */ creator?: MethodDecl; inits?: MethodDecl[] }
+    | { k: 'new'; cls: string; ref?: TypeRef; /** new System.String[3]() */ sizes?: Expr[]; args: Expr[]; /** checker */ index?: number; /** checker: the constructor, and the methods that calculate start values */ creator?: MethodDecl; inits?: MethodDecl[] }
     | { k: 'container'; items: Expr[] }
     | { k: 'index'; x: Expr; index: Expr }
     /** super(...) */
@@ -52,6 +53,10 @@ export type Expr = ExprNode &
     /** (select CustGroup from CustGroup), a record without a variable. */
     | { k: 'selectExpr'; query: Query }
     /** eventhandler(this.method) or eventhandler(Class::method) */
+    /** byref x: a method of .NET can give the variable a value. */
+    | { k: 'byref'; x: Expr }
+    /** The type behind is and as, when it is one of .NET with points or < >. */
+    | { k: 'typeName'; ref: TypeRef }
     | { k: 'handler'; x?: Expr; cls?: string; name: string; nameStart: number; /** checker */ method?: MethodDecl }
     // The checker puts the following ones into the tree.
     /** An empty record of a table. */
@@ -80,6 +85,8 @@ export type Expr = ExprNode &
     | { k: 'isA'; x: Expr; key: string }
     /** x as Name: null when the object is something else. */
     | { k: 'asA'; x: Expr; key: string; /** Another object is an error: a value that goes into a variable of a class further down. */ strict?: boolean }
+    /** Something with .NET values. "does" says what, see clr/run.ts. The method can give new values to the variables in "outs". */
+    | { k: 'clr'; does: string; args: Expr[]; outs?: { target: Expr; from: string }[]; slot?: number }
     /** prmIsDefault */
     | { k: 'isDefault'; slot: number }
     /** Both values are anytypes. Their types are known only when the program runs. */
@@ -87,9 +94,20 @@ export type Expr = ExprNode &
   );
 
 export interface TypeRef extends Node {
+  /** With points for a type of .NET: System.Text.StringBuilder */
   name: string;
   /** str 20 */
   length?: number;
+  /** List<str, int> */
+  args?: TypeRef[];
+  /** System.String[] and System.Int32[,]: the number of positions of each [ ]. */
+  ranks?: number[];
+}
+
+/** using System.IO; or using IO = System.IO; at the top of a file */
+export interface Using extends Node {
+  name: string;
+  alias?: string;
 }
 
 export interface Variable extends Node {
@@ -116,6 +134,8 @@ export interface CatchBlock extends Node {
   body: Stmt;
   /** checker: the value of the enum Exception */
   exception?: number;
+  /** checker: the .NET type of the variable in "what", which gets the exception */
+  clr?: string;
 }
 
 export type AssignOp = '=' | '+=' | '-=' | '*=' | '/=';
@@ -135,6 +155,8 @@ export type Stmt = Node &
     | { k: 'for'; init?: Stmt; test?: Expr; update?: Stmt; body: Stmt }
     | { k: 'switch'; value: Expr; cases: SwitchCase[]; /** checker */ slot?: number }
     | { k: 'try'; body: Stmt; catches: CatchBlock[]; last?: Stmt; /** checker: two slots for what waits until finally is done */ slot?: number }
+    /** using (var x = new ...) { ... }. dispose is the statement that runs at its end. */
+    | { k: 'using'; resource: Extract<Stmt, { k: 'declare' }>; body: Stmt; /** checker */ dispose?: Stmt; slot?: number }
     /** object.event += eventhandler(...) */
     | { k: 'subscribe'; target: Expr; handler: Expr; add: boolean }
     /** Without a value it throws the caught exception again. */
@@ -274,5 +296,6 @@ export interface FileAst {
   classes: ClassDecl[];
   /** Statements outside a class, as a method without parameters. */
   loose?: MethodDecl;
+  usings: Using[];
   macros: string[];
 }

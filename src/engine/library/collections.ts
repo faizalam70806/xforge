@@ -269,7 +269,7 @@ const SHORT: Partial<Record<number, string>> = { [Types.String]: 'str', [Types.I
 
 const MAP: Builtin[] = [
   create('Map', [{ name: '_keyType', type: TYPES }, { name: '_valueType', type: TYPES }], 'Makes a map, which finds a value by its key.', ([key, value]) => [key, value, newList(), newList(), 0]),
-  method('Map', 'insert', [KEY, VALUE], BOOLEAN, 'Puts a value behind a key. It replaces the value that was there.', (o, [key, v]) => {
+  ...['insert', 'add'].map((name) => method('Map', name, [KEY, VALUE], BOOLEAN, 'Puts a value behind a key. It replaces the value that was there.', (o, [key, v]) => {
     const at = inMap(o, key);
     const value = element(o.f[1] as number, v);
     if (at >= 0) list(o, 3)[at] = value;
@@ -279,7 +279,7 @@ const MAP: Builtin[] = [
       changed(o);
     }
     return at < 0;
-  }),
+  })),
   method('Map', 'lookup', [KEY], ANYTYPE, 'Gives the value behind a key. Check exists first: a missing key is an error.', (o, [key]) => {
     const at = inMap(o, key);
     if (at < 0) throw new RunError(`The map has no key ${typeof key === 'string' || typeof key === 'number' ? key : 'of this value'}. Check exists first.`);

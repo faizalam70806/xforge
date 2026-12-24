@@ -89,7 +89,72 @@ function add(name: string, seconds: number, help: string): Builtin {
   };
 }
 
-export const DATES: Builtin[] = [
+/** Moves the date and keeps the time. */
+function addCalendar(name: string, months: number, help: string): Builtin {
+  return {
+    name, cls: 'DateTimeUtil', params: params(['_time', UTCDATETIME], ['_count', INT]), returns: UTCDATETIME, help,
+    run: ([u, n]) => {
+      if (int(u) === 0) unsupported(`DateTimeUtil::${name} with this result`);
+      return addMonths(Math.floor(int(u) / DAY_SECONDS), int(n) * months) * DAY_SECONDS + (int(u) % DAY_SECONDS);
+    },
+  };
+}
+
+const { IntvScale } = SYSTEM_ENUM;
+
+/** The first day of the interval in which a date lies. */
+function intervalStart(d: number, scale: number, name: string): number {
+  const { year, month } = ymd(d);
+  switch (scale) {
+    case IntvScale.Day:
+      return d;
+    case IntvScale.Week:
+    case IntvScale.YearWeek:
+      return d - weekDay(d) + 1;
+    case IntvScale.Month:
+    case IntvScale.YearMonth:
+      return dayNumber(year, month, 1)!;
+    case IntvScale.Quarter:
+    case IntvScale.YearQuarter:
+      return dayNumber(year, month - ((month - 1) % 3), 1)!;
+    case IntvScale.Year:
+      return dayNumber(year, 1, 1)!;
+    default:
+      return unsupported(`${name} with this value of IntvScale. Day, Week, Month, Quarter and Year work`);
+  }
+}
+
+/** How many intervals lie between two dates, counted by where the intervals begin. */
+function intervals(input: number, ref: number, scale: number, name: string): number {
+  if (!input || !ref) unsupported(`${name} for the empty date`);
+  const [to, from] = [intervalStart(input, scale, name), intervalStart(ref, scale, name)];
+  const [a, b] = [ymd(to), ymd(from)];
+  const months = (a.year - b.year) * 12 + a.month - b.month;
+  if (scale === IntvScale.Day) return to - from;
+  if (scale === IntvScale.Week || scale === IntvScale.YearWeek) return (to - from) / 7;
+  return scale === IntvScale.Year ? a.year - b.year : scale === IntvScale.Quarter || scale === IntvScale.YearQuarter ? months / 3 : months;
+}
+
+const interval = (name: string, returns: Type, help: string, run: (input: number, ref: number, scale: number) => Value): Builtin => ({
+  name, params: params(['input_date', DATE], ['ref_date', DATE], ['func', enumType('IntvScale')]), returns, help, run: ([a, b, scale]) => run(int(a), int(b), int(scale)),
+});
+
+const INTERVALS: Builtin[] = [
+  interval('intvNo', INT, 'Counts the intervals between two dates: intvNo(toDate, fromDate, IntvScale::Month).', (a, b, scale) => intervals(a, b, scale, 'intvNo')),
+  interval('intvMax', INT, 'Counts the intervals that a period touches.', (a, b, scale) => intervals(a, b, scale, 'intvMax') + 1),
+  interval('intvNorm', DATE, 'Gives the first day of the interval in which the second date lies.', (_, b, scale) => (b ? intervalStart(b, scale, 'intvNorm') : unsupported('intvNorm for the empty date'))),
+  {
+    name: 'intvName', params: params(['input_date', DATE], ['col', INT], ['func', enumType('IntvScale')]), returns: STR, help: 'Gives the name of the interval that lies so many intervals after the date.',
+    run: ([d, n, scale]) => {
+      if (int(d) === 0) unsupported('intvName for the empty date');
+      if (scale === IntvScale.WeekDay) return DAY_NAMES[weekDay(int(d) + int(n)) - 1].slice(0, 3);
+      return scale === IntvScale.Week ? String(isoWeek(int(d) + 7 * int(n))) : unsupported('intvName with this value of IntvScale. WeekDay and Week work');
+    },
+  },
+];
+
+const ALL: Builtin[] = [
+  ...INTERVALS,
   { name: 'today', params: [], returns: DATE, help: 'Gives the date of today.', run: (_, context) => today(context) },
   { name: 'systemDateGet', params: [], returns: DATE, help: 'Gives the date of today.', run: (_, context) => today(context) },
   {
@@ -263,6 +328,40 @@ export const DATES: Builtin[] = [
   ofDateTime('second', INT, 'Gives the second.', (u) => u % 60),
   ofDateTime('date', DATE, 'Gives the date without the time.', (u) => Math.floor(u / DAY_SECONDS)),
   ofDateTime('time', INT, 'Gives the seconds since midnight.', (u) => u % DAY_SECONDS),
+  addCalendar('addMonths', 1, 'Adds months. A day that the month does not have becomes its last day.'),
+  addCalendar('addYears', 12, 'Adds years.'),
+  { name: 'minValue', cls: 'DateTimeUtil', params: [], returns: UTCDATETIME, help: 'Gives the smallest value, which is also the empty one.', run: () => 0 },
+  { name: 'maxValue', cls: 'DateTimeUtil', params: [], returns: UTCDATETIME, help: 'Gives the largest value, 31 December 2154 at 23:59:59.', run: () => (MAX_DATE + 1) * DAY_SECONDS - 1 },
+  {
+    name: 'getSystemDateTime', cls: 'DateTimeUtil', params: [], returns: UTCDATETIME, help: 'Gives the date and time of now, in UTC.',
+    run: (_, context) => secondsNow(clock(context).getTime()),
+  },
+  {
+    name: 'getSystemDate', cls: 'DateTimeUtil', params: params(['_timezone', enumType('Timezone')]), returns: DATE, help: 'Gives the date of today in a time zone.',
+    run: (_, context) => Math.floor(clock(context).getTime() / 86_400_000) + UNIX_DAY,
+  },
+  {
+    name: 'getTimeNow', cls: 'DateTimeUtil', params: params(['_timezone', enumType('Timezone')]), returns: INT, help: 'Gives the seconds since midnight in a time zone.',
+    run: (_, context) => secondsNow(clock(context).getTime()) % DAY_SECONDS,
+  },
+  { name: 'getCompanyTimeZone', cls: 'DateTimeUtil', params: [], returns: enumType('Timezone'), help: 'Gives the time zone of the company. In the playground this is always UTC.', run: () => 0 },
+  {
+    name: 'applyTimeZoneOffset', cls: 'DateTimeUtil', params: params(['_time', UTCDATETIME], ['_timezone', enumType('Timezone')]), returns: UTCDATETIME,
+    help: 'Moves a time from UTC into a time zone. The playground knows only UTC, so nothing changes.', run: ([u]) => u,
+  },
+  {
+    name: 'removeTimeZoneOffset', cls: 'DateTimeUtil', params: params(['_time', UTCDATETIME], ['_timezone', enumType('Timezone')]), returns: UTCDATETIME,
+    help: 'Moves a time from a time zone to UTC. The playground knows only UTC, so nothing changes.', run: ([u]) => u,
+  },
+  {
+    name: 'parse', cls: 'DateTimeUtil', params: params(['_text', STR]), returns: UTCDATETIME, help: 'Reads the form that toStr gives: 2020-01-02T03:04:05',
+    run: ([t]) => {
+      const match = /^(\d{4})-(\d\d)-(\d\d)T(\d\d:\d\d:\d\d)$/.exec((t as string).trim());
+      const date = match ? dayNumber(Number(match[1]), Number(match[2]), Number(match[3])) : undefined;
+      const time = match ? parseTime(match[4]) : -1;
+      return date === undefined || date < 0 || date > MAX_DATE || time < 0 ? unsupported('DateTimeUtil::parse for this text. Use the form 2020-01-02T03:04:05') : date * DAY_SECONDS + time;
+    },
+  },
   add('addDays', DAY_SECONDS, 'Adds days.'),
   add('addHours', 3600, 'Adds hours.'),
   add('addMinutes', 60, 'Adds minutes.'),
@@ -276,3 +375,12 @@ export const DATES: Builtin[] = [
     run: ([a, b]) => BigInt(int(a) - int(b)),
   },
 ];
+
+/** After one of these, nobody knows the Kind of an utcdatetime that becomes a System.DateTime (conformance pL25 and pL33). */
+export const DATES = ALL.map((b): Builtin => (b.cls !== 'DateTimeUtil' || b.returns !== UTCDATETIME ? b : {
+  ...b,
+  run: (given, context) => {
+    context.state.net.madeDates = true;
+    return b.run(given, context);
+  },
+}));

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { loadCases, runCase, SKIPPED, usesDotNet } from './conformance/cases.ts';
 
 // How many cases pass today. The number only goes up: raise it when a step adds features.
-const PASSING = 545;
+const PASSING = 732;
 
 const cases = loadCases();
 const outcomes = cases.map((c) => ({ name: c.name, case: c, ...runCase(c) }));
@@ -15,10 +15,9 @@ test('no case of the real compiler gives a wrong result', () => {
   assert.ok(passing >= PASSING, `${passing} cases pass, but ${PASSING} did before`);
 });
 
-test('every case that needs no .NET passes, or the skip list says why not', () => {
-  const inScope = outcomes.filter((o) => !usesDotNet(o.case));
-  assert.equal(inScope.filter((o) => !o.case.d365).length, 229);
-  assert.deepEqual(inScope.filter((o) => o.status === 'open').map((o) => `${o.name}: ${o.detail}`), []);
+test('every case passes, or the skip list says why not', () => {
+  assert.equal(outcomes.filter((o) => !usesDotNet(o.case) && !o.case.d365).length, 230);
+  assert.deepEqual(outcomes.filter((o) => o.status === 'open').map((o) => `${o.name}: ${o.detail}`), []);
 });
 
 test('the skip list names real cases and gives a reason for each', () => {

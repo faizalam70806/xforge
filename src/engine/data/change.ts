@@ -36,7 +36,8 @@ export function changeRecords(change: ChangePlan, plan: QueryPlan, params: Value
     return row;
   });
   target.b.count = rows.length;
-  if (program.classes[cls].methods[kind] === undefined || target.b.skipMethods) {
+  const { methods, events } = program.classes[cls];
+  if ((methods[kind] === undefined && events?.[kind] === undefined) || target.b.skipMethods) {
     if (!rows.length) return [];
     if (kind === 'insert') insertRecords(context, target, rows);
     else if (kind === 'update') updateRows(context, target, rows);
@@ -44,7 +45,7 @@ export function changeRecords(change: ChangePlan, plan: QueryPlan, params: Value
     return [];
   }
   if (kind !== 'insert' && state.tts === 0) {
-    throw new RunError(`${program.classes[cls].name}: The table has its own method ${kind}, which needs ttsbegin and ttscommit around this statement.`);
+    throw new RunError(`${program.classes[cls].name}: The table has its own method ${kind} or a handler for it, which needs ttsbegin and ttscommit around this statement.`);
   }
   return rows.map((row, i) => {
     const rec = newRecord(program, cls);

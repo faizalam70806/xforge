@@ -3,6 +3,7 @@
 import type { BinaryOp, Expr, MethodDecl, Query, Stmt, Variable } from './ast.ts';
 import { ANY_OPERATORS, GOES_ON_THROWING, Op, type ArrayStart, type FunctionCode, type SearchCode, type TryCode } from './bytecode.ts';
 import { memberIndex } from './builtins.ts';
+import { zeroOf } from './clr/types.ts';
 import { findMethod, initializers, type ClassSymbol } from './classes.ts';
 import { DEC_ZERO, decFromInt } from './decimal.ts';
 import { SYSTEM_ENUMS } from './enums.ts';
@@ -28,6 +29,8 @@ export function defaultValue(type: Type): Value {
       return EMPTY_GUID;
     case 'container':
       return EMPTY_CON;
+    case 'clr':
+      return zeroOf(type.name);
     default:
       return null;
   }
@@ -113,6 +116,8 @@ type Region =
       /** The first instruction of the body. retry goes back to it. */
       top: number;
       inCatch: boolean;
+      /** The end of a using statement. retry does it on its way out. */
+      dispose?: Stmt;
       /** Missing without finally. */
       last?: { slot: number; exits: Exit[]; jumps: number[] };
     };
@@ -129,7 +134,20 @@ export function starter(method: MethodDecl, file: string, inits: MethodDecl[] = 
   // The only parameter that a started method can have is the Args of main.
   for (let i = 0; i < info.params.length; i++) code.push(Op.CALL_BUILTIN, memberIndex('args', 'new')!, 0);
   code.push(Op.CALL, info.index, info.params.length, Op.RETURN);
-  return { name: '', file, code: Int32Array.from(code), constants: [], initial: [], variables: [], params: 0, types: [], returns: 'anytype', tries: [], searches: [], positions: Int32Array.of(0, method.start) };
+  return { name: '', file, code: Int32Array.from(code), constants: [], initial: [], variables: [], params: 0, required: 0, types: [], returns: 'anytype', tries: [], searches: [], positions: Int32Array.of(0, method.start) };
+}
+
+/** Makes an object of a class whose constructor needs no values. */
+export function maker(cls: ClassSymbol): FunctionCode {
+  const { nameStart: start, nameEnd: end } = cls.decl;
+  const type: Type = { k: 'class', name: cls.name };
+  const none = { name: 'void', start, end };
+  const value: Expr = { k: 'new', cls: cls.name, index: cls.index, creator: findMethod(cls, 'new')?.method, inits: initializers(cls), args: [], type, start, end };
+  const method: MethodDecl = {
+    ...none, nameStart: start, nameEnd: end, modifiers: [], attributes: [], returns: none, params: [], body: [{ k: 'return', value, start, end }],
+    info: { index: -1, returns: type, params: [], self: 0, slots: [] },
+  };
+  return generate(method, '', cls.file);
 }
 
 /** Runs one test method with an object of its own: new, setUp, the test and tearDown, even after an error. */
@@ -255,6 +273,7 @@ class Generator {
       initial: info.slots.map((s) => defaultValue(s.type)),
       variables: info.slots.map((s) => s.name),
       params: info.self + info.params.length,
+      required: info.self + this.method.params.filter((p) => !p.init).length,
       types: info.params.map(typeKey),
       returns: typeKey(info.returns),
       tries: this.tries,
@@ -307,7 +326,7 @@ class Generator {
 
   /** The position of a value in the list of constants. */
   private pool(value: Value): number {
-    const key = value !== null && typeof value === 'object' && 'm' in value ? `real ${value.m} ${value.s}` : typeof value === 'object' ? JSON.stringify(value) : `${typeof value} ${value}`;
+    const key = value !== null && typeof value === 'object' && 'm' in value ? `real ${value.m} ${value.s}` : typeof value === 'object' ? JSON.stringify(value, (_, v: unknown) => (typeof v === 'bigint' ? `${v}n` : v)) : `${typeof value} ${value}`;
     let index = this.constantIndex.get(key);
     if (index === undefined) {
       index = this.constants.push(value) - 1;
@@ -418,6 +437,11 @@ class Generator {
         return this.switch(s);
       case 'try':
         return this.try(s);
+      case 'using': {
+        this.statement(s.resource);
+        const { slot, body, dispose, start, end } = s;
+        return this.try({ k: 'try', slot, body, catches: [], last: dispose, start, end }, dispose);
+      }
       case 'subscribe': {
         const { target, handler } = s;
         this.address(target);
@@ -537,12 +561,13 @@ class Generator {
     this.emit(Op.RETURN);
   }
 
-  private try(s: Extract<Stmt, { k: 'try' }>): void {
+  private try(s: Extract<Stmt, { k: 'try' }>, dispose?: Stmt): void {
     const info: TryCode = { catches: [], slot: s.slot ?? -1 };
     const region: Extract<Region, { k: 'try' }> = {
       k: 'try',
       top: this.code.length + 2,
       inCatch: false,
+      dispose,
       last: s.last && { slot: s.slot!, exits: [], jumps: [] },
     };
     this.emit(Op.TRY, this.tries.push(info) - 1);
@@ -557,7 +582,12 @@ class Generator {
     end();
     region.inCatch = true;
     for (const c of s.catches) {
-      info.catches.push({ exception: c.exception, target: this.code.length });
+      info.catches.push({ exception: c.exception, clr: c.clr, target: this.code.length });
+      if (c.clr) {
+        this.address(c.what!);
+        this.net('caught', 0);
+        this.store(c.what!);
+      }
       this.statement(c.body);
       end();
     }
@@ -594,6 +624,7 @@ class Generator {
         return;
       }
       this.emit(Op.END_TRY);
+      if (region.dispose) this.statement(region.dispose);
     }
   }
 
@@ -689,6 +720,10 @@ class Generator {
     if (type.k === 'real') this.emit(Op.COMPARE_REAL, Op.INT, 0);
     else if (type.k === 'str') this.emit(Op.COMPARE_TEXT, Op.INT, 0);
     this.emit(COMPARE[op]!);
+  }
+
+  private net(does: string, count: number): void {
+    this.emit(Op.CLR, this.pool(does), count);
   }
 
   private values(list: Expr[]): void {
@@ -841,6 +876,26 @@ class Generator {
         this.expr(e.x);
         this.convert(e.x.type!, e.type!);
         return;
+      case 'byref':
+        return this.expr(e.x);
+      case 'clr': {
+        this.values(e.args);
+        this.at(e.start);
+        this.net(e.does, e.args.length);
+        if (!e.outs) return;
+        // The call left its result and the values of its byref parameters.
+        this.emit(Op.STORE, e.slot!);
+        e.outs.forEach(({ target, from }, i) => {
+          this.address(target);
+          this.emit(Op.LOAD, e.slot!, Op.ELEMENT, i + 2);
+          const type = target.type!;
+          if (type.k !== 'clr') this.net(`from\t${from}\t${typeKey(type)}`, 1);
+          else if (type.name !== from) this.net(`cast\t${type.name}`, 1);
+          this.store(target);
+        });
+        this.emit(Op.LOAD, e.slot!, Op.ELEMENT, 1);
+        return;
+      }
       default:
         throw new Error(`No code for ${e.k}`);
     }

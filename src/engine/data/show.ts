@@ -9,7 +9,8 @@ import { loadData, type Row, type StoredData } from './store.ts';
 export interface TableView {
   label: string;
   columns: { name: string; label: string; isNumber: boolean }[];
-  rows: string[][];
+  /** SQL has NULL, which is null here. */
+  rows: (string | null)[][];
   /** Rows of the table. The list above can be shorter. */
   total: number;
 }

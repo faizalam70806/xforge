@@ -4,6 +4,7 @@ import { compile } from '../src/engine/engine.ts';
 import { practiceData } from '../src/engine/practice/rows.ts';
 import { PRACTICE_NAMES, PRACTICE_TABLES } from '../src/engine/practice/tables.ts';
 import { readDesign, splitTableFile, writeTableFile, type TableDesign } from '../src/engine/tables.ts';
+import { EXTENDED } from '../src/engine/types.ts';
 import { run, type Run } from './helpers.ts';
 
 const design = (more: Partial<TableDesign> = {}): TableDesign => ({
@@ -229,7 +230,12 @@ while (r.next()) { c = r.get(tableNum(CustTable)); t = r.get(tableNum(SalesTable
   assert.match(practice(`Query q = new Query();
 QueryBuildDataSource d = q.addDataSource(tableNum(CustTable)), s = d.addDataSource(tableNum(SalesTable));
 QueryRun r = new QueryRun(q);
-r.next();`).failure!.message, /One2One/);
+r.next();`).failure!.message, /without addLink or relations\(true\)/);
+  assert.match(practice(`Query q = new Query();
+QueryBuildDataSource d = q.addDataSource(tableNum(CustTable));
+d.addDataSource(tableNum(SalesTable)).relations(true);
+d.addDataSource(tableNum(CustGroup)).relations(true);
+new QueryRun(q).next();`).failure!.message, /One2One/);
 });
 
 test('names and numbers of tables, lists of records', () => {
@@ -289,6 +295,13 @@ while select h notexists join v where v.AccountNum == h.OrderAccount { n++; }
 while select c { if (!c.name()) n++; }
 while select l { if (l.LineAmount != l.SalesQty * l.SalesPrice) n++; if (l.salesTable().CustAccount != l.CustAccount) n++; }
 info(strFmt('%1', n));`), ['0']);
+});
+
+test('a class with the name of a system type does not break the tables', () => {
+  const classes = EXTENDED.map((t) => ({ id: t.name, name: t.name, text: `class ${t.name}\n{\n}\n` }));
+  assert.deepEqual(compile(classes).diagnostics, []);
+  const shelf = writeTableFile('', design());
+  assert.deepEqual(compile([{ id: 'p', name: 'Price', text: 'class Price\n{\n}\n' }, { id: 't', name: 'Books', kind: 'table', text: shelf }]).diagnostics, []);
 });
 
 test('ten thousand rows are quick', () => {

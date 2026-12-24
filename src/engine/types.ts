@@ -1,5 +1,7 @@
 // The static types of X++. The checker works with these, the VM mostly does not need them.
 
+import { showType } from './clr/types.ts';
+
 export type Type =
   | { k: 'int' }
   | { k: 'int64' }
@@ -19,6 +21,8 @@ export type Type =
   | { k: 'class'; name: string }
   /** A record of a table. Common fits every table. cls is the position in the class table. */
   | { k: 'record'; name: string; cls: number }
+  /** A type of .NET with its full name, such as System.Text.StringBuilder (clr/types.ts). */
+  | { k: 'clr'; name: string }
   /** The word null. It fits every class. */
   | { k: 'null' }
   | { k: 'void' }
@@ -48,6 +52,8 @@ export function typeName(t: Type): string {
       return t.name;
     case 'enum':
       return t.name || 'enum';
+    case 'clr':
+      return showType(t.name);
     case 'array':
       return `${typeName(t.of)} array`;
     case 'error':
@@ -68,13 +74,14 @@ export function aType(t: Type): string {
 /** The form a type has in the bytecode. */
 export function typeKey(t: Type): string {
   if (t.k === 'str') return t.length ? `str:${t.length}` : 'str';
-  if (t.k === 'enum' || t.k === 'class' || t.k === 'record') return `${t.k}:${t.name}`;
+  if (t.k === 'enum' || t.k === 'class' || t.k === 'record' || t.k === 'clr') return `${t.k}:${t.name}`;
   return t.k;
 }
 
 export function sameType(a: Type, b: Type): boolean {
   if (a.k !== b.k) return false;
   if (a.k === 'enum' || a.k === 'class' || a.k === 'record') return a.name.toLowerCase() === (b as { name: string }).name.toLowerCase();
+  if (a.k === 'clr') return a.name === (b as { name: string }).name;
   if (a.k === 'array') return sameType(a.of, (b as { of: Type }).of);
   return true;
 }
@@ -119,6 +126,21 @@ export const EXTENDED: ExtendedType[] = [
   { name: 'SalesQty', type: REAL, practice: true },
   { name: 'AmountCur', type: REAL, practice: true },
   { name: 'NoYesId', type: { k: 'enum', name: 'NoYes' }, practice: true },
+  ...['FromDate', 'ToDate', 'StartDate', 'EndDate', 'DocumentDate', 'DueDate', 'TransDateTime', 'FromDateTime', 'ToDateTime'].map((name): ExtendedType =>
+    ({ name, type: name.endsWith('Time') ? UTCDATETIME : DATE, practice: true })),
+  ...['Amount', 'Percent', 'InventQty', 'Weight', 'ItemNetWeight', 'ExchRate', 'AmountMSTDebit', 'AmountMSTCredit', 'SalesPrice', 'PurchPrice', 'CostPrice', 'LineAmount', 'DiscPct', 'DiscAmount'].map((name): ExtendedType =>
+    ({ name, type: REAL, practice: true })),
+  ...['Counter', 'NumberOf', 'Integer', 'ClassId', 'EnumId', 'Version', 'TransTime', 'TimeHour24', 'Days', 'ExtendedTypeId'].map((name): ExtendedType =>
+    ({ name, type: INT, practice: true })),
+  ...([
+    ['AccountNum', 20], ['AccountName', 60], ['Num', 20], ['Voucher', 20], ['InvoiceId', 20], ['DocumentNum', 20], ['LedgerJournalId', 20], ['JournalId', 20], ['ItemName', 60], ['NameAlias', 20],
+    ['DataAreaId', 4], ['SelectableDataArea', 4], ['UserId', 20], ['LanguageId', 7], ['Email', 80], ['Phone', 20], ['URL', 255], ['City', 60], ['Street', 250], ['ZipCode', 10],
+    ['LogisticsAddressCity', 60], ['LogisticsAddressZipCodeId', 10], ['LogisticsAddressCountryRegionId', 10], ['ClassDescription', 60], ['ClassName', 80], ['MethodName', 80], ['TableName', 80],
+    ['FieldName', 80], ['IdentifierName', 80], ['Caption', 255], ['Filename', 259], ['FileName', 259], ['FilePath', 259], ['TransactionTextId', 10], 
+    ['String30', 30], ['String50', 50], ['String255', 255], ['Str1260', 1260],
+  ] as [string, number][]).filter(([name], i, all) => all.findIndex(([other]) => other.toLowerCase() === name.toLowerCase()) === i)
+    .map(([name, length]): ExtendedType => ({ name, type: text(length), practice: true })),
+  ...['Notes', 'FreeTxt', 'SysInfoLogStr', 'LogText', 'Txt'].map((name): ExtendedType => ({ name, type: STR, practice: true })),
 ];
 export const EXTENDED_TYPES: Record<string, Type> = Object.fromEntries(EXTENDED.map((t) => [t.name.toLowerCase(), t.type]));
 
