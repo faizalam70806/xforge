@@ -2,14 +2,15 @@
 
 import { addProject, ENDINGS, projectEntries, ROWS } from '../store/archive.ts';
 import type { Database } from '../store/db.ts';
+import { addModel, looksLikeFo, readModel, writeModel, type FoFile } from '../store/fo-files.ts';
 import type { SyncReport } from '../store/folder.ts';
-import { canOpenFolders, FolderLinks, FolderProblem, type LinkStatus } from '../store/folder-links.ts';
+import { canOpenFolders, FolderLinks, FolderProblem, pick, type LinkStatus } from '../store/folder-links.ts';
 import type { ProjectRows } from '../store/rows.ts';
 import type { Versions } from '../store/versions.ts';
 import { isFile, NameProblem, type FileKind, type Workspace } from '../store/workspace.ts';
 import { readZip, writeZip, ZipProblem, type Entry } from '../store/zip.ts';
 import { h, icon } from './dom.ts';
-import { showToast, type MenuEntry } from './overlay.ts';
+import { showReport, showToast, type MenuEntry } from './overlay.ts';
 
 export interface TransferHost {
   workspace: Workspace;
@@ -28,7 +29,31 @@ export interface TransferHost {
   openFile(id: string): void;
 }
 
+/** A model of somebody has some hundreds of files. The ones of Microsoft have many thousands. */
+const MAX_MODEL_FILES = 5_000;
+
 const list = (names: string[]): string => (names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(names.length === 2 ? ' and ' : ', '));
+
+/** The files of a model of F&O in a folder, or nothing when it is no model. */
+async function modelFiles(top: FileSystemDirectoryHandle): Promise<Entry[] | undefined> {
+  const found: { path: string; handle: FileSystemFileHandle }[] = [];
+  let isModel = false;
+  const look = async (folder: FileSystemDirectoryHandle, path: string, depth: number): Promise<void> => {
+    for await (const handle of folder.values()) {
+      const inside = `${path}/${handle.name}`;
+      if (handle.kind === 'directory') {
+        if (/^Ax(Class|Enum|Table)$/.test(handle.name)) isModel = true;
+        if (depth < 6 && !handle.name.startsWith('.') && !/^(node_modules|bin|Reports|Resources)$/.test(handle.name)) await look(handle as FileSystemDirectoryHandle, inside, depth + 1);
+      } else if (/\.(xml|label\.txt)$/i.test(handle.name)) {
+        found.push({ path: inside, handle: handle as FileSystemFileHandle });
+        if (found.length > MAX_MODEL_FILES) throw new ZipProblem('This folder has too many XML files. Choose the folder of one model');
+      }
+    }
+  };
+  await look(top, top.name, 0);
+  if (!isModel) return undefined;
+  return Promise.all(found.map(async ({ path, handle }) => ({ path, bytes: new Uint8Array(await (await handle.getFile()).arrayBuffer()) })));
+}
 
 export class Transfer {
   private readonly host: TransferHost;
@@ -73,7 +98,12 @@ export class Transfer {
   openFolder(dropped?: FileSystemDirectoryHandle): Promise<void> {
     return this.attempt(async () => {
       if (!canOpenFolders() && !dropped) return this.importFolder();
-      const project = await this.links.open(dropped);
+      const handle = dropped ?? (await pick());
+      if (!handle) return;
+      // The files of F&O are XML. The page brings them in, but does not write into a model.
+      const model = await modelFiles(handle);
+      if (model) return this.addModel(model, handle.name);
+      const project = await this.links.open(handle);
       if (project === undefined) return;
       this.host.rows.forget(project);
       this.host.opened(project);
@@ -123,12 +153,15 @@ export class Transfer {
 
   menu(project: string): MenuEntry[] {
     const link = this.folder(project);
-    const zip: MenuEntry = { label: 'Download as .zip', icon: 'download', run: () => void this.download(project) };
-    if (!link) return [...(canOpenFolders() ? [{ label: 'Save in a folder on this computer…', icon: 'drive', run: () => void this.saveInFolder(project) } as const] : []), zip];
+    const zip: MenuEntry[] = [
+      { label: 'Download as .zip', icon: 'download', run: () => void this.download(project) },
+      { label: 'Download for F&O (.xml)', icon: 'download', run: () => void this.downloadModel(project) },
+    ];
+    if (!link) return [...(canOpenFolders() ? [{ label: 'Save in a folder on this computer…', icon: 'drive', run: () => void this.saveInFolder(project) } as const] : []), ...zip];
     return [
       ...(link.status === 'connected' ? [] : [{ label: `Reconnect the folder ${link.name}`, icon: 'drive', run: () => void this.connect(project) } as const]),
       { label: `Stop saving in the folder ${link.name}`, icon: 'close', run: () => void this.links.forget(project).then(() => showToast(`The files stay in the folder ${link.name} and in this browser, but changes no longer go there`)) },
-      zip,
+      ...zip,
     ];
   }
 
@@ -158,10 +191,66 @@ export class Transfer {
     const data = (await rows.isChanged(project)) ? await rows.of(project) : undefined;
     const bytes = await writeZip(projectEntries(workspace, project, data));
     const { name } = workspace.get(project)!;
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
-    h('a', { href: url, download: `${name}.zip` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    this.give(bytes, `${name}.zip`);
     showToast(`Downloaded ${name}.zip. It holds the files and the rows, but not the old versions`);
+  }
+
+  private give(bytes: Uint8Array<ArrayBuffer>, file: string): void {
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+    h('a', { href: url, download: file }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  // ---- F&O
+
+  async downloadModel(project: string): Promise<void> {
+    const { workspace } = this.host;
+    const { name } = workspace.get(project)!;
+    const { entries, left } = writeModel(name, workspace.files(project).map((f): FoFile => ({ kind: f.kind as FileKind, name: f.name, text: f.text ?? '' })));
+    const file = `${name} for FandO.zip`;
+    this.give(await writeZip(entries.map(({ path, text }) => ({ path, bytes: new TextEncoder().encode(text) }))), file);
+    if (left.length) showReport(`Downloaded ${file}`, 'READ ME.txt in it says how to use the files. These could not go along:', left);
+    else showToast(`Downloaded ${file}. READ ME.txt in it says how to use the files`);
+  }
+
+  /** Lets somebody choose the folder of a model, or single files. */
+  importModel(): void {
+    const dialog = h('dialog', { class: 'dialog', 'aria-label': 'Bring in files from F&O' });
+    const pick = (isFolder: boolean): void => {
+      dialog.close();
+      const input = h('input', isFolder ? { type: 'file', webkitdirectory: true, multiple: true } : { type: 'file', multiple: true, accept: '.xml,.txt,.zip' });
+      input.addEventListener('change', () => void this.attempt(async () => {
+        const files = [...(input.files ?? [])];
+        const zip = files.find((f) => f.name.toLowerCase().endsWith('.zip'));
+        if (zip) return this.addZip(zip);
+        const wanted = files.filter((f) => /\.(xml|label\.txt)$/i.test(f.name));
+        if (wanted.length > MAX_MODEL_FILES) throw new ZipProblem(`This folder has ${wanted.length.toLocaleString('en')} XML files. Choose the folder of one model`);
+        await this.addModel(await Promise.all(wanted.map(async (f): Promise<Entry> => ({ path: f.webkitRelativePath || f.name, bytes: new Uint8Array(await f.arrayBuffer()) }))), 'Model');
+      }));
+      input.click();
+    };
+    dialog.append(
+      h('h2', {}, 'Bring in files from F&O'),
+      h('p', {}, 'Choose the folder of your model. It has folders such as AxClass, AxEnum and AxTable. The files stay on your computer: the page only reads them, and nothing is sent anywhere.'),
+      h('div', { class: 'dialog-buttons' }, h('button', { type: 'button', class: 'key', onclick: () => pick(false) }, 'Single files'), h('button', { type: 'button', class: 'key strong', onclick: () => pick(true) }, 'Choose a folder')),
+    );
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  private async addModel(entries: Entry[], fallback: string): Promise<void> {
+    const found = readModel(entries);
+    if (!found.files.length) throw new ZipProblem('There are no classes, enums or tables of F&O in it');
+    const { project, left } = addModel(this.host.workspace, found, fallback);
+    this.host.opened(project.id);
+    const count = (kind: FileKind, one: string, many: string): string[] => {
+      const n = found.files.filter((f) => f.kind === kind).length;
+      return n ? [`${n} ${n === 1 ? one : many}`] : [];
+    };
+    const what = list([...count('class', 'class', 'classes'), ...count('enum', 'enum', 'enums'), ...count('table', 'table', 'tables')]);
+    if (left.length) showReport(`Brought in ${what}`, `They are in the project ${project.name}. The playground does not have everything of F&O, so these stayed out:`, left);
+    else showToast(`Brought in ${what}. They are in the project ${project.name}`);
   }
 
   upload(): void {
@@ -171,7 +260,11 @@ export class Transfer {
   }
 
   private addZip(file: File): Promise<void> {
-    return this.attempt(async () => this.add(await readZip(new Uint8Array(await file.arrayBuffer())), file.name));
+    return this.attempt(async () => {
+      const entries = await readZip(new Uint8Array(await file.arrayBuffer()));
+      if (looksLikeFo(entries.map((e) => e.path))) await this.addModel(entries, file.name.replace(/\.\w+$/, ''));
+      else await this.add(entries, file.name);
+    });
   }
 
   private async add(entries: Entry[], fallbackName: string, what?: string): Promise<void> {
@@ -185,7 +278,7 @@ export class Transfer {
   // ---- drop
 
   private makeDropZone(): void {
-    const cover = h('div', { class: 'drop-cover', 'aria-hidden': 'true' }, h('div', { class: 'drop-card' }, icon('drive'), h('strong', {}, 'Drop it here'), h('span', {}, 'A folder, a .zip, or single .xpp and .sql files')));
+    const cover = h('div', { class: 'drop-cover', 'aria-hidden': 'true' }, h('div', { class: 'drop-card' }, icon('drive'), h('strong', {}, 'Drop it here'), h('span', {}, 'A folder, a .zip, or single .xpp, .sql and F&O .xml files')));
     const isOutside = (e: DragEvent): boolean => e.dataTransfer?.types.includes('Files') ?? false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     addEventListener('dragover', (e) => {
@@ -220,7 +313,11 @@ export class Transfer {
       for (const file of files) {
         const ending = ENDINGS.find(([end]) => file.name.toLowerCase().endsWith(end));
         try {
-          if (!ending) left.push(file.name);
+          if (/\.xml$/i.test(file.name)) {
+            const found = readModel([{ path: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }]).files[0];
+            if (found) added.push(workspace.create(found.kind, found.name, this.host.target(), found.text).id);
+            else left.push(file.name);
+          } else if (!ending) left.push(file.name);
           else added.push(workspace.create(ending[1], file.name.slice(0, -ending[0].length), this.host.target(), (await file.text()).replace(/\r\n?/g, '\n')).id);
         } catch (e) {
           if (!(e instanceof NameProblem)) throw e;

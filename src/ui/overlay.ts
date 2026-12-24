@@ -85,6 +85,18 @@ export function showToast(text: string, action?: { label: string; run(): void })
   toast = { element, timer: setTimeout(hideToast, TOAST_MS) };
 }
 
+/** Says what has happened when a short message has no room for it. */
+export function showReport(title: string, text: string, list: string[]): void {
+  const dialog = h(
+    'dialog',
+    { class: 'dialog', 'aria-label': title },
+    h('form', { method: 'dialog' }, h('h2', {}, title), h('p', {}, text), h('ul', { class: 'report' }, ...list.map((line) => h('li', {}, line))), h('div', { class: 'dialog-buttons' }, h('button', { class: 'key strong' }, 'Done'))),
+  );
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 /** Lets somebody pick one of the places. Gives back nothing after Cancel. */
 export function choosePlace(title: string, places: { id: string; label: string }[], confirm: string): Promise<string | undefined> {
   return new Promise((resolve) => {

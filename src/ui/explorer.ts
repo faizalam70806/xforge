@@ -27,6 +27,7 @@ export interface ExplorerHost {
   projectMenu(project: string): MenuEntry[];
   openFolder(): void;
   upload(): void;
+  importModel(): void;
   /** The set of open folders has changed. */
   viewChanged(): void;
 }
@@ -327,6 +328,7 @@ export class Explorer {
             { label: 'New project', icon: 'project', run: () => this.startCreate('project') } as const,
             { label: 'Open a folder…', icon: 'drive', keys: 'Ctrl+O', run: () => this.host.openFolder() } as const,
             { label: 'Upload a .zip…', icon: 'upload', run: () => this.host.upload() } as const,
+            { label: 'Bring in F&O files…', icon: 'upload', run: () => this.host.importModel() } as const,
           ]
         : []),
     ];

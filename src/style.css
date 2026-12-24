@@ -2342,6 +2342,21 @@ footer {
   background: linear-gradient(var(--chosen), var(--chosen));
 }
 
+.dialog p {
+  margin: 0 0 12px;
+  line-height: 1.5;
+}
+
+.report {
+  max-height: 40vh;
+  margin: 0 0 14px;
+  padding: 10px 14px 10px 30px;
+  border-radius: 8px;
+  background: var(--well);
+  line-height: 1.6;
+  overflow: auto;
+}
+
 .dialog textarea {
   width: 100%;
   margin-top: 8px;

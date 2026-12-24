@@ -14,8 +14,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 8. **Done: published.** Repo https://github.com/faizalam70806/xforge, page https://faizalam70806.github.io/xforge/. Each push to main runs all tests and then updates the page.
 
 9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
-   - Done: the debugger, exercises that check themselves, share links.
-   - Next: F&O XML, offline use, a better editor for phones, more of X++, simple forms.
+   - Done: the debugger, exercises that check themselves, share links, F&O files in and out.
+   - Next: offline use, a better editor for phones, more of X++, simple forms.
    - Not started, needs a decision: accounts and cloud storage. They need a server.
 
 ## State of step 9
@@ -28,6 +28,11 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - `tests/exercises.test.ts` solves each exercise and checks that nobody passes with the first code. To add one, add it to the list; its `id` must never change, because the answers are stored with it.
 
 - Share links: `src/store/share.ts` packs the files (`#program=1.` and base64url of a checksum and the deflated JSON) and checks what comes in, because anybody can write a link. `ui/links.ts` copies and opens them. A link to a file takes along what `neededFiles` finds. Rows and folders are not in it. Longer than 60,000 characters is refused, from 8,000 on the page warns.
+
+- F&O files: `src/store/fo-files.ts` reads and writes the XML of classes, enums and tables, `store/xml.ts` is a small XML reader without DTD. Ways in: a folder, a .zip, single files, dropping them. `readModel` lists what stays out. Extended data types of a model become the plain type of the field, labels in en-US become text.
+- Export cuts a class only at its braces, so code goes along that the playground cannot run. Statements without a class become a class with `main`.
+- `tests/rules.test.ts` and `tests/fo-files.test.ts` use the files of a real project: 14 objects go in and out without a change.
+- Unverified: no F&O environment has read an exported file. `.axpp` packages are not supported.
 
 ## State of step 7
 

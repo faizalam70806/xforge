@@ -198,6 +198,7 @@ export class App {
       projectMenu: (project) => this.transfer.menu(project),
       openFolder: () => void this.transfer.openFolder(),
       upload: () => this.transfer.upload(),
+      importModel: () => this.transfer.importModel(),
       viewChanged: () => this.storeView(),
     });
     this.dataView = new DataView({
@@ -1081,6 +1082,7 @@ export class App {
       fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), fresh('New SQL script', 'sql'), fresh('New folder', 'folder'), fresh('New project', 'project'),
       { label: 'Open a folder of this computer', icon: 'drive', keys: `${ctrl}O`, run: () => void this.transfer.openFolder() },
       { label: 'Upload a .zip file', icon: 'upload', run: () => this.transfer.upload() },
+      { label: 'Bring in F&O files (.xml)', icon: 'upload', run: () => this.transfer.importModel() },
       ...(project ? this.transfer.menu(project.id).map(({ label, icon: sign, run }): PaletteItem => ({ label, icon: sign, run })) : []),
       ...(this.activeItem ? [{ label: 'Copy a link to the open file', icon: 'link', run: () => void this.links.shareFile(this.view.active!) } as const] : []),
       ...(project ? [{ label: `Copy a link to the project ${project.name}`, icon: 'link', run: () => void this.links.shareProject(project.id) } as const] : []),

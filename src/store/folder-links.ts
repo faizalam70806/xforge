@@ -218,7 +218,7 @@ export class FolderLinks {
   }
 }
 
-async function pick(): Promise<Handle | undefined> {
+export async function pick(): Promise<Handle | undefined> {
   if (!canOpenFolders()) throw new FolderProblem('This browser cannot open folders. Chrome and Edge on a computer can. Here you can download and upload a project as a .zip file.');
   try {
     return await page.showDirectoryPicker!({ id: 'xpp', mode: 'readwrite', startIn: 'documents' });
