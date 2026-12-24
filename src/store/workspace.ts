@@ -3,8 +3,8 @@
 import { readEnumFile } from '../engine/enums.ts';
 import { readDesign, splitTableFile } from '../engine/tables.ts';
 
-export type ItemKind = 'project' | 'folder' | 'class' | 'enum' | 'table' | 'sql';
-export type FileKind = 'class' | 'enum' | 'table' | 'sql';
+export type ItemKind = 'project' | 'folder' | 'class' | 'enum' | 'table' | 'label' | 'sql';
+export type FileKind = 'class' | 'enum' | 'table' | 'label' | 'sql';
 
 export interface Item {
   id: string;
@@ -124,9 +124,10 @@ export class Workspace {
     if (!clean) throw new NameProblem('Type a name.');
     if (clean.length > 80) throw new NameProblem('Use at most 80 characters.');
     if (FORBIDDEN.test(clean) || clean === '.' || clean === '..') throw new NameProblem('A name cannot contain \\ / : * ? " < > or |.');
-    if ((kind === 'enum' || kind === 'table') && !isClassName(clean)) throw new NameProblem(`The name of ${kind === 'enum' ? 'an enum' : 'a table'} has only letters, digits and _, and no digit in front.`);
+    const strict = { enum: 'an enum', table: 'a table', label: 'a label file' }[kind as string];
+    if (strict && !isClassName(clean)) throw new NameProblem(`The name of ${strict} has only letters, digits and _, and no digit in front.`);
     const siblings = parent === null ? this.projects : this.children(parent);
-    const twin = siblings.find((i) => i.id !== self && (i.kind === 'sql') === (kind === 'sql') && i.name.toLowerCase() === clean.toLowerCase());
+    const twin = siblings.find((i) => i.id !== self && (i.kind === 'sql') === (kind === 'sql') && (i.kind === 'label') === (kind === 'label') && i.name.toLowerCase() === clean.toLowerCase());
     if (twin) throw new NameProblem(`${twin.name} already exists here.`);
     return clean;
   }

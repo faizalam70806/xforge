@@ -1,5 +1,6 @@
 // The way into the engine: compile a project, start a program, run it in slices.
 
+import { parseLabels } from './labels.ts';
 import type { MethodDecl } from './ast.ts';
 import { sourceOffset, type ClassInfo, type FunctionCode, type Program } from './bytecode.ts';
 import { checkProject, type FieldSymbol, type FileUnit, type ProjectSymbols } from './checker.ts';
@@ -42,13 +43,15 @@ export function compile(all: SourceFile[]): Compilation {
   const read = (file: SourceFile): FileUnit => {
     const bag = new DiagnosticBag(file);
     const isEnum = file.kind === 'enum';
+    const isLabel = file.kind === 'label';
     const table = file.kind === 'table' ? parseTable(file, bag) : undefined;
     const practice = PRACTICE_TABLES.includes(file);
     return {
       id: file.id,
       name: file.name,
-      ast: isEnum ? { classes: [], usings: [], macros: [] } : parseFile(file.text, bag, isSystemFile(file.id)),
+      ast: isEnum || isLabel ? { classes: [], usings: [], macros: [] } : parseFile(file.text, bag, isSystemFile(file.id)),
       enum: isEnum ? parseEnum(file, bag) : undefined,
+      labels: isLabel ? parseLabels(file, bag) : undefined,
       table: table && (practice ? { ...table, practice, cached: CACHED.has(file.name) } : table),
       bag,
       locals: [],
@@ -57,7 +60,7 @@ export function compile(all: SourceFile[]): Compilation {
   };
   const units: FileUnit[] = [...files, ...PRACTICE_TABLES].map(read);
   const handlers = writeHandlers(units);
-  units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' ? [] : [f.text])), handlers?.file.text ?? '']).map(read));
+  units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' || f.kind === 'label' ? [] : [f.text])), handlers?.file.text ?? '']).map(read));
   if (handlers) units.push(read(handlers.file));
   const symbols = checkProject(units);
   handlers?.report(units.at(-1)!.bag);
@@ -175,6 +178,7 @@ function prepare(compilation: Compilation, file: string, host: Host, entry?: Sta
   const unit = used[0];
   if (!unit) return { ok: false, reason: 'This file does not exist any more.' };
   if (unit.enum) return { ok: false, reason: 'An enum cannot run. Open a class to start it.' };
+  if (unit.labels) return { ok: false, reason: 'A label file cannot run. Open a class to start it.' };
   if (unit.table && !entry) return { ok: false, reason: 'A table cannot run. Open a class to start it.' };
   const candidates = unit.ast.classes.map((c) => symbols.classes.get(c.name.toLowerCase())!);
   const tested = candidates.find((c) => isTestClass(c) && !c.methods.has('main'));

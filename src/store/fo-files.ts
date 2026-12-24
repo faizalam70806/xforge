@@ -3,6 +3,7 @@
 
 import { readEnumFile, writeEnumFile } from '../engine/enums.ts';
 import { tokenize, type Token } from '../engine/lexer.ts';
+import { readLabels, writeLabels } from '../engine/labels.ts';
 import { DiagnosticBag } from '../engine/source.ts';
 import { readDesign, splitTableFile, TABLE_KINDS, writeTableFile, type FieldDesign, type TableDesign } from '../engine/tables.ts';
 import { EXTENDED_TYPES, isExtended } from '../engine/types.ts';
@@ -29,7 +30,7 @@ const MAX_OBJECTS = 3_000;
 const KINDS: Record<string, string> = {
   AxForm: 'form', AxFormExtension: 'form extension', AxDataEntityView: 'data entity', AxView: 'view', AxQuery: 'query', AxMap: 'map', AxMenu: 'menu', AxMenuExtension: 'menu extension',
   AxMenuItemAction: 'menu item', AxMenuItemDisplay: 'menu item', AxMenuItemOutput: 'menu item', AxReport: 'report', AxSecurityDuty: 'security object', AxSecurityPrivilege: 'security object',
-  AxSecurityRole: 'security object', AxTableExtension: 'table extension', AxEnumExtension: 'enum extension', AxEdt: 'extended data type', AxEdtExtension: 'extended data type', AxLabelFile: 'label file',
+  AxSecurityRole: 'security object', AxTableExtension: 'table extension', AxEnumExtension: 'enum extension', AxEdt: 'extended data type', AxEdtExtension: 'extended data type', AxLabelFile: 'label file in another language',
 };
 const some = (list: string[]): string => list.slice(0, 3).join(', ') + (list.length > 3 ? ', …' : '');
 const plural = (n: number, word: string): string => (n === 1 ? `one ${word}` : `${n} ${word.replace(/y$/, 'ie')}s`);
@@ -38,21 +39,21 @@ const plural = (n: number, word: string): string => (n === 1 ? `one ${word}` : `
 
 /** Reads the files of one or more models. */
 export function readModel(entries: Entry[]): Imported {
-  const labels = new Map<string, string>();
+  const labels: FoFile[] = [];
   const edts = new Map<string, Element>();
   const objects: { path: string; xml: Element }[] = [];
   const damaged: string[] = [];
   for (const { path, bytes } of entries) {
-    const labelFile = /(?:^|\/)(\w+)\.en-us\.label\.txt$/i.exec(path);
-    if (labelFile) readLabels(labelFile[1], new TextDecoder().decode(bytes), labels);
+    const [, name] = /(?:^|\/)([A-Za-z_]\w*)\.en-us\.label\.txt$/i.exec(path) ?? [];
+    if (name) labels.push({ kind: 'label', name, text: writeLabels(readLabels(new TextDecoder().decode(bytes))) });
     if (!/\.xml$/i.test(path)) continue;
     const xml = readXml(new TextDecoder().decode(bytes));
     if (!xml) damaged.push(path.split('/').at(-1)!);
     else if (/^Ax[A-Z]/.test(xml.name) && xml.name !== 'AxModelInfo') objects.push({ path, xml });
     if (xml?.name === 'AxEdt') edts.set((valueOf(xml, 'Name') ?? '').toLowerCase(), xml);
   }
-  const words = (label: string | undefined): string => (label === undefined ? '' : (labels.get(label.toLowerCase()) ?? label));
   const files: FoFile[] = [];
+  const hasLabels = (xml: Element): boolean => /[_.]en-us$/i.test(valueOf(xml, 'Name') ?? '') && labels.some((f) => f.name.toLowerCase() === valueOf(xml, 'LabelFileId')?.toLowerCase());
   const others = new Map<string, number>();
   const lost = new Set<string>();
   const unknown = new Set<string>();
@@ -60,9 +61,9 @@ export function readModel(entries: Entry[]): Imported {
     const name = valueOf(xml, 'Name') ?? '';
     if (['AxClass', 'AxInterface', 'AxEnum', 'AxTable'].includes(xml.name) && !isClassName(name)) damaged.push(name || xml.name);
     else if (xml.name === 'AxClass' || xml.name === 'AxInterface') files.push({ kind: 'class', name, text: readCode(xml, `class ${name}\n{\n}`) });
-    else if (xml.name === 'AxEnum') files.push({ kind: 'enum', name, text: readEnum(xml, words) });
-    else if (xml.name === 'AxTable') files.push({ kind: 'table', name, text: readTable(xml, words, edts, lost, unknown) });
-    else {
+    else if (xml.name === 'AxEnum') files.push({ kind: 'enum', name, text: readEnum(xml) });
+    else if (xml.name === 'AxTable') files.push({ kind: 'table', name, text: readTable(xml, edts, lost, unknown) });
+    else if (xml.name !== 'AxLabelFile' || !hasLabels(xml)) {
       const what = KINDS[xml.name] ?? xml.name;
       others.set(what, (others.get(what) ?? 0) + 1);
     }
@@ -75,15 +76,7 @@ export function readModel(entries: Entry[]): Imported {
     ...(objects.length > MAX_OBJECTS ? [`${objects.length - MAX_OBJECTS} more objects. The playground takes ${MAX_OBJECTS.toLocaleString('en')} at once`] : []),
   ];
   const first = objects.find(({ xml }) => ['AxClass', 'AxInterface', 'AxEnum', 'AxTable'].includes(xml.name));
-  return { model: first?.path.split('/').slice(0, -1).filter((part) => !/^Ax[A-Z]/.test(part)).at(-1), files, left };
-}
-
-/** Key=Text, and behind it a line with ; for the translators. */
-function readLabels(file: string, text: string, labels: Map<string, string>): void {
-  for (const line of text.replace(/^\ufeff/, '').split(/\r?\n/)) {
-    const [, key, label] = /^([^\s;=][^=]*)=(.*)$/.exec(line) ?? [];
-    if (key) labels.set(`@${file}:${key.trim()}`.toLowerCase(), label.trim());
-  }
+  return { model: first?.path.split('/').slice(0, -1).filter((part) => !/^Ax[A-Z]/.test(part)).at(-1), files: [...files, ...labels], left };
 }
 
 /** Puts the methods into the braces of the declaration, as Visual Studio shows them. */
@@ -115,13 +108,13 @@ function indented(method: string, by = 4): string {
     .join('\n');
 }
 
-function readEnum(xml: Element, words: (label?: string) => string): string {
+function readEnum(xml: Element): string {
   const values = childrenOf(xml, 'EnumValues', 'AxEnumValue');
   // F&O leaves a 0 out. When no element has a number, their order counts.
   const hasNumbers = values.some((v) => child(v, 'Value'));
   return writeEnumFile({
     extensible: /^true$/i.test(valueOf(xml, 'IsExtensible') ?? ''),
-    elements: values.map((v, i) => ({ name: valueOf(v, 'Name') ?? '', label: words(valueOf(v, 'Label')), value: hasNumbers ? Number(valueOf(v, 'Value') ?? 0) : i })),
+    elements: values.map((v, i) => ({ name: valueOf(v, 'Name') ?? '', label: valueOf(v, 'Label') ?? '', value: hasNumbers ? Number(valueOf(v, 'Value') ?? 0) : i })),
   });
 }
 
@@ -151,19 +144,19 @@ function fieldType(field: Element, edts: Map<string, Element>, unknown: Set<stri
   return base === 'String' ? `str ${Number(size) > 0 ? size : 10}` : (BASE_TYPES[base] ?? 'str 10');
 }
 
-function readTable(xml: Element, words: (label?: string) => string, edts: Map<string, Element>, lost: Set<string>, unknown: Set<string>): string {
+function readTable(xml: Element, edts: Map<string, Element>, lost: Set<string>, unknown: Set<string>): string {
   if (child(xml, 'Relations')?.children.length) lost.add('the relations of tables');
   if (child(xml, 'DeleteActions')?.children.length) lost.add('the delete actions of tables');
   if (childrenOf(xml, 'FieldGroups', 'AxTableFieldGroup').some((g) => child(g, 'Fields')?.children.length)) lost.add('the field groups of tables');
   if (valueOf(xml, 'SupportInheritance')?.toLowerCase() === 'yes' || valueOf(xml, 'Extends')) lost.add('the inheritance of tables');
   if (valueOf(xml, 'ValidTimeStateFieldType')) lost.add('the validity periods of tables');
   return writeTableFile(readCode(xml, `public class ${valueOf(xml, 'Name')} extends common\n{\n}`), {
-    label: words(valueOf(xml, 'Label')),
+    label: valueOf(xml, 'Label') ?? '',
     type: TABLE_KINDS.find((k) => k.toLowerCase() === valueOf(xml, 'TableType')?.toLowerCase()) ?? 'Regular',
     company: valueOf(xml, 'SaveDataPerCompany')?.toLowerCase() !== 'no',
     created: isYes(xml, 'CreatedDateTime') || isYes(xml, 'CreatedBy'),
     modified: isYes(xml, 'ModifiedDateTime') || isYes(xml, 'ModifiedBy'),
-    fields: childrenOf(xml, 'Fields', 'AxTableField').map((f): FieldDesign => ({ name: valueOf(f, 'Name') ?? '', type: fieldType(f, edts, unknown), label: words(valueOf(f, 'Label')), mandatory: isYes(f, 'Mandatory') })),
+    fields: childrenOf(xml, 'Fields', 'AxTableField').map((f): FieldDesign => ({ name: valueOf(f, 'Name') ?? '', type: fieldType(f, edts, unknown), label: valueOf(f, 'Label') ?? '', mandatory: isYes(f, 'Mandatory') })),
     indexes: childrenOf(xml, 'Indexes', 'AxTableIndex').map((x) => ({
       name: valueOf(x, 'Name') ?? '', unique: valueOf(x, 'AllowDuplicates')?.toLowerCase() === 'no', fields: childrenOf(x, 'Fields', 'AxTableIndexField').map((f) => valueOf(f, 'DataField') ?? ''),
     })),
@@ -173,7 +166,7 @@ function readTable(xml: Element, words: (label?: string) => string, edts: Map<st
 /** Could these be files of F&O? */
 export const looksLikeFo = (paths: string[]): boolean => paths.some((p) => /\.xml$/i.test(p)) && !paths.some((p) => /\.(xpp|sql|enum\.json)$/i.test(p));
 
-const FOLDERS: Partial<Record<FileKind, string>> = { class: 'Classes', enum: 'Enums', table: 'Tables' };
+const FOLDERS: Partial<Record<FileKind, string>> = { class: 'Classes', enum: 'Enums', table: 'Tables', label: 'Labels' };
 
 /** Makes a project out of a model, with the folders that developers know from Visual Studio. */
 export function addModel(workspace: Workspace, { model, files, left }: Imported, fallback: string): { project: Item; left: string[] } {
@@ -211,7 +204,7 @@ export interface Exported {
 const NOTE = `These files come from XFORGE++, a learning tool. It is not Microsoft's compiler.
 Nobody has tested them in Dynamics 365 F&O. Build them there and look at the messages.
 
-1. Copy the folders AxClass, AxEnum and AxTable into the folder of your own model.
+1. Copy the folders AxClass, AxEnum, AxTable and AxLabelFile into the folder of your own model.
 2. In Visual Studio, refresh the models, add the objects to your project and build it.
 
 A table that is in your model already has more than the file here: relations, field groups, delete actions.
@@ -227,7 +220,11 @@ export function writeModel(name: string, files: FoFile[]): Exported {
   };
   for (const file of files) {
     if (file.kind === 'sql') left.push(`${file.name}: F&O has no files for SQL scripts`);
-    else if (file.kind === 'enum') {
+    else if (file.kind === 'label') {
+      const [folder, content] = [`${name}/AxLabelFile`, `${file.name}.en-US.label.txt`];
+      entries.push({ path: `${folder}/LabelResources/en-US/${content}`, text: `\ufeff${file.text}` });
+      add('AxLabelFile', `${file.name}_en-US`, `\t<LabelContentFileName>${content}</LabelContentFileName>\n\t<LabelFileId>${file.name}</LabelFileId>\n\t<RelativeUriInModelStore>${name}\\${name}\\AxLabelFile\\LabelResources\\en-US\\${content}</RelativeUriInModelStore>\n`);
+    } else if (file.kind === 'enum') {
       const info = readEnumFile(file.text);
       if (info) add('AxEnum', file.name, enumXml(info));
       else left.push(`${file.name}: the file is damaged`);

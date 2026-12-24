@@ -35,7 +35,7 @@ export class Links {
     const item = workspace.get(id)!;
     const all = this.host.sources(id);
     // A script reads tables by their names, which nobody can see from outside.
-    const needs = new Set(item.kind === 'sql' ? all.filter((f) => f.kind === 'table' || f.kind === 'enum').map((f) => f.id) : await this.host.needs(all, id));
+    const needs = new Set(item.kind === 'sql' ? all.filter((f) => f.kind === 'table' || f.kind === 'enum' || f.kind === 'label').map((f) => f.id) : await this.host.needs(all, id));
     needs.delete(id);
     const files = [all.find((f) => f.id === id)!, ...all.filter((f) => needs.has(f.id))].map((f) => ({
       name: exerciseOf(workspace.get(f.id))?.name ?? workspace.get(f.id)?.copyAs ?? f.name, kind: (f.kind ?? 'class') as FileKind, text: f.text,

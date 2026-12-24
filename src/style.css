@@ -201,6 +201,7 @@ button:disabled {
 .icon-class,
 .icon-enum,
 .icon-table,
+.icon-label,
 .icon-sql {
   --kind: var(--accent);
   width: 20px;
@@ -218,6 +219,10 @@ button:disabled {
 
 .icon-table {
   --kind: var(--warning);
+}
+
+.icon-label {
+  --kind: color-mix(in srgb, var(--error) 45%, var(--accent));
 }
 
 .icon-sql {
@@ -671,7 +676,7 @@ h1 {
   outline-offset: -2px;
 }
 
-.row > .icon:not(.icon-class, .icon-enum, .icon-table, .icon-sql) {
+.row > .icon:not(.icon-class, .icon-enum, .icon-table, .icon-label, .icon-sql) {
   width: 20px;
   padding: 0 2px;
   color: var(--muted);
@@ -1945,6 +1950,16 @@ main {
 
 .form-enum {
   max-width: 640px;
+}
+
+/* What the grid below is for. */
+.form-help {
+  margin: 0 0 14px 10px;
+  color: var(--muted);
+}
+
+.form-help code {
+  color: var(--ink);
 }
 
 .form h2 {

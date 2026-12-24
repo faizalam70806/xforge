@@ -26,11 +26,11 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 - **Share a program as a link.** The code is packed into the address itself, behind the `#`, which a browser does not send to any server. Whoever opens it gets the files as a new project. Nothing starts by itself.
 - **Works without internet.** After the first visit, the page is on your computer and opens offline. Chrome and Edge can install it like an app, with the button under the files. On an iPhone or iPad, use Share and then Add to Home Screen.
 - **26 exercises that check themselves**, from the first `info` to joins and transactions. Run calls your code with more values, says in plain words what is still wrong, and there are hints and a solution.
-- **26 examples** from easy to hard.
+- **27 examples** from easy to hard.
 
 ## What it cannot do
 
-Forms, reports, data entities, label files, batch jobs, security and Microsoft's business logic are not part of it. The program then stops with "Not supported yet" and the line, because a wrong result would be worse.
+Forms, reports, data entities, batch jobs, security and Microsoft's business logic are not part of it. The program then stops with "Not supported yet" and the line, because a wrong result would be worse.
 
 So most programs from a real F&O project do not run here as they are, because they call Microsoft's code. Programs that need only the language, the system classes and the practice tables do.
 

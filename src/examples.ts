@@ -1417,4 +1417,59 @@ class DeadlineReport
 `,
     }],
   },
+  {
+    title: 'Texts in a label file',
+    files: [
+      {
+        name: 'ParcelDesk',
+        text: code`// The texts for people are in the label file Parcel, not in the code. So they can change,
+// or get a second language, without a change in a class.
+
+class ParcelDesk
+{
+    public static void main(Args _args)
+    {
+        // The names of the enum values are labels as well.
+        for (int step = 0; step < enumCnt(ParcelState); step++)
+        {
+            ParcelState state = step;
+            info(strFmt("@Parcel:Status", 1042, state));
+        }
+
+        // A label needs the whole text for itself. This one is an ordinary text.
+        info("Look up @Parcel:Status");
+
+        // literalStr gives the id, not the text.
+        info(literalStr("@Parcel:Status"));
+
+        // An id that the file does not have stays as it is. That shows what is missing.
+        warning("@Parcel:Lost");
+    }
+}
+`,
+      },
+      {
+        name: 'Parcel',
+        kind: 'label',
+        text: `Delivered=at your door
+OnTheWay=on the way
+Packed=ready to go
+Status=Parcel %1 is %2.
+ ;%1 is the number of the parcel, %2 where it is
+`,
+      },
+      {
+        name: 'ParcelState',
+        kind: 'enum',
+        text: writeEnumFile({
+          extensible: false,
+          elements: [
+            { name: 'Packed', label: '@Parcel:Packed', value: 0 },
+            { name: 'OnTheWay', label: '@Parcel:OnTheWay', value: 1 },
+            { name: 'Delivered', label: '@Parcel:Delivered', value: 2 },
+          ],
+        }),
+      },
+    ],
+  },
 ];

@@ -58,7 +58,7 @@ const NOT_SUPPORTED: [string, string][] = [
   ['Forms and reports', 'FormRun form;'],
   ['Tables that extend another table', 'DirPerson person;'],
   ['Data entities', 'CustCustomerGroupEntity entity;'],
-  ['Label files', 'info("@SYS1");'],
+  ['Labels of Microsoft', 'info("@SYS1");'],
   ['`validTimeState`', 'CustGroup g; select validtimestate(today()) g;'],
   ['Full text search and SysDa', 'SysDaQueryObject query;'],
   ['Batch jobs', 'BatchHeader header;'],

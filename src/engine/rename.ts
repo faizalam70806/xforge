@@ -9,7 +9,7 @@ import { splitTableFile } from './tables.ts';
 import { RESERVED } from './words.ts';
 
 /** The part of a file that holds code. */
-const codeOf = (file: SourceFile): string => (file.kind === 'enum' || file.kind === 'sql' ? '' : file.kind === 'table' ? splitTableFile(file.text).code : file.text);
+const codeOf = (file: SourceFile): string => (file.kind === 'enum' || file.kind === 'label' || file.kind === 'sql' ? '' : file.kind === 'table' ? splitTableFile(file.text).code : file.text);
 
 const same = (a: Place, b: Place): boolean => a.file === b.file && a.start === b.start;
 

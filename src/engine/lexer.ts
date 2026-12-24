@@ -154,7 +154,6 @@ class Lexer {
             value += x;
           }
         }
-        if (/^@([A-Za-z]+\d+|[A-Za-z_]\w*:\w+)$/.test(value)) notYet('label files', start, at);
         push('str', start, undefined, value);
         continue;
       }

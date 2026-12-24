@@ -398,7 +398,8 @@ export class TouchEditor implements CodeEditor {
     const line = text.slice(text.lastIndexOf('\n', at - 1) + 1, at);
     const word = (file.isSql ? /[@#]{0,2}[\p{L}_][\p{L}\p{N}_@#$]*$|[@#]{1,2}$/u : /[a-z_]\w*$/i).exec(line)?.[0] ?? '';
     const lead = line.slice(0, line.length - word.length);
-    if ((!word && !/(::|\.|#)$/.test(lead)) || /\d\.$/.test(lead) || this.isWords(at)) return nothing();
+    const isLabel = !file.isSql && /["']@(\w+:)?$/.test(lead);
+    if ((!word && !isLabel && !/(::|\.|#)$/.test(lead)) || /\d\.$/.test(lead) || (this.isWords(at) && !isLabel)) return nothing();
     const ask = ++this.asked;
     const all = await this.events.suggest(id, at);
     if (ask !== this.asked || id !== this.id || text !== this.text || at !== this.field.selectionStart) return;

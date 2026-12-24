@@ -184,7 +184,7 @@ function registerLanguage(suggest: (model: monaco.editor.ITextModel, offset: num
     triggerCharacters: [':', '.', '#', '@'],
     async provideCompletionItems(model, position, context) {
       const before = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
-      if (context.triggerCharacter === ':' && !before.endsWith('::')) return { suggestions: [] };
+      if (context.triggerCharacter === ':' && !before.endsWith('::') && !/["']@\w+:$/.test(before)) return { suggestions: [] };
       const isSql = model.getLanguageId() === SQL;
       const word = model.getWordUntilPosition(position);
       const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
@@ -316,7 +316,7 @@ export class MonacoEditor implements CodeEditor {
       overviewRulerBorder: false,
       hideCursorInOverviewRuler: true,
       ariaLabel: 'Code',
-      quickSuggestions: { other: true, comments: false, strings: false },
+      quickSuggestions: { other: true, comments: false, strings: true },
       cursorSmoothCaretAnimation: 'on',
       cursorBlinking: 'smooth',
       smoothScrolling: true,

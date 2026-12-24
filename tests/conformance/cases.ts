@@ -53,7 +53,7 @@ const LIMIT = 5_000_000;
 
 const SQL_TEXT = 'The case compares the SQL text that goes to the database server of a real environment. The playground has its own data store and no such text, and the engine says so.';
 
-const LABELS = 'The texts behind @SYS1 are in label files of Microsoft, which do not belong in this project. The engine says so.';
+const LABELS = 'The texts behind @SYS1 are in label files of Microsoft, which do not belong in this project. The engine says so. tests/labels.test.ts runs the case with a label file of its own.';
 
 const MAPS = 'CustVendTable is a table map of Microsoft. Table maps are not part of the playground, and the engine says so.';
 const INHERITED = 'DirPerson and its relatives are tables that extend another table. The playground has no table inheritance, and the engine says so.';

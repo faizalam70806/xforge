@@ -1,6 +1,7 @@
 // What a name in the code stands for: its type, its explanation and the place where it was written.
 // The hover help, the help with parameters, the suggestions behind a point and "go to definition" use it.
 
+import { findLabel, LABEL_ID } from './labels.ts';
 import type { MethodDecl, Stmt, Using } from './ast.ts';
 import { BUILTINS, builtinIndex, builtinSignature, memberIndex, SYSTEM_CLASSES, SYSTEM_OBJECTS, type Builtin } from './builtins.ts';
 import { recordType, type FileUnit, type ProjectSymbols } from './checker.ts';
@@ -117,6 +118,12 @@ export class Scene {
   // ---- explaining
 
   hint(offset: number): Hint | undefined {
+    const id = this.tokens.find((t) => t.kind === 'str' && t.start <= offset && offset <= t.end && LABEL_ID.test(t.text));
+    const label = id && findLabel(this.symbols.labels, id.text);
+    if (id && label) {
+      const { file, row } = label;
+      return { start: id.start, end: id.end, title: id.text, help: row ? `The label "${row.text}"${row.comment && `. ${row.comment}`}` : `The label file ${file.name} has no label with this id. The program gets the id itself.`, place: row && { file: file.file, start: row.start, end: row.end } };
+    }
     const at = this.tokens.findIndex((t) => t.kind === 'id' && t.start <= offset && offset <= t.end);
     const known = at < 0 ? undefined : this.name(at);
     if (!known) return undefined;

@@ -29,7 +29,7 @@ Read this first in a new session. "Continue" means: go on with the first open st
 
 - Share links: `src/store/share.ts` packs the files (`#program=1.` and base64url of a checksum and the deflated JSON) and checks what comes in, because anybody can write a link. `ui/links.ts` copies and opens them. A link to a file takes along what `neededFiles` finds. Rows and folders are not in it. Longer than 60,000 characters is refused, from 8,000 on the page warns.
 
-- F&O files: `src/store/fo-files.ts` reads and writes the XML of classes, enums and tables, `store/xml.ts` is a small XML reader without DTD. Ways in: a folder, a .zip, single files, dropping them. `readModel` lists what stays out. Extended data types of a model become the plain type of the field, labels in en-US become text.
+- F&O files: `src/store/fo-files.ts` reads and writes the XML of classes, enums and tables, `store/xml.ts` is a small XML reader without DTD. Ways in: a folder, a .zip, single files, dropping them. `readModel` lists what stays out. Extended data types of a model become the plain type of the field. Label files in en-US come along, other languages do not.
 - Export cuts a class only at its braces, so code goes along that the playground cannot run. Statements without a class become a class with `main`.
 - `tests/rules.test.ts` and `tests/fo-files.test.ts` use the files of a real project: 14 objects go in and out without a change.
 - Offline: `src/offline/service-worker.js` keeps the files of a version, `offline/build.ts` puts the list and `index.html` into it (`dist/sw.js`), `offline/page.ts` registers it, only in a build. A new version waits: a message offers it, or the next visit with a single tab brings it in. The files of the version before stay for other tabs. Phones do not load the big editor.
@@ -67,6 +67,7 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - The language: all primitive types, containers, arrays, enums, date, utcdatetime, guid, anytype, four extended data types, all operators except as and is, all statements except those for tables, macros, const, local functions, try, catch, finally, throw and retry, transactions, changecompany.
 - Classes, as far as the cases needed them: objects, new, this, variables and methods with and without static, const, default values, prmIsDefault.
 - 166 functions and methods of the system in `src/engine/library`. The examples of the reference are in `tests/library.test.ts`.
+- Label files: `src/engine/labels.ts` reads `Key=Text` lines, the checker puts the text in the place of `"@File:Key"`. The eight label cases of the real compiler pass with a label file of the project (`tests/labels.test.ts`). Only English (`.en-us.label.txt`), and a renamed label file or key does not change the code.
 - Enum files with a table for name, label and value.
 
 ## State after step 3

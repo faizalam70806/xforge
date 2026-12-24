@@ -218,3 +218,11 @@ i 29 February 2028 is a Tuesday, 730 days after the start.
 i Step: Plan
 i Step: Build
 i Step: Test
+
+## Texts in a label file
+i Parcel 1042 is ready to go.
+i Parcel 1042 is on the way.
+i Parcel 1042 is at your door.
+i Look up @Parcel:Status
+i @Parcel:Status
+w @Parcel:Lost

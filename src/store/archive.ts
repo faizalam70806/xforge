@@ -6,7 +6,7 @@ import { readStore } from '../engine/sql/stored.ts';
 import { NameProblem, type FileKind, type Item, type Workspace } from './workspace.ts';
 import { ZipProblem, type Entry } from './zip.ts';
 
-export const ENDINGS: [string, FileKind][] = [['.enum.json', 'enum'], ['.table.xpp', 'table'], ['.xpp', 'class'], ['.sql', 'sql']];
+export const ENDINGS: [string, FileKind][] = [['.enum.json', 'enum'], ['.table.xpp', 'table'], ['.xpp', 'class'], ['.en-us.label.txt', 'label'], ['.sql', 'sql']];
 /** The rows of the tables, next to the folders of the project. */
 export const ROWS = 'table-rows.json';
 
@@ -40,7 +40,7 @@ export function addProject(workspace: Workspace, entries: Entry[], zipName: stri
     const ending = ENDINGS.find(([end]) => path.toLowerCase().endsWith(end));
     return ending ? [{ path, parts, bytes, ending }] : [];
   });
-  if (!found.length) throw new ZipProblem(`${what} has no X++ files. The playground reads .xpp, .table.xpp, .enum.json and .sql files.`);
+  if (!found.length) throw new ZipProblem(`${what} has no X++ files. The playground reads .xpp, .table.xpp, .enum.json, .en-us.label.txt and .sql files.`);
 
   const project = newProject(workspace, name);
   const skipped = files.filter(({ path }) => !found.some((f) => f.path === path) && !path.endsWith(ROWS)).map(({ path }) => path);

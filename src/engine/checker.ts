@@ -10,6 +10,7 @@ import { ClrChecker } from './clr/check.ts';
 import { isNamespace } from './clr/types.ts';
 import { linkClasses, checkMembers } from './hierarchy.ts';
 import { findElement, SYSTEM_ENUMS, type EnumInfo } from './enums.ts';
+import { findLabel, LABEL_ID, type LabelFile } from './labels.ts';
 import { classId, enumId, FIRST_EXTENDED, tableId } from './ids.ts';
 import { QueryChecker } from './select.ts';
 import { FUNCTION_HABITS, METHOD_HABITS, TEXT_HABITS, TEXT_HINTS, TYPE_HABITS } from './habits.ts';
@@ -39,6 +40,7 @@ export interface FileUnit {
   ast: FileAst;
   /** Set for an enum file. */
   enum?: EnumInfo;
+  labels?: LabelFile;
   /** Set for a table file. */
   table?: TableInfo;
   bag: DiagnosticBag;
@@ -57,6 +59,8 @@ export interface ProjectSymbols {
   units: FileUnit[];
   classes: Map<string, ClassSymbol>;
   enums: Map<string, EnumInfo>;
+  /** The label files of the project, by name in lower case. */
+  labels: Map<string, LabelFile>;
   statics: FieldSymbol[];
   /** All methods. The position is the number the VM calls them by. */
   methods: MethodEntry[];
@@ -73,6 +77,7 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
     units,
     classes: new Map(),
     enums: new Map(SYSTEM_ENUMS.map((e) => [e.name.toLowerCase(), e])),
+    labels: new Map(),
     statics: [],
     methods: [],
     staticExtensions: new Map(),
@@ -88,6 +93,21 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
     return undefined;
   };
 
+  for (const unit of units) {
+    if (!unit.labels) continue;
+    const other = symbols.labels.get(unit.name.toLowerCase());
+    if (other) unit.bag.add('name', `The project has two label files with the name ${other.name}.`, 0, 1);
+    else symbols.labels.set(unit.name.toLowerCase(), unit.labels);
+  }
+  // Fields and values of enums can have an id for a label.
+  for (const unit of units) {
+    for (const named of [...(unit.enum?.elements ?? []), ...(unit.table ? [unit.table, ...unit.table.fields] : [])]) {
+      const found = named.label.startsWith('@') ? findLabel(symbols.labels, named.label) : undefined;
+      if (!found?.row) continue;
+      named.label = found.row.text;
+      unit.uses.add(found.file.file);
+    }
+  }
   for (const unit of units) {
     if (unit.enum) {
       const key = unit.enum.name.toLowerCase();
@@ -989,6 +1009,17 @@ export class FileChecker {
 
   // ---- values
 
+  /** A text such as "@Shop:Toy" is the text of the label. */
+  private label(e: Expr & { k: 'str' }): Expr {
+    const found = findLabel(this.symbols.labels, e.value);
+    if (!found) {
+      this.bag.unsupported(`the labels of F&O. The project has no label file ${/^@([A-Za-z_]\w*?)(:|\d+$)/.exec(e.value)![1]}`, e.start, e.end);
+      return e;
+    }
+    this.unit.uses.add(found.file.file);
+    return found.row ? { ...e, value: found.row.text } : e;
+  }
+
   /** Checks an expression whose value is used. */
   value(e: Expr): Expr {
     const checked = this.expr(e);
@@ -1150,7 +1181,7 @@ export class FileChecker {
         return e;
       case 'str':
         e.type = STR;
-        return e;
+        return LABEL_ID.test(e.value) ? this.label(e) : e;
       case 'bool':
         e.type = BOOLEAN;
         return e;

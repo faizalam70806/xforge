@@ -19,13 +19,14 @@ export interface Run {
   changes?: StoredData;
 }
 
-/** Compiles the files, runs the first one and gives back everything it said. A name that ends in .enum is an enum file, one in .table a table file. */
+/** Compiles the files, runs the first one and gives back everything it said. A name that ends in .enum is an enum file, one in .table a table file, one in .label a label file. */
 export function run(first: string, others: Record<string, string> = {}, host: Partial<Host> = {}, answers: Answer[] = [], options: StartOptions = {}): Run {
   const files: SourceFile[] = [
     { id: 'first', name: 'first', text: first },
-    ...Object.entries(others).map(([id, text]): SourceFile =>
-      id.endsWith('.enum') ? { id, name: id.slice(0, -5), text, kind: 'enum' } : id.endsWith('.table') ? { id, name: id.slice(0, -6), text, kind: 'table' } : { id, name: id, text },
-    ),
+    ...Object.entries(others).map(([id, text]): SourceFile => {
+      const [, name, kind] = /^(.*)\.(enum|table|label)$/.exec(id) ?? [];
+      return kind ? { id, name, text, kind: kind as SourceFile['kind'] } : { id, name: id, text };
+    }),
   ];
   const result: Run = { log: [], levels: [], places: [], errors: [], questions: [], steps: 0 };
   const started = start(compile(files), 'first', {

@@ -22,6 +22,7 @@ import { addTaps, h, icon, iconButton, press, slidePlate, splitter, tap } from '
 import { onInstallable, startOffline } from './offline/page.ts';
 import { createEditor, isMobileBrowser, type CodeEditor } from './ui/editor.ts';
 import { EnumEditor } from './ui/enum-editor.ts';
+import { LabelEditor } from './ui/label-editor.ts';
 import { Explorer } from './ui/explorer.ts';
 import { Links } from './ui/links.ts';
 import { logo } from './ui/logo.ts';
@@ -60,6 +61,10 @@ export class App {
     changed: (id, text) => this.workspace.setText(id, text),
     cursor: () => (this.cursorText.textContent = ''),
   });
+  private readonly labelEditor: CodeEditor = new LabelEditor({
+    changed: (id, text) => this.workspace.setText(id, text),
+    cursor: () => (this.cursorText.textContent = ''),
+  }, (id) => this.workspace.get(id)?.name ?? 'File');
   private readonly tableEditor: CodeEditor = new TableEditor(
     { changed: (id, text) => this.workspace.setText(id, text), cursor: () => (this.cursorText.textContent = '') },
     () => this.fieldTypes(),
@@ -335,13 +340,14 @@ export class App {
     drawSizes();
     // On a phone there is no room for both, so the task makes way for the code.
     this.editorHost.addEventListener('pointerdown', () => this.task.fold(true));
-    this.editorHost.append(this.emptyEditor, this.enumEditor.element, this.tableEditor.element, this.versionHost, this.debug.bar);
+    this.editorHost.append(this.emptyEditor, this.enumEditor.element, this.labelEditor.element, this.tableEditor.element, this.versionHost, this.debug.bar);
   }
 
   /** An enum file has a grid. A table file has a grid for its fields and the code editor for its methods. */
   private editorOf(id: string): CodeEditor | undefined {
     const kind = this.workspace.get(id)?.kind;
     if (kind === 'enum') return this.enumEditor;
+    if (kind === 'label') return this.labelEditor;
     if (kind === 'table') return this.codeOpen.has(id) ? this.tableCode : this.tableEditor;
     return this.codeEditor;
   }
@@ -540,7 +546,7 @@ export class App {
     // The code of an old version is in the code editor too, but nobody can change it there.
     const isCode = version?.part === 'code' && (version.shown.kind === 'class' || version.shown.kind === 'sql');
     const visible = version ? (isCode ? this.codeEditor.element : this.versionHost) : item ? editor!.element : this.emptyEditor;
-    for (const each of [this.codeEditor.element, this.enumEditor.element, this.tableEditor.element, this.versionHost, this.emptyEditor]) each.hidden = each !== visible;
+    for (const each of [this.codeEditor.element, this.enumEditor.element, this.labelEditor.element, this.tableEditor.element, this.versionHost, this.emptyEditor]) each.hidden = each !== visible;
     if (version) {
       const { shown, part } = version;
       if (isCode) {
@@ -583,6 +589,7 @@ export class App {
     const at = view.tabs.indexOf(id);
     this.codeEditor?.close(id);
     this.enumEditor.close(id);
+    this.labelEditor.close(id);
     this.tableEditor.close(id);
     if (at < 0) return;
     view.tabs.splice(at, 1);
@@ -701,7 +708,7 @@ export class App {
   /** Scripts run without the debugger. */
   private get canStep(): boolean {
     const kind = this.activeItem?.kind;
-    return this.debug.isPaused || (!this.runner.running && kind !== undefined && kind !== 'sql' && kind !== 'enum');
+    return this.debug.isPaused || (!this.runner.running && kind !== undefined && (kind === 'class' || kind === 'table'));
   }
 
   private step(go: Go): void {
@@ -711,7 +718,7 @@ export class App {
 
   private toggleBreak(id: string, line: number): void {
     const item = this.workspace.get(id);
-    if (item && item.kind !== 'sql' && item.kind !== 'enum') void this.debug.toggle(id, line);
+    if (item?.kind === 'class' || item?.kind === 'table') void this.debug.toggle(id, line);
   }
 
   private run(mode: RunMode = 'usual'): void {
@@ -1088,7 +1095,7 @@ export class App {
       ...(this.openExercise ? [{ label: 'Do the next exercise', icon: 'book', run: () => this.open(exerciseFile(this.openExercise!)) } as const] : []),
       { label: 'Build the project', icon: 'build', keys: `${ctrl}Shift+B`, run: () => void this.buildProject() },
       { label: 'Put the code in order', icon: 'wand', keys: 'Shift+Alt+F', run: () => (this.editor?.focus(), this.editor?.format?.()) },
-      fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), fresh('New SQL script', 'sql'), fresh('New folder', 'folder'), fresh('New project', 'project'),
+      fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), fresh('New label file', 'label'), fresh('New SQL script', 'sql'), fresh('New folder', 'folder'), fresh('New project', 'project'),
       { label: 'Open a folder of this computer', icon: 'drive', keys: `${ctrl}O`, run: () => void this.transfer.openFolder() },
       { label: 'Upload a .zip file', icon: 'upload', run: () => this.transfer.upload() },
       { label: 'Bring in F&O files (.xml)', icon: 'upload', run: () => this.transfer.importModel() },

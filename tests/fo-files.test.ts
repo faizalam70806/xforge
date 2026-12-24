@@ -86,14 +86,16 @@ test('enums and tables come with their labels, types and indexes', () => {
     entry('M/AxForm/Toy.xml', xml('AxForm', 'Toy', '')),
     entry('M/AxClass/Broken.xml', '<AxClass><Name>'),
   ]);
-  assert.match(files[0].text, /"extensible":false.*\n.*"None","label":"","value":0.*\n.*"Big","label":"Very big","value":5/);
+  const labels = files.pop()!;
+  assert.deepEqual(labels, { kind: 'label', name: 'Shop', text: 'Big=Very big\n ;the size\nToy=Toys = fun\n' });
+  assert.match(files[0].text, /"extensible":false.*\n.*"None","label":"","value":0.*\n.*"Big","label":"@Shop:Big","value":5/);
   assert.match(files[1].text, /"extensible":true.*\n.*"A".*"value":0.*\n.*"B".*"value":1/);
   const table = files[2].text;
-  assert.match(table, /"label":"Toys = fun","type":"TempDB","company":false,"created":true,"modified":false/);
+  assert.match(table, /"label":"@Shop:Toy","type":"TempDB","company":false,"created":true,"modified":false/);
   assert.deepEqual([...table.matchAll(/"name":"(\w+)","type":"([^"]+)"/g)].map((m) => `${m[1]}: ${m[2]}`), ['Id: str 12', 'Name: Name', 'Size: Size', 'Price: Price', 'Colour: str 10', 'Made: utcdatetime']);
   assert.match(table, /"IdIdx","fields":\["Id"\],"unique":true/);
   assert.deepEqual(left, ['2 extended data types', 'one form', 'the relations of tables', 'the names of 2 data types (ToyId, ToyName). The fields have the plain type', 'one file that cannot be read (Broken.xml)']);
-  assert.deepEqual(back(files), files);
+  assert.deepEqual(back([...files, labels]), [...files, labels]);
 });
 
 test('what the playground writes for F&O can be read again and still runs', () => {

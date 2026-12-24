@@ -24,7 +24,7 @@ const COLOR = writeEnumFile({
 test('what is missing says so and names the line', () => {
   const cases: [string, string][] = [
     ['info("a");\nflush CustTable;', '2:1 Not supported yet: flush'],
-    ['str s = "@SYS1";', '1:9 Not supported yet: label files'],
+    ['str s = "@SYS1";', '1:9 Not supported yet: the labels of F&O. The project has no label file SYS'],
     ['System.Xml.XmlDocument d;', '1:1 Not supported yet: the .NET type System.Xml.XmlDocument'],
     ['#File\nint a = 1;', '1:1 There is no macro File here. If it is a macro library of Dynamics 365, it is not supported yet.'],
   ];

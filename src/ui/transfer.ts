@@ -248,7 +248,7 @@ export class Transfer {
       const n = found.files.filter((f) => f.kind === kind).length;
       return n ? [`${n} ${n === 1 ? one : many}`] : [];
     };
-    const what = list([...count('class', 'class', 'classes'), ...count('enum', 'enum', 'enums'), ...count('table', 'table', 'tables')]);
+    const what = list([...count('class', 'class', 'classes'), ...count('enum', 'enum', 'enums'), ...count('table', 'table', 'tables'), ...count('label', 'label file', 'label files')]);
     if (left.length) showReport(`Brought in ${what}`, `They are in the project ${project.name}. The playground does not have everything of F&O, so these stayed out:`, left);
     else showToast(`Brought in ${what}. They are in the project ${project.name}`);
   }

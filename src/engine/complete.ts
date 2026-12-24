@@ -97,8 +97,15 @@ export function suggest(compilation: Compilation, file: string, text: string, of
 function find(compilation: Compilation, file: string, text: string, offset: number): Suggestion[] {
   const { symbols } = compilation;
   const before = text.slice(Math.max(0, offset - 200), offset);
+  const label = /["']@(?:(\w+):)?\w*$/.exec(before);
+  if (label) {
+    if (!label[1]) return [...symbols.labels.values()].map((f) => ({ label: f.name, kind: 'class', detail: 'label file' }));
+    return [...(symbols.labels.get(label[1].toLowerCase())?.rows.values() ?? [])].map((r) => ({ label: r.key, kind: 'value', detail: r.text, help: r.comment || undefined }));
+  }
   const unit = symbols.units.find((u) => u.id === file);
   const scene = new Scene(compilation, file, text);
+  const quoted = scene.tokens.find((t) => t.kind === 'str' && t.start < offset && offset <= t.end);
+  if (quoted && (offset < quoted.end || !/^@?(["']).*\1$/s.test(text.slice(quoted.start, quoted.end)))) return [];
   const own = scene.classAt(offset) ?? [...symbols.classes.values()].find((c) => c.file === file);
 
   // The innermost variable comes last, and it wins.
