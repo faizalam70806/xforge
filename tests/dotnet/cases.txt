@@ -1,0 +1,607 @@
+# Text
+"abc".Length
+"Hello".Substring(1)
+"Hello".Substring(1, 3)
+"Hello".Substring(5)
+"Hello".Substring(6)
+"Hello".Substring(-1)
+"Hello".Substring(1, 9)
+"Hello".Substring(1, -1)
+"a,b,,c".Split(System.Convert::ToChar(",")).Length
+var p = "a,b,,c".Split(System.Convert::ToChar(",")) ;; p.GetValue(2)
+var c = ",".ToCharArray(); var p = "a,b,,c".Split(c, System.StringSplitOptions::RemoveEmptyEntries) ;; System.String::Join("|", p)
+var c = ",".ToCharArray(); var p = ",a,b,,c,".Split(c, 2) ;; System.String::Join("|", p)
+var c = ",".ToCharArray(); var p = ",,a,b,,c,".Split(c, 2, System.StringSplitOptions::RemoveEmptyEntries) ;; System.String::Join("|", p)
+var c = ",".ToCharArray(); var p = "a,,,b,,,c".Split(c, 2, System.StringSplitOptions::RemoveEmptyEntries) ;; System.String::Join("|", p)
+var c = ",".ToCharArray(); var p = "a,b".Split(c, 0) ;; p.Length
+var c = ",".ToCharArray(); var p = "a,b".Split(c, 1) ;; p.GetValue(0)
+var c = ",;".ToCharArray(); var p = "a,b;c".Split(c) ;; System.String::Join("|", p)
+var p = " a  b\tc ".Split() ;; System.String::Join("|", p)
+var s = new System.String[2](); s.SetValue("--", 0); s.SetValue("-", 1); var p = "a--b-c---d".Split(s, System.StringSplitOptions::None) ;; System.String::Join("|", p)
+var s = new System.String[1](); s.SetValue("", 0); var p = "a b".Split(s, System.StringSplitOptions::None) ;; System.String::Join("|", p)
+"  x y ".Trim()
+"xxaxx".Trim(System.Convert::ToChar("x"))
+"xxaxx".TrimStart(System.Convert::ToChar("x"))
+"xxaxx".TrimEnd(System.Convert::ToChar("x"))
+"xyaxy".Trim("xy".ToCharArray())
+"\t a\r\n".Trim().Length
+"abc".PadLeft(5)
+"abc".PadLeft(5, System.Convert::ToChar("*"))
+"abc".PadRight(5, System.Convert::ToChar("."))
+"abc".PadRight(2)
+"abc".PadLeft(-1)
+"Hello".Replace("l", "L")
+"Hello".Replace("l", null)
+"Hello".Replace("", "x")
+"a$b".Replace("$", "$&")
+"Hello".Replace(System.Convert::ToChar("l"), System.Convert::ToChar("w"))
+"aaa".Replace("aa", "b")
+"Hello".Insert(5, "!")
+"Hello".Insert(6, "!")
+"Hello".Remove(2)
+"Hello".Remove(5)
+"Hello".Remove(1, 3)
+"Hello".Remove(1, 5)
+"Hello".Remove(-1)
+"Hello".IndexOf("l")
+"Hello".IndexOf("L")
+"Hello".IndexOf("")
+"Hello".IndexOf("l", 3)
+"Hello".IndexOf("l", 9)
+"Hello".IndexOf("o", 0, 3)
+"Hello".IndexOf("o", 3, 5)
+"Hello".IndexOf("L", System.StringComparison::OrdinalIgnoreCase)
+"Hello".IndexOf(System.Convert::ToChar("l"))
+"Hello".IndexOf(System.Convert::ToChar("l"), 3)
+"Hello".IndexOfAny("ol".ToCharArray())
+"Hello".LastIndexOf("l")
+"Hello".LastIndexOf("H", System.StringComparison::Ordinal)
+"Hello".LastIndexOf(System.Convert::ToChar("l"))
+"Hello".Contains("ell")
+"Hello".Contains("ELL")
+"Hello".StartsWith("He")
+"Hello".StartsWith("he")
+"Hello".StartsWith("he", System.StringComparison::OrdinalIgnoreCase)
+"Hello".StartsWith("")
+"Hello".EndsWith("LO", System.StringComparison::CurrentCultureIgnoreCase)
+"Hello".EndsWith("lo")
+"Straße".ToUpper()
+"ÄÖÜé".ToLower()
+"HELLO".ToLowerInvariant()
+"b".CompareTo("a")
+"a".CompareTo("b")
+"a".CompareTo("A")
+"A".CompareTo("b")
+"a".CompareTo(null)
+"abc".CompareTo("abd")
+"ab".CompareTo("abc")
+"é".CompareTo("f")
+"é".CompareTo("e")
+"a1".CompareTo("aB")
+System.String::Compare("a", "B")
+System.String::Compare("a", "A", true)
+System.String::Compare("a", "A", System.StringComparison::Ordinal)
+System.String::CompareOrdinal("a", "b")
+System.String::CompareOrdinal("abc", "ab")
+System.String::Equals("a", "A")
+System.String::Equals("a", "A", System.StringComparison::OrdinalIgnoreCase)
+"a".Equals("a")
+System.String::IsNullOrEmpty("")
+System.String::IsNullOrEmpty(null)
+System.String::IsNullOrWhiteSpace(" \t")
+System.String::IsNullOrWhiteSpace(" x")
+System.String::Concat("a", "b", "c")
+System.String::Concat("a", null)
+System.String::Join("-", "a", "b", "c")
+System.String::Format("{0}", 5)
+System.String::Format("{0} {1}", "a", 2)
+System.String::Format("{0,5}|{1,-5}|", 12, "ab")
+System.String::Format("{{{0}}}", 7)
+System.String::Format("{0:000}", 7)
+System.String::Format("{0:N2}", 1234.5)
+System.String::Format("{0:#,##0.00;(#,##0.00)}", -1234.5)
+System.String::Format("{0:yyyy-MM-dd}", new System.DateTime(2024, 2, 29))
+System.String::Format("{0} {1} {2} {3}", 1, 2, 3, 4)
+System.String::Format("{0", 1)
+System.String::Format("{1}", 1)
+System.String::Format("}", 1)
+System.String::Format(null, 1)
+"abc".get_Chars(1)
+"abc".get_Chars(3)
+new System.String(System.Convert::ToChar("x"), 3)
+"a".Clone()
+"abc".ToCharArray().Length
+# Char
+System.Char::IsDigit(System.Convert::ToChar("5"))
+System.Char::IsLetter(System.Convert::ToChar("é"))
+System.Char::IsLetterOrDigit(System.Convert::ToChar("_"))
+System.Char::IsWhiteSpace(System.Convert::ToChar(" "))
+System.Char::IsUpper(System.Convert::ToChar("A"))
+System.Char::IsLower(System.Convert::ToChar("A"))
+System.Char::IsPunctuation(System.Convert::ToChar("!"))
+System.Char::IsPunctuation(System.Convert::ToChar("+"))
+System.Char::IsSymbol(System.Convert::ToChar("+"))
+System.Char::IsDigit("a1", 1)
+System.Char::ToUpper(System.Convert::ToChar("ä"))
+System.Char::Parse("ab")
+System.Char::Parse("a")
+System.Char::GetNumericValue(System.Convert::ToChar("7"))
+System.Convert::ToInt32(System.Convert::ToChar("A"))
+System.Convert::ToChar(66)
+# StringBuilder
+var b = new System.Text.StringBuilder(); b.Append("a"); b.Append(1); b.Append(2.50); b.Append(true) ;; b.ToString()
+var b = new System.Text.StringBuilder("abc"); b.Insert(1, "X") ;; b.ToString()
+var b = new System.Text.StringBuilder("abc"); b.Insert(4, "X") ;; b.ToString()
+var b = new System.Text.StringBuilder("abcdef"); b.Remove(1, 2) ;; b.ToString()
+var b = new System.Text.StringBuilder("abcdef"); b.Remove(5, 2) ;; b.ToString()
+var b = new System.Text.StringBuilder("a-b-c"); b.Replace("-", "+") ;; b.ToString()
+var b = new System.Text.StringBuilder("a-b-c"); b.Replace("-", "+", 2, 2) ;; b.ToString()
+var b = new System.Text.StringBuilder("abc"); b.AppendLine("x"); b.AppendLine() ;; b.Length
+var b = new System.Text.StringBuilder("abc"); b.Length = 1 ;; b.ToString()
+var b = new System.Text.StringBuilder("abc"); b.Length = -1 ;; b.ToString()
+var b = new System.Text.StringBuilder("abc"); b.Clear() ;; b.Length
+var b = new System.Text.StringBuilder(); b.AppendFormat("{0}-{1:00}", "a", 5) ;; b.ToString()
+var b = new System.Text.StringBuilder(); b.Append("abc", 1, 2) ;; b.ToString()
+var b = new System.Text.StringBuilder(); b.Append("abc", 1, 3) ;; b.ToString()
+var b = new System.Text.StringBuilder("abc") ;; b.ToString(1, 1)
+var b = new System.Text.StringBuilder("abc") ;; b.ToString(1, 3)
+var b = new System.Text.StringBuilder() ;; b.Capacity
+var b = new System.Text.StringBuilder(); b.Append("12345678901234567") ;; b.Capacity
+var b = new System.Text.StringBuilder(); b.Append("1234567890123456789012345678901234567890") ;; b.Capacity
+var b = new System.Text.StringBuilder("abc") ;; b.get_Chars(3)
+var b = new System.Text.StringBuilder("ab"); b.Append(System.Convert::ToChar("c"), 3) ;; b.ToString()
+var b = new System.Text.StringBuilder(-1) ;; b.Length
+# Encoding and Convert
+System.Text.Encoding::UTF8.GetBytes("aé€").Length
+System.Text.Encoding::ASCII.GetString(System.Text.Encoding::ASCII.GetBytes("aé"))
+System.Text.Encoding::Unicode.GetByteCount("abc")
+var t = System.Text.Encoding::UTF8 ;; t.WebName
+var t = System.Text.Encoding::UTF8 ;; t.CodePage
+System.Convert::ToBase64String(System.Text.Encoding::UTF8.GetBytes("Hello, world"))
+System.Text.Encoding::UTF8.GetString(System.Convert::FromBase64String("SGVsbG8="))
+System.Convert::FromBase64String("abc").Length
+System.Convert::FromBase64String("ab*=").Length
+System.Convert::ToInt32("42")
+System.Convert::ToInt32(" -42 ")
+System.Convert::ToInt32("4.2")
+System.Convert::ToInt32("99999999999")
+System.Convert::ToInt32("")
+System.Convert::ToInt32(2.5)
+System.Convert::ToInt32(3.5)
+System.Convert::ToInt32(-2.5)
+System.Convert::ToInt32(2.51)
+System.Convert::ToInt32(true)
+System.Convert::ToInt32(5000000000)
+System.Convert::ToByte(300)
+System.Convert::ToByte(200)
+System.Convert::ToInt16(40000)
+System.Convert::ToInt64("5000000000")
+System.Convert::ToInt32("ff", 16)
+System.Convert::ToInt32("0xFF", 16)
+System.Convert::ToInt32("1010", 2)
+System.Convert::ToInt32("777", 8)
+System.Convert::ToInt32("ffffffff", 16)
+System.Convert::ToInt32("12", 2)
+System.Convert::ToInt32("2", 2)
+System.Convert::ToString(255, 16)
+System.Convert::ToString(-1, 16)
+System.Convert::ToString(5, 2)
+System.Convert::ToString(8, 8)
+System.Convert::ToString(255, 7)
+System.Convert::ToString(true)
+System.Convert::ToString(1.50)
+System.Convert::ToDecimal("1,234.50")
+System.Convert::ToDecimal("1.2e3")
+System.Convert::ToDouble("1.2e3")
+System.Convert::ToDouble("1,234.5")
+System.Convert::ToBoolean("True")
+System.Convert::ToBoolean(" false ")
+System.Convert::ToBoolean("yes")
+System.Convert::ToBoolean(0)
+System.Convert::ToBoolean(2)
+System.Convert::ToDateTime("2024-02-29").Day
+System.Convert::ToChar("ab")
+# Numbers
+System.Int32::Parse("12")
+System.Int32::Parse("+12")
+System.Int32::Parse("1 2")
+System.Int32::Parse("1,000")
+System.Int32::Parse(null)
+System.Int32::Parse("-2147483648")
+System.Int32::Parse("2147483648")
+System.Int64::Parse("9223372036854775807")
+System.Byte::Parse("256")
+System.Decimal::Parse("1.50")
+System.Decimal::Parse("-1,000.5")
+System.Decimal::Parse(".5")
+System.Decimal::Parse("5.")
+System.Decimal::Parse("abc")
+System.Decimal::Parse("99999999999999999999999999999999")
+System.Double::Parse("0.1")
+System.Double::Parse("1e-5")
+System.Double::Parse("-1.5E+3")
+var ok = false; int v = 0; ok = System.Int32::TryParse("77", out v) ;; v
+var ok = false; int v = 5; ok = System.Int32::TryParse("7x", out v) ;; v
+var ok = false; int v = 5; ok = System.Int32::TryParse(null, out v) ;; ok
+System.Int32::Parse("1234567").ToString("N0")
+System.Int32::Parse("1234567").ToString("N")
+System.Int32::Parse("42").ToString("D5")
+System.Int32::Parse("-42").ToString("D5")
+System.Int32::Parse("255").ToString("X")
+System.Int32::Parse("255").ToString("x4")
+System.Int32::Parse("-1").ToString("X")
+System.Int32::Parse("5").ToString("00.0")
+System.Int32::Parse("5").ToString("F2")
+System.Int32::Parse("5").ToString("P")
+System.Int32::Parse("12345").ToString("E2")
+System.Int32::Parse("12345").ToString("G3")
+System.Int32::Parse("5").ToString("Q")
+System.Int32::Parse("5").CompareTo(7)
+System.Int32::Parse("5").Equals(5)
+System.Decimal::Parse("1234.567").ToString("N2")
+System.Decimal::Parse("1234.565").ToString("N2")
+System.Decimal::Parse("-1234.567").ToString("N1")
+System.Decimal::Parse("1234.567").ToString("F0")
+System.Decimal::Parse("0.125").ToString("P1")
+System.Decimal::Parse("1234.5").ToString("0.00")
+System.Decimal::Parse("1234.5").ToString("#,##0.##")
+System.Decimal::Parse("0.5").ToString("#.##")
+System.Decimal::Parse("0").ToString("#.##")
+System.Decimal::Parse("1234.5").ToString("000000.000")
+System.Decimal::Parse("0.256").ToString("0%")
+System.Decimal::Parse("1234567").ToString("0,,.0")
+System.Decimal::Parse("5").ToString("0 'pieces'")
+System.Decimal::Parse("-5").ToString("0;minus 0;zero")
+System.Decimal::Parse("0").ToString("0;minus 0;zero")
+System.Decimal::Parse("1.10").ToString()
+System.Decimal::Parse("1.10").ToString("G")
+System.Decimal::Parse("1234.5").ToString("E3")
+System.Decimal::Parse("8.35").ToString("C")
+System.Decimal::Add(1.10, 2.2)
+System.Decimal::Divide(1, 3)
+System.Decimal::Divide(1, 0)
+System.Decimal::Multiply(1.50, 2.0)
+System.Decimal::Remainder(7.5, 2)
+System.Decimal::Remainder(-7.5, 2)
+System.Decimal::Negate(1.50)
+System.Decimal::Truncate(-1.99)
+System.Decimal::Floor(-1.01)
+System.Decimal::Ceiling(1.01)
+System.Decimal::Round(2.5)
+System.Decimal::Round(2.345, 2)
+System.Decimal::Round(2.345, 2, System.MidpointRounding::AwayFromZero)
+System.Decimal::Round(2.3, 29)
+System.Decimal::Compare(1, 2)
+System.Decimal::ToInt32(2.9)
+System.Double::IsNaN(System.Math::Sqrt(-1d))
+System.Double::IsPositiveInfinity(System.Math::Exp(1000d))
+System.Math::Sqrt(-1d)
+System.Math::Exp(1000d)
+System.Double::Parse("1234.5").ToString("N1")
+System.Double::Parse("0.000012").ToString()
+System.Double::Parse("123456789012345680000").ToString()
+System.Double::Parse("1.5").ToString("F3")
+System.Double::Parse("1.5").ToString("0.000")
+System.Double::Parse("1e15").ToString()
+System.Double::Parse("1e14").ToString()
+System.Single::Parse("0.1").ToString()
+System.Single::Parse("1234.5").ToString("N2")
+# Math
+System.Math::Max(3, 4)
+System.Math::Min(3, 4)
+System.Math::Min(1.5, 2)
+System.Math::Abs(-5)
+System.Math::Abs(-1.5)
+System.Math::Round(2.5)
+System.Math::Round(3.5)
+System.Math::Round(2.345, 2)
+System.Math::Round(2.5, System.MidpointRounding::AwayFromZero)
+System.Math::Round(2.675d, 2)
+System.Math::Round(2.5d)
+System.Math::Round(-2.5d, System.MidpointRounding::AwayFromZero)
+System.Math::Round(1234.5678d, 1, System.MidpointRounding::AwayFromZero)
+System.Math::Round(1.5, 30)
+System.Math::Floor(-1.5)
+System.Math::Ceiling(1.2)
+System.Math::Truncate(-1.7)
+System.Math::Pow(2d, 10d)
+System.Math::Pow(2d, -1d)
+System.Math::Sqrt(2d)
+System.Math::Log(100d, 10d)
+System.Math::Log10(1000d)
+System.Math::Exp(1d)
+System.Math::Sin(1d)
+System.Math::Cos(1d)
+System.Math::Atan2(1d, 1d)
+System.Math::Sign(-3)
+System.Math::Sign(0.0)
+int r = 0; int q = 0; q = System.Math::DivRem(17, 5, out r) ;; q * 100 + r
+System.Math::BigMul(2000000000, 2)
+System.Math::Abs(System.Int32::Parse("-2147483648"))
+# Random
+var r = new System.Random(5) ;; r.Next()
+var r = new System.Random(5) ;; r.Next(100)
+var r = new System.Random(5); r.Next(); r.Next() ;; r.Next(10, 20)
+var r = new System.Random(-12345) ;; r.NextDouble()
+var r = new System.Random(0) ;; r.Next(1000)
+var r = new System.Random(5) ;; r.Next(-1)
+var r = new System.Random(5) ;; r.Next(5, 1)
+# DateTime
+new System.DateTime(2024, 2, 29).ToString()
+new System.DateTime(2024, 2, 30).ToString()
+new System.DateTime(2024, 13, 1).ToString()
+new System.DateTime(2024, 2, 29, 24, 0, 0).ToString()
+new System.DateTime(2024, 2, 29, 13, 4, 5).ToString("s")
+new System.DateTime(2024, 2, 29, 13, 4, 5).ToString("u")
+new System.DateTime(2024, 2, 29, 13, 4, 5).ToString("R")
+new System.DateTime(2024, 2, 29, 13, 4, 5).ToString("o")
+new System.DateTime(2024, 2, 29, 13, 4, 5, System.DateTimeKind::Utc).ToString("o")
+new System.DateTime(2024, 2, 29, 13, 4, 5).ToString("d")
+new System.DateTime(2024, 2, 29, 13, 4, 5).ToString("D")
+new System.DateTime(2024, 2, 29, 13, 4, 5).ToString("M")
+new System.DateTime(2024, 2, 29, 13, 4, 5).ToString("Y")
+new System.DateTime(2024, 2, 29, 13, 4, 5).ToString("yyyyMMddHHmmss")
+new System.DateTime(2024, 2, 9, 3, 4, 5).ToString("d/M/yy H:m:s")
+new System.DateTime(2024, 2, 9, 3, 4, 5).ToString("ddd dddd MMM MMMM")
+new System.DateTime(2024, 2, 9, 0, 4, 5).ToString("hh:mm tt")
+new System.DateTime(2024, 2, 9, 0, 4, 5).ToString("%d")
+new System.DateTime(2024, 2, 9, 0, 4, 5).ToString("'day' d")
+new System.DateTime(2024, 2, 9, 0, 4, 5, 120).ToString("ss.fff FFF")
+new System.DateTime(2024, 2, 9, 0, 4, 5).ToString("Q")
+new System.DateTime(2024, 1, 31).AddMonths(1).ToString("yyyy-MM-dd")
+new System.DateTime(2024, 1, 31).AddMonths(-2).ToString("yyyy-MM-dd")
+new System.DateTime(2024, 2, 29).AddYears(1).ToString("yyyy-MM-dd")
+new System.DateTime(2024, 2, 29).AddDays(1).ToString("yyyy-MM-dd")
+new System.DateTime(2024, 2, 29).AddDays(1.5d).ToString("yyyy-MM-dd HH:mm")
+new System.DateTime(2024, 2, 29).AddDays(-60).ToString("yyyy-MM-dd")
+new System.DateTime(2024, 2, 29).AddHours(25).ToString("yyyy-MM-dd HH")
+new System.DateTime(2024, 2, 29).AddMinutes(-1).ToString("yyyy-MM-dd HH:mm")
+new System.DateTime(2024, 2, 29).AddSeconds(0.001d).Millisecond
+new System.DateTime(9999, 12, 31).AddDays(1).Year
+new System.DateTime(9999, 12, 31).AddMonths(1).Year
+new System.DateTime(2024, 2, 29).DayOfWeek
+new System.DateTime(2024, 12, 31).DayOfYear
+new System.DateTime(2024, 2, 29).Ticks
+new System.DateTime(2024, 2, 29, 5, 6, 7).TimeOfDay
+new System.DateTime(2024, 2, 29, 5, 6, 7).Date.ToString("s")
+new System.DateTime(2024, 2, 29).Kind
+new System.DateTime(2024, 3, 1).Subtract(new System.DateTime(2024, 2, 1)).Days
+new System.DateTime(2024, 3, 1).Subtract(System.TimeSpan::FromDays(1)).Day
+new System.DateTime(2024, 3, 1).CompareTo(new System.DateTime(2024, 2, 1))
+System.DateTime::DaysInMonth(2023, 2)
+System.DateTime::DaysInMonth(2023, 13)
+System.DateTime::IsLeapYear(1900)
+System.DateTime::Parse("2024-02-29T10:20:30").ToString("s")
+System.DateTime::Parse("2/9/2024").ToString("s")
+System.DateTime::Parse("2/9/2024 5:06 PM").ToString("s")
+System.DateTime::Parse("x").ToString("s")
+System.DateTime::ParseExact("20240229", "yyyyMMdd", System.Globalization.CultureInfo::InvariantCulture).ToString("s")
+System.DateTime::ParseExact("29.2.2024", "d.M.yyyy", null).ToString("s")
+System.DateTime::ParseExact("2024-02-30", "yyyy-MM-dd", null).ToString("s")
+System.DateTime::ParseExact("5 Feb 2024 07:08 PM", "d MMM yyyy hh:mm tt", null).ToString("s")
+var t = System.DateTime::MinValue ;; t.Year
+System.DateTime::MaxValue.ToString("o")
+System.DateTime::SpecifyKind(new System.DateTime(2024, 1, 1), System.DateTimeKind::Utc).Kind
+new System.DateTimeOffset(new System.DateTime(2024, 1, 1, 5, 0, 0), System.TimeSpan::FromHours(2)).ToString("o")
+new System.DateTimeOffset(new System.DateTime(2024, 1, 1, 5, 0, 0), System.TimeSpan::FromHours(2)).UtcDateTime.ToString("s")
+new System.DateTimeOffset(new System.DateTime(2024, 1, 1, 5, 0, 0), System.TimeSpan::FromHours(2)).ToUnixTimeSeconds()
+System.DateTimeOffset::FromUnixTimeSeconds(1700000000).ToString("s")
+# TimeSpan
+System.TimeSpan::FromMinutes(90)
+System.TimeSpan::FromDays(1.5d)
+System.TimeSpan::FromSeconds(0.5d)
+System.TimeSpan::FromHours(-1.25d)
+new System.TimeSpan(1, 2, 3)
+new System.TimeSpan(1, 2, 3, 4)
+new System.TimeSpan(1, 2, 3, 4, 5)
+new System.TimeSpan(0, 90, 0).TotalHours
+new System.TimeSpan(0, 90, 0).Hours
+new System.TimeSpan(0, 90, 0).Minutes
+new System.TimeSpan(1, 0, 1).TotalSeconds
+new System.TimeSpan(1, 2, 3).ToString("c")
+new System.TimeSpan(1, 2, 3).ToString("g")
+new System.TimeSpan(1, 2, 3, 4).ToString("G")
+new System.TimeSpan(1, 2, 3).ToString("hh\\:mm")
+new System.TimeSpan(1, 2, 3).ToString("hh:mm")
+new System.TimeSpan(1, 2, 3).Negate()
+new System.TimeSpan(1, 2, 3).Add(new System.TimeSpan(23, 0, 0))
+new System.TimeSpan(1, 2, 3).Subtract(new System.TimeSpan(2, 0, 0)).Duration()
+System.TimeSpan::Parse("1.02:03:04.5")
+System.TimeSpan::Parse("5")
+System.TimeSpan::Parse("abc")
+System.TimeSpan::Zero
+# Guid and Boolean
+System.Guid::Parse("{0F8FAD5B-D9CB-469F-A165-70867728950E}")
+new System.Guid("0f8fad5bd9cb469fa16570867728950e").ToString("B")
+new System.Guid("0f8fad5bd9cb469fa16570867728950e").ToString("N")
+new System.Guid("xyz")
+System.Guid::Empty
+new System.Guid("0f8fad5bd9cb469fa16570867728950e").ToByteArray().GetValue(0)
+System.Boolean::Parse("TRUE")
+System.Boolean::Parse("1")
+System.Boolean::TrueString
+# Arrays
+var a = new System.Int32[3](); a.SetValue(5, 1) ;; a.GetValue(1)
+var a = new System.Int32[3](); a.SetValue(5, 3) ;; a.GetValue(1)
+var a = new System.Int32[3]() ;; a.GetValue(0)
+var a = new System.Int32[2,3](); a.SetValue(7, 1, 2) ;; a.GetValue(1, 2)
+var a = new System.Int32[2,3]() ;; a.Rank * 100 + a.Length * 10 + a.GetLength(1)
+var a = new System.Int32[2,3]() ;; a.GetValue(1)
+var a = new System.String[3](); a.SetValue("c", 0); a.SetValue("a", 1); a.SetValue("B", 2); System.Array::Sort(a) ;; System.String::Join(",", a)
+var a = new System.String[3](); a.SetValue("c", 0); a.SetValue("a", 1); System.Array::Reverse(a) ;; System.String::Join(",", a)
+var a = new System.String[2](); a.SetValue("x", 1) ;; System.Array::IndexOf(a, "x")
+var a = new System.Int32[2](); a.SetValue("x", 1) ;; a.Length
+var a = new System.Int32[2]() ;; a.GetUpperBound(0)
+var a = new System.Int32[-1]() ;; a.Length
+var a = new System.Object[2](); a.SetValue(5, 0); a.SetValue("x", 1) ;; System.String::Concat(a)
+var a = new System.Int32[3](); a.SetValue(5, 0); var b = new System.Int32[2](); System.Array::Copy(a, b, 2) ;; b.GetValue(0)
+var a = new System.Int32[3](); var b = new System.Int32[2](); System.Array::Copy(a, b, 3) ;; b.GetValue(0)
+# ArrayList
+var l = new System.Collections.ArrayList(); l.Add("a"); l.Add(5) ;; l.get_Item(1)
+var l = new System.Collections.ArrayList(); l.Add("a") ;; l.get_Item(1)
+var l = new System.Collections.ArrayList(); l.Add("a"); l.Insert(0, "b"); l.set_Item(1, "c") ;; System.String::Join(",", l.ToArray())
+var l = new System.Collections.ArrayList(); l.Insert(1, "b") ;; l.Count
+var l = new System.Collections.ArrayList(); l.Add("b"); l.Add("a"); l.Sort(); l.Remove("b"); l.Remove("z") ;; l.Count
+var l = new System.Collections.ArrayList(); l.Add("b"); l.Add(5); l.Sort() ;; l.Count
+var l = new System.Collections.ArrayList(); l.Add("b"); l.RemoveAt(1) ;; l.Count
+var l = new System.Collections.ArrayList(); l.Add("b"); l.Add("b") ;; l.LastIndexOf("b")
+var l = new System.Collections.ArrayList(); l.Add("b") ;; l.Contains("B")
+var l = new System.Collections.ArrayList() ;; l.Capacity
+var l = new System.Collections.ArrayList(); l.Add("b"); var e = l.GetEnumerator() ;; e.Current
+var l = new System.Collections.ArrayList(); l.Add("b"); var e = l.GetEnumerator(); e.MoveNext(); e.MoveNext() ;; e.Current
+var l = new System.Collections.ArrayList(); l.Add("b"); var e = l.GetEnumerator(); l.Add("c"); e.MoveNext() ;; e.Current
+# List
+var l = new System.Collections.Generic.List<System.String>(); l.Add("b"); l.Add("a"); l.Add("C"); l.Sort() ;; System.String::Join(",", l)
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3); l.Add(1); l.Add(2); l.Sort(); l.Reverse() ;; l.get_Item(0)
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3) ;; l.get_Item(1)
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3) ;; l.get_Item(-1)
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3); l.RemoveAt(1) ;; l.Count
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3); l.Insert(2, 1) ;; l.Count
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3); l.Remove(3) ;; l.Count
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3); l.Add(4); l.AddRange(l) ;; l.Count
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3); l.Add(4); l.Add(5); l.RemoveRange(1, 2) ;; l.Count
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3); l.RemoveRange(1, 2) ;; l.Count
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3); l.Add(4); l.Add(5) ;; l.GetRange(1, 2).get_Item(0)
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3); l.Add(4); l.Add(5) ;; l.IndexOf(5) * 10 + l.IndexOf(9)
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3); l.Add(4); l.Add(6) ;; l.BinarySearch(5)
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(1); l.Add(1); l.Add(1); l.Add(1); l.Add(1) ;; l.Capacity
+var l = new System.Collections.Generic.List<System.Int32>(); l.Add(3) ;; l.ToArray().Length
+var l = new System.Collections.Generic.List<System.Int32>(); l.Capacity = -1 ;; l.Count
+var l = new System.Collections.Generic.List<System.String>() ;; l.ToString()
+var l = new System.Collections.Generic.List<System.String>() ;; l.GetType().Name
+var l = new System.Collections.Generic.List<System.String>() ;; l.GetType().Namespace
+# Dictionary, HashSet, Hashtable
+var d = new System.Collections.Generic.Dictionary<System.String,System.Int32>(); d.Add("a", 1); d.Add("a", 2) ;; d.Count
+var d = new System.Collections.Generic.Dictionary<System.String,System.Int32>(); d.Add("a", 1) ;; d.get_Item("A")
+var d = new System.Collections.Generic.Dictionary<System.String,System.Int32>(); d.Add("a", 1); d.set_Item("a", 5); d.set_Item("b", 6) ;; d.get_Item("a") + d.get_Item("b")
+var d = new System.Collections.Generic.Dictionary<System.String,System.Int32>(System.StringComparer::OrdinalIgnoreCase); d.Add("a", 1) ;; d.ContainsKey("A")
+var d = new System.Collections.Generic.Dictionary<System.String,System.Int32>(); d.Add("a", 1); d.Add("b", 1); d.Add("c", 1); d.Remove("a"); d.Remove("b"); d.Add("x", 1); d.Add("y", 1); d.Add("z", 1) ;; System.String::Join(",", d.Keys)
+var d = new System.Collections.Generic.Dictionary<System.String,System.String>(); d.Add("a", "1"); d.Add("b", "2") ;; System.String::Join(",", d.Values)
+var d = new System.Collections.Generic.Dictionary<System.String,System.String>(); d.Add(null, "1") ;; d.Count
+var d = new System.Collections.Generic.Dictionary<System.String,System.String>(); d.Add("a", null) ;; d.ContainsValue(null)
+var d = new System.Collections.Generic.Dictionary<System.String,System.String>(); d.Add("a", "1"); d.Clear() ;; d.Remove("a")
+new System.Collections.Generic.KeyValuePair<System.String,System.Int32>("a", 1)
+var s = new System.Collections.Generic.HashSet<System.Int32>(); s.Add(1); s.Add(1); s.Add(2) ;; s.Count
+var s = new System.Collections.Generic.HashSet<System.Int32>(); s.Add(1) ;; s.Add(1)
+var s = new System.Collections.Generic.HashSet<System.String>(); s.Add("a"); s.Add("b"); s.Add("c"); s.Remove("a"); s.Add("d") ;; System.String::Join(",", s)
+var s = new System.Collections.Generic.HashSet<System.String>(); s.Add("a"); s.Add("b"); var t = new System.Collections.Generic.HashSet<System.String>(); t.Add("b"); t.Add("c"); s.UnionWith(t) ;; System.String::Join(",", s)
+var s = new System.Collections.Generic.HashSet<System.String>(); s.Add("a"); s.Add("b"); var t = new System.Collections.Generic.HashSet<System.String>(); t.Add("b"); t.Add("c"); s.IntersectWith(t) ;; System.String::Join(",", s)
+var s = new System.Collections.Generic.HashSet<System.String>(); s.Add("a"); s.Add("b"); var t = new System.Collections.Generic.HashSet<System.String>(); t.Add("b"); s.ExceptWith(t) ;; System.String::Join(",", s)
+var s = new System.Collections.Generic.HashSet<System.String>(); s.Add("a"); var t = new System.Collections.Generic.HashSet<System.String>(); t.Add("a"); t.Add("c") ;; s.IsSubsetOf(t)
+var h = new System.Collections.Hashtable(); h.Add("a", 1); h.set_Item("b", 2) ;; h.get_Item("b")
+var h = new System.Collections.Hashtable(); h.Add("a", 1) ;; h.get_Item("x") == null
+var h = new System.Collections.Hashtable(); h.Add("a", 1); h.Add("a", 1) ;; h.Count
+var h = new System.Collections.Hashtable(); h.Add("a", 1); h.Remove("a") ;; h.ContainsKey("a")
+# Queue and Stack
+var q = new System.Collections.Generic.Queue<System.String>(); q.Enqueue("a"); q.Enqueue("b"); q.Dequeue() ;; q.Peek()
+var q = new System.Collections.Generic.Queue<System.String>() ;; q.Dequeue()
+var q = new System.Collections.Generic.Stack<System.String>(); q.Push("a"); q.Push("b"); q.Pop() ;; q.Peek()
+var q = new System.Collections.Generic.Stack<System.String>() ;; q.Pop()
+var q = new System.Collections.Generic.Stack<System.String>(); q.Push("a"); q.Push("b") ;; System.String::Join(",", q)
+var q = new System.Collections.Queue(); q.Enqueue(1); q.Enqueue("b") ;; q.Dequeue()
+var q = new System.Collections.Stack(); q.Push(1); q.Push("b") ;; q.Pop()
+# Regex
+System.Text.RegularExpressions.Regex::IsMatch("abc123", "[0-9]+")
+System.Text.RegularExpressions.Regex::Match("abc123", "[0-9]+").Value
+System.Text.RegularExpressions.Regex::Match("abc123", "[0-9]+").Index
+System.Text.RegularExpressions.Regex::Match("abc", "[0-9]+").Success
+System.Text.RegularExpressions.Regex::Match("John Smith", "(\\w+) (\\w+)").Groups.get_Item(2).Value
+System.Text.RegularExpressions.Regex::Match("John Smith", "(?<first>\\w+) (\\w+)").Groups.get_Item(1).Value
+System.Text.RegularExpressions.Regex::Match("John Smith", "(?<first>\\w+) (\\w+)").Groups.get_Item("first").Value
+System.Text.RegularExpressions.Regex::Replace("a1b22", "[0-9]+", "#")
+System.Text.RegularExpressions.Regex::Replace("John Smith", "(\\w+) (\\w+)", "$2, $1")
+System.Text.RegularExpressions.Regex::Replace("abc", "b", "[$0]")
+System.Text.RegularExpressions.Regex::Replace("abc", "b", "$$")
+System.Text.RegularExpressions.Regex::Replace("abc", "", "-")
+System.Text.RegularExpressions.Regex::Replace("baaac", "a*", "x")
+System.Text.RegularExpressions.Regex::Matches("a1b22c333", "[0-9]+").Count
+System.String::Join("|", System.Text.RegularExpressions.Regex::Split("a1b22c", "[0-9]+"))
+System.String::Join("|", System.Text.RegularExpressions.Regex::Split("a1b22c", "([0-9]+)"))
+System.Text.RegularExpressions.Regex::IsMatch("ABC", "abc")
+System.Text.RegularExpressions.Regex::IsMatch("ABC", "abc", System.Text.RegularExpressions.RegexOptions::IgnoreCase)
+System.Text.RegularExpressions.Regex::IsMatch("abc\n", "^abc$")
+System.Text.RegularExpressions.Regex::Match("one two", "\\bt\\w*").Value
+System.Text.RegularExpressions.Regex::Match("é1", "\\w+").Value
+System.Text.RegularExpressions.Regex::Match("a\rb", "a.b").Success
+System.Text.RegularExpressions.Regex::IsMatch("x@y.com", "^[^@\\s]+@[^@\\s]+\\.[a-z]{2,}$")
+System.Text.RegularExpressions.Regex::Match("aabb", "(a)\\1").Value
+System.Text.RegularExpressions.Regex::Match("abcabc", "(?:abc){2}").Length
+System.Text.RegularExpressions.Regex::Match("a\nb", "^b", System.Text.RegularExpressions.RegexOptions::Multiline).Index
+System.Text.RegularExpressions.Regex::Escape("a.b*c [x]")
+System.Text.RegularExpressions.Regex::IsMatch("a", "(")
+System.Text.RegularExpressions.Regex::IsMatch("a", "[")
+System.Text.RegularExpressions.Regex::IsMatch("a", "*")
+System.Text.RegularExpressions.Regex::Match("price: 12.50", "(?<=: )\\d+(?=\\.)").Value
+System.Text.RegularExpressions.Regex::Match("a1b2", "[0-9]").NextMatch().Value
+# Streams, readers and writers
+var m = new System.IO.MemoryStream(); m.WriteByte(65); m.WriteByte(66); m.Position = 0 ;; m.ReadByte()
+var m = new System.IO.MemoryStream(); m.WriteByte(65); m.Position = 0; m.ReadByte() ;; m.ReadByte()
+var m = new System.IO.MemoryStream(); m.Position = 3; m.WriteByte(65) ;; m.Length
+var m = new System.IO.MemoryStream(); m.Dispose() ;; m.Length
+var m = new System.IO.MemoryStream(); m.Dispose() ;; m.CanRead
+var m = new System.IO.MemoryStream(System.Text.Encoding::UTF8.GetBytes("a\r\nb\nc")); var r = new System.IO.StreamReader(m); r.ReadLine(); r.ReadLine() ;; r.ReadLine()
+var m = new System.IO.MemoryStream(System.Text.Encoding::UTF8.GetBytes("a\r\nb")); var r = new System.IO.StreamReader(m); r.ReadLine() ;; r.ReadToEnd()
+var m = new System.IO.MemoryStream(System.Text.Encoding::UTF8.GetBytes("ab")); var r = new System.IO.StreamReader(m); r.Dispose() ;; m.CanRead
+var m = new System.IO.MemoryStream(); var w = new System.IO.StreamWriter(m); w.Write("é"); ;; m.Length
+var m = new System.IO.MemoryStream(); var w = new System.IO.StreamWriter(m); w.Write("é"); w.Flush() ;; m.Length
+var m = new System.IO.MemoryStream(); var w = new System.IO.StreamWriter(m, System.Text.Encoding::UTF8); w.Write("a"); w.Flush() ;; m.Length
+var m = new System.IO.MemoryStream(); var w = new System.IO.StreamWriter(m); w.WriteLine("{0}-{1}", 1, 2); w.Dispose() ;; m.ToArray().Length
+var w = new System.IO.StringWriter(); w.Write("a"); w.WriteLine(5); w.Write(true) ;; w.ToString()
+var w = new System.IO.StringWriter(); w.Dispose(); w.Write("a") ;; w.ToString()
+var r = new System.IO.StringReader("a\nb"); r.ReadLine() ;; r.ReadToEnd()
+var r = new System.IO.StringReader("ab"); r.Read() ;; r.Peek()
+var r = new System.IO.StringReader("ab"); r.Dispose() ;; r.ReadToEnd()
+# Exceptions
+new System.Exception("boom")
+new System.Exception("boom").Message
+new System.Exception().Message
+new System.ArgumentNullException("x").Message
+new System.ArgumentException("bad", "x").Message
+new System.ArgumentException("bad", "x").ParamName
+new System.InvalidOperationException().Message
+new System.InvalidOperationException("a", new System.Exception("b")).InnerException.Message
+new System.InvalidOperationException("a", new System.Exception("b"))
+new System.InvalidOperationException("a", new System.FormatException("b", new System.Exception("c"))).GetBaseException().Message
+new System.NotImplementedException().Message
+new System.FormatException().Message
+new System.TimeoutException().Message
+new System.OverflowException().Message
+new System.DivideByZeroException().Message
+new System.IndexOutOfRangeException().Message
+new System.InvalidCastException().Message
+new System.NotSupportedException().Message
+new System.NullReferenceException().Message
+new System.ObjectDisposedException("x").Message
+new System.ArithmeticException().Message
+new System.ApplicationException().Message
+new System.UnauthorizedAccessException().Message
+new System.Collections.Generic.KeyNotFoundException().Message
+new System.IO.IOException().Message
+new System.IO.FileNotFoundException().Message
+new System.IO.DirectoryNotFoundException().Message
+new System.IO.EndOfStreamException().Message
+new System.OperationCanceledException().Message
+new System.RankException().Message
+new System.Reflection.TargetInvocationException(new System.Exception("x")).Message
+# Types and enums
+System.DayOfWeek::Friday
+System.DayOfWeek::Friday.ToString("D")
+System.Reflection.BindingFlags::Instance.ToString()
+System.Enum::GetName(System.Type::GetType("System.DayOfWeek"), 5)
+System.Enum::Parse(System.Type::GetType("System.DayOfWeek"), "friday", true)
+System.Enum::Parse(System.Type::GetType("System.DayOfWeek"), "x")
+System.Enum::IsDefined(System.Type::GetType("System.DayOfWeek"), 9)
+System.String::Join(",", System.Enum::GetNames(System.Type::GetType("System.DayOfWeek")))
+System.Type::GetType("System.String").Name
+System.Type::GetType("System.Int32").BaseType.Name
+System.Type::GetType("System.Int32").IsValueType
+System.Type::GetType("System.Collections.ArrayList").Namespace
+"a".GetType().FullName
+new System.Drawing.Point(1, 2)
+new System.Drawing.Rectangle(1, 2, 3, 4).Right
+new System.Drawing.Rectangle(1, 2, 3, 4).Contains(4, 2)
+new System.Drawing.Size(3, 4)
+new System.Drawing.Rectangle(1, 2, 3, 4)
+var t = System.Globalization.CultureInfo::InvariantCulture ;; t.Name
+new System.Globalization.CultureInfo("en-US").DisplayName
+new System.Globalization.CultureInfo("en-US").LCID
