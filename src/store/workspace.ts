@@ -1,6 +1,8 @@
 // Projects, folders and files, without any knowledge of the screen or of the storage.
 
-export type ItemKind = 'project' | 'folder' | 'class';
+import { readEnumFile } from '../engine/enums.ts';
+
+export type ItemKind = 'project' | 'folder' | 'class' | 'enum';
 
 export interface Item {
   id: string;
@@ -31,7 +33,7 @@ export class NameProblem extends Error {}
 
 const FORBIDDEN = /[\\/:*?"<>|\u0000-\u001f]/;
 
-export const isFile = (item: Item): boolean => item.kind === 'class';
+export const isFile = (item: Item): boolean => item.kind === 'class' || item.kind === 'enum';
 
 export class Workspace {
   private readonly items = new Map<string, Item>();
@@ -92,11 +94,12 @@ export class Workspace {
   }
 
   /** Checks a name for a new or renamed item, and gives it back without blanks around it. */
-  checkName(name: string, parent: string | null, self?: string): string {
+  checkName(kind: ItemKind, name: string, parent: string | null, self?: string): string {
     const clean = name.trim();
     if (!clean) throw new NameProblem('Type a name.');
     if (clean.length > 80) throw new NameProblem('Use at most 80 characters.');
     if (FORBIDDEN.test(clean) || clean === '.' || clean === '..') throw new NameProblem('A name cannot contain \\ / : * ? " < > or |.');
+    if (kind === 'enum' && !isClassName(clean)) throw new NameProblem('The name of an enum has only letters, digits and _, and no digit in front.');
     const siblings = parent === null ? this.projects : this.children(parent);
     const twin = siblings.find((i) => i.id !== self && i.name.toLowerCase() === clean.toLowerCase());
     if (twin) throw new NameProblem(`${twin.name} already exists here.`);
@@ -104,11 +107,11 @@ export class Workspace {
   }
 
   /** The name itself, or with the first free number behind it. */
-  freeName(name: string, parent: string | null): string {
+  freeName(kind: ItemKind, name: string, parent: string | null): string {
     for (let n = 1; ; n++) {
       const candidate = n === 1 ? name : `${name}${n}`;
       try {
-        return this.checkName(candidate, parent);
+        return this.checkName(kind, candidate, parent);
       } catch (e) {
         if (!(e instanceof NameProblem) || n > 9999) throw e;
       }
@@ -119,8 +122,8 @@ export class Workspace {
     if ((kind === 'project') !== (parent === null)) throw new Error(`A ${kind} cannot be here`);
     if (parent !== null && !this.canHold(parent)) throw new Error('Only a project or a folder can hold items');
     const now = Date.now();
-    const item: Item = { id: crypto.randomUUID(), kind, name: this.checkName(name, parent), parent, created: now, changed: now };
-    if (kind === 'class') item.text = text;
+    const item: Item = { id: crypto.randomUUID(), kind, name: this.checkName(kind, name, parent), parent, created: now, changed: now };
+    if (isFile(item)) item.text = text;
     this.items.set(item.id, item);
     this.tell({ put: [item], remove: [] });
     return item;
@@ -140,10 +143,10 @@ export class Workspace {
 
   rename(id: string, name: string): Item {
     const item = this.items.get(id)!;
-    const clean = this.checkName(name, item.parent, id);
+    const clean = this.checkName(item.kind, name, item.parent, id);
     if (clean === item.name) return item;
     // In F&O the file and the class always have the same name, so the class follows.
-    const text = item.text === undefined ? undefined : renameClass(item.text, item.name, clean);
+    const text = item.kind === 'class' ? renameClass(item.text!, item.name, clean) : undefined;
     return this.update(id, text === undefined ? { name: clean } : { name: clean, text });
   }
 
@@ -160,7 +163,8 @@ export class Workspace {
 
   move(id: string, parent: string): Item {
     if (!this.canMove(id, parent)) throw new NameProblem('This cannot be moved there.');
-    this.checkName(this.items.get(id)!.name, parent, id);
+    const { kind, name } = this.items.get(id)!;
+    this.checkName(kind, name, parent, id);
     return this.update(id, { parent });
   }
 
@@ -186,7 +190,7 @@ export class Workspace {
     if (parent !== null && !this.canHold(parent)) {
       parent = (this.projects[0] ?? this.create('project', 'Restored', null)).id;
     }
-    const restored = { ...top, parent, name: this.freeName(top.name, parent) };
+    const restored = { ...top, parent, name: this.freeName(top.kind, top.name, parent) };
     for (const item of [restored, ...rest]) this.items.set(item.id, item);
     this.tell({ put: [restored, ...rest], remove: [] });
     return restored;
@@ -208,14 +212,20 @@ export class Workspace {
     for (const item of this.sorted([...this.items.values()])) {
       if (item.name.toLowerCase().includes(wanted)) {
         byName.push({ item });
-      } else if (item.text?.toLowerCase().includes(wanted)) {
-        const lines = item.text.split('\n');
+      } else if (isFile(item)) {
+        const lines = linesOf(item);
         const index = lines.findIndex((l) => l.toLowerCase().includes(wanted));
         if (index >= 0) byText.push({ item, line: index + 1, excerpt: lines[index].trim() });
       }
     }
     return [...byName, ...byText];
   }
+}
+
+/** The lines of a file as somebody reads them. Line 2 of an enum file is its first element. */
+function linesOf({ kind, text = '' }: Item): string[] {
+  if (kind !== 'enum') return text.split('\n');
+  return ['', ...(readEnumFile(text)?.elements ?? []).map((e) => `${e.name} = ${e.value}${e.label && ` (${e.label})`}`)];
 }
 
 export const isClassName = (name: string): boolean => /^[A-Za-z_]\w*$/.test(name);

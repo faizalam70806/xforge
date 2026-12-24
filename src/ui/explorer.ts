@@ -20,8 +20,8 @@ export interface ExplorerHost {
 
 type Editing = { id: string } | { kind: ItemKind; parent: string | null };
 
-const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class' };
-const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass' };
+const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class', enum: 'enum' };
+const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass', enum: 'NewEnum' };
 
 export class Explorer {
   readonly element: HTMLElement;
@@ -50,7 +50,7 @@ export class Explorer {
       if (item) this.selected = item.id;
       showMenu(item ? this.itemMenu(item) : this.newMenu(), e.clientX, e.clientY);
     });
-    const add = iconButton('plus', 'New class, folder or project', () => showMenuAt(this.newMenu(), add));
+    const add = iconButton('plus', 'New class, enum, folder or project', () => showMenuAt(this.newMenu(), add));
     this.element = h(
       'nav',
       { class: 'explorer', 'aria-label': 'Files' },
@@ -90,7 +90,7 @@ export class Explorer {
       if (creating?.parent === null) rows.push(this.nameRow(creating.kind, FIRST_NAME.project, 0));
       const add = (item: Item, level: number): void => {
         rows.push(editing && 'id' in editing && editing.id === item.id ? this.nameRow(item.kind, item.name, level) : this.row(item, level));
-        if (creating?.parent === item.id) rows.push(this.nameRow(creating.kind, workspace.freeName(FIRST_NAME[creating.kind], item.id), level + 1));
+        if (creating?.parent === item.id) rows.push(this.nameRow(creating.kind, workspace.freeName(creating.kind, FIRST_NAME[creating.kind], item.id), level + 1));
         if (this.isOpen(item)) for (const child of workspace.children(item.id)) add(child, level + 1);
       };
       for (const project of workspace.projects) add(project, 0);
@@ -190,7 +190,7 @@ export class Explorer {
         try {
           if ('id' in editing) this.host.workspace.rename(editing.id, input.value);
           else {
-            this.host.workspace.checkName(input.value, editing.parent);
+            this.host.workspace.checkName(editing.kind, input.value, editing.parent);
             done = true;
             this.editing = undefined;
             this.selected = this.host.create(editing.kind, input.value, editing.parent).id;
@@ -285,6 +285,7 @@ export class Explorer {
   private newMenu(inside?: string): MenuEntry[] {
     return [
       { label: 'New class', icon: 'class', run: () => this.startCreate('class', inside) },
+      { label: 'New enum', icon: 'enum', run: () => this.startCreate('enum', inside) },
       { label: 'New folder', icon: 'folder', run: () => this.startCreate('folder', inside) },
       { label: 'New project', icon: 'project', run: () => this.startCreate('project') },
     ];
@@ -294,7 +295,7 @@ export class Explorer {
     const { workspace } = this.host;
     const movable = item.kind !== 'project' && workspace.projects.flatMap((p) => workspace.tree(p.id)).some((i) => workspace.canMove(item.id, i.id));
     return [
-      ...(isFile(item) ? [{ label: 'Open', run: () => this.host.open(item.id) }] : this.newMenu(item.id).slice(0, 2)),
+      ...(isFile(item) ? [{ label: 'Open', run: () => this.host.open(item.id) }] : this.newMenu(item.id).slice(0, 3)),
       { label: 'Rename', keys: 'F2', run: () => this.startRename(item.id) },
       ...(item.kind === 'project' ? [] : [{ label: 'Move to…', disabled: !movable, run: () => void this.askMove(item) }]),
       { label: 'Delete', keys: 'Del', run: () => this.host.remove(item.id) },

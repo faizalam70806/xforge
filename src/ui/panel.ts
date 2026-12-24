@@ -1,6 +1,7 @@
 // The area under the editor: the Infolog of the last run, and the Error List.
 
 import type { Diagnostic } from '../engine/source.ts';
+import type { LogUpdate } from '../worker/log-buffer.ts';
 import type { LogItem, Outcome } from '../worker/protocol.ts';
 import { h, icon, type IconName } from './dom.ts';
 
@@ -93,14 +94,14 @@ export class Panel {
     this.show('log');
   }
 
-  log(items: LogItem[], dropped: number): void {
+  log({ keep, items, dropped }: LogUpdate): void {
     const { log } = this.views;
     const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
+    while (this.list.childElementCount > keep) this.list.lastElementChild!.remove();
+    this.count = keep;
     this.list.append(...items.map((item) => this.entry(item.level, item.text)));
-    if (dropped) {
-      this.dropped.hidden = false;
-      this.dropped.textContent = `${dropped.toLocaleString('en')} more messages are not shown.`;
-    }
+    this.dropped.hidden = !dropped;
+    this.dropped.textContent = `${dropped.toLocaleString('en')} more messages are not shown.`;
     if (atEnd) log.scrollTop = log.scrollHeight;
   }
 

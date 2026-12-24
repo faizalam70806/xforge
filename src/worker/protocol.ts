@@ -4,6 +4,7 @@ import type { Suggestion } from '../engine/complete.ts';
 import type { RunFailure } from '../engine/engine.ts';
 import type { LogLevel } from '../engine/runtime.ts';
 import type { Diagnostic, SourceFile } from '../engine/source.ts';
+import type { LogUpdate } from './log-buffer.ts';
 
 export interface LogItem {
   level: LogLevel;
@@ -28,7 +29,7 @@ export type Request =
 export type Reply =
   | { t: 'checked'; id: number; diagnostics: Diagnostic[] }
   | { t: 'suggestions'; id: number; items: Suggestion[] }
-  | { t: 'log'; id: number; items: LogItem[]; /** Messages left out so far. */ dropped: number }
+  | { t: 'log'; id: number; update: LogUpdate }
   | { t: 'finished'; id: number; outcome: Outcome };
 
 /** The Infolog keeps this many messages of one run. */

@@ -4,7 +4,8 @@
 import { suggest } from '../engine/complete.ts';
 import { compile, start, type Execution } from '../engine/engine.ts';
 import type { Host } from '../engine/runtime.ts';
-import { MAX_LOG, MAX_LOG_TEXT, type LogItem, type Outcome, type Reply, type Request } from './protocol.ts';
+import { LogBuffer } from './log-buffer.ts';
+import type { Outcome, Reply, Request } from './protocol.ts';
 
 const scope = globalThis as unknown as { postMessage(m: Reply): void; onmessage: ((e: MessageEvent<Request>) => void) | null };
 
@@ -35,25 +36,14 @@ function run({ id, files, file }: Extract<Request, { t: 'run' }>): void {
   const me = { id, stopped: false };
   current = me;
 
-  let waiting: LogItem[] = [];
-  let logged = 0;
-  let dropped = 0;
+  const log = new LogBuffer();
   const host: Host = {
-    log(level, text) {
-      if (logged >= MAX_LOG) {
-        dropped++;
-        return;
-      }
-      logged++;
-      const long = text.length > MAX_LOG_TEXT;
-      waiting.push({ level, text: long ? `${text.slice(0, MAX_LOG_TEXT)}… (${text.length} characters)` : text });
-    },
+    log: (level, text) => log.add(level, text),
+    cutLog: (count) => log.cut(count),
   };
-  let droppedBefore = 0;
   const flush = (): void => {
-    if (waiting.length || dropped !== droppedBefore) scope.postMessage({ t: 'log', id, items: waiting, dropped });
-    waiting = [];
-    droppedBefore = dropped;
+    const update = log.take();
+    if (update) scope.postMessage({ t: 'log', id, update });
   };
   const finish = (outcome: Outcome): void => {
     flush();

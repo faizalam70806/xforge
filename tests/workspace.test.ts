@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FIRST_PROJECT, newClassText, SAMPLES } from '../src/samples.ts';
+import { readEnumFile } from '../src/engine/enums.ts';
+import { FIRST_PROJECT, newFileText, SAMPLES } from '../src/samples.ts';
 import { NameProblem, renameClass, Workspace } from '../src/store/workspace.ts';
 import { run } from './helpers.ts';
 
@@ -27,7 +28,7 @@ test('names must be usable and free, whatever their case', () => {
   assert.throws(() => w.create('folder', 'RULES', project.id), NameProblem);
   assert.throws(() => w.create('folder', '  ', project.id), NameProblem);
   assert.throws(() => w.create('folder', 'a/b', project.id), NameProblem);
-  assert.equal(w.freeName('Rules', project.id), 'Rules2');
+  assert.equal(w.freeName('folder', 'Rules', project.id), 'Rules2');
 });
 
 test('renaming a file renames its class', () => {
@@ -88,13 +89,26 @@ test('every change is reported', () => {
 
 test('the first project and a new class run without an error', () => {
   assert.ok(FIRST_PROJECT);
-  const output = SAMPLES.map((s) => {
-    const r = run(s.text);
+  const enums = Object.fromEntries(SAMPLES.filter((s) => s.kind === 'enum').map((s) => [`${s.name}.enum`, s.text]));
+  const output = SAMPLES.filter((s) => !s.kind).map((s) => {
+    const r = run(s.text, enums);
     assert.deepEqual([r.errors, r.failure], [[], undefined], s.name);
     return r.log;
   });
   assert.deepEqual(output[0], ['Hello, X++!', '12 boxes go to Berlin.', 'They cost 57.00 in total.']);
   assert.deepEqual(output[1].slice(-2), ['1 second left', 'Lift-off!']);
   assert.deepEqual(output[2], ['15 prime numbers: 2 3 5 7 11 13 17 19 23 29 31 37 41 43 47']);
-  assert.deepEqual(run(newClassText('Car')).log, ['Hello from Car']);
+  assert.deepEqual(output[3], ['Stop, the light is Red.', 'Waiting for green', 'Go!', 'Stop, the light is Amber.', 'Waiting for green']);
+  assert.deepEqual(run(newFileText('class', 'Car')).log, ['Hello from Car']);
+});
+
+test('an enum file has a name that code can use, and a readable text in the search', () => {
+  const { w, project } = sample();
+  assert.throws(() => w.create('enum', 'My colour', project.id), NameProblem);
+  const file = w.create('enum', 'Colour', project.id, newFileText('enum', 'Colour'));
+  assert.deepEqual(readEnumFile(file.text!)?.elements, [{ name: 'None', label: '', value: 0 }]);
+  assert.deepEqual(w.search('none = 0').map((hit) => [hit.item.name, hit.line, hit.excerpt]), [['Colour', 2, 'None = 0']]);
+  // A label can contain the words that a class starts with.
+  w.setText(file.id, file.text!.replace('"label":""', '"label":"class Colour"'));
+  assert.match(w.rename(file.id, 'Color').text!, /class Colour/);
 });

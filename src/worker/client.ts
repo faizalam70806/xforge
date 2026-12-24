@@ -2,7 +2,8 @@
 
 import type { Suggestion } from '../engine/complete.ts';
 import type { Diagnostic, SourceFile } from '../engine/source.ts';
-import type { LogItem, Outcome, Reply, Request } from './protocol.ts';
+import type { LogUpdate } from './log-buffer.ts';
+import type { Outcome, Reply, Request } from './protocol.ts';
 
 function createWorker(): Worker {
   return new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module', name: 'xpp-engine' });
@@ -40,7 +41,7 @@ export class Language {
 }
 
 export interface RunListener {
-  log(items: LogItem[], dropped: number): void;
+  log(update: LogUpdate): void;
   finished(outcome: Outcome): void;
 }
 
@@ -64,7 +65,7 @@ export class Runner {
     this.started = performance.now();
     this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
       if (data.id !== this.id) return;
-      if (data.t === 'log') this.listener?.log(data.items, data.dropped);
+      if (data.t === 'log') this.listener?.log(data.update);
       else if (data.t === 'finished') this.end(data.outcome);
     };
     this.worker.onerror = (e) => {

@@ -20,6 +20,7 @@ const ICONS = {
   project: 'M2.5 3.5h11v9.5h-11z M5.5 3.5v9.5 M8 6.5h3 M8 9h3',
   folder: 'M1.8 12.7V3.6h4.3l1.5 1.8h6.6v7.3z',
   class: 'M2 4l5 8 M7 4l-5 8 M9 8h5 M11.5 5.5v5',
+  enum: 'M2.6 4h.01 M5.8 4H14 M2.6 8h.01 M5.8 8H14 M2.6 12h.01 M5.8 12H11',
   play: 'M4.5 2.8v10.4l8.3-5.2z',
   stop: 'M4 4h8v8H4z',
   plus: 'M8 3v10 M3 8h10',

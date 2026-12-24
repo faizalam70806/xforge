@@ -1,11 +1,12 @@
 // Puts the parts of the page together.
 
 import type { Diagnostic, SourceFile } from './engine/source.ts';
-import { FIRST_PROJECT, NEW_STATEMENTS, newClassText, SAMPLES } from './samples.ts';
+import { FIRST_PROJECT, newFileText, SAMPLES } from './samples.ts';
 import { Database, Saver } from './store/db.ts';
-import { isClassName, isFile, Workspace, type Item, type ItemKind } from './store/workspace.ts';
+import { isFile, Workspace, type Item, type ItemKind } from './store/workspace.ts';
 import { h, icon, iconButton, splitter } from './ui/dom.ts';
 import { createEditor, type CodeEditor } from './ui/editor.ts';
+import { EnumEditor } from './ui/enum-editor.ts';
 import { Explorer } from './ui/explorer.ts';
 import { showToast } from './ui/overlay.ts';
 import { duration, Panel } from './ui/panel.ts';
@@ -25,7 +26,11 @@ export class App {
   private readonly runner = new Runner();
   private readonly dark = matchMedia('(prefers-color-scheme: dark)');
 
-  private editor: CodeEditor | undefined;
+  private codeEditor: CodeEditor | undefined;
+  private readonly enumEditor: CodeEditor = new EnumEditor({
+    changed: (id, text) => this.workspace.setText(id, text),
+    cursor: () => (this.cursorText.textContent = ''),
+  });
   private readonly explorer: Explorer;
   private readonly panel: Panel;
   private errors = new Map<string, Diagnostic[]>();
@@ -102,7 +107,7 @@ export class App {
 
     workspace.onChange((change, remote) => {
       if (!remote) this.saver?.add(change);
-      for (const item of change.put) if (item.text !== undefined) this.editor?.setText(item.id, item.text);
+      for (const item of change.put) if (item.text !== undefined) this.editorOf(item.id)?.setText(item.id, item.text);
       for (const id of change.remove) this.closeTab(id);
       // Typing changes only the text, which the tree and the tabs do not show.
       const outline = change.put.filter((i) => this.outline.get(i.id) !== `${i.parent} ${i.name}`);
@@ -150,17 +155,27 @@ export class App {
     );
     setSidebar(view.sidebar);
     setPanel(view.panel);
-    this.editorHost.append(this.emptyEditor);
+    this.editorHost.append(this.emptyEditor, this.enumEditor.element);
+  }
+
+  /** An enum file has a table, all other files have the code editor. */
+  private editorOf(id: string): CodeEditor | undefined {
+    return this.workspace.get(id)?.kind === 'enum' ? this.enumEditor : this.codeEditor;
+  }
+
+  /** The editor of the open file. */
+  private get editor(): CodeEditor | undefined {
+    return this.view.active === undefined ? undefined : this.editorOf(this.view.active);
   }
 
   private async loadEditor(): Promise<void> {
     this.emptyEditor.replaceChildren(h('p', {}, 'Loading the editor…'));
-    this.editor = await createEditor({
+    this.codeEditor = await createEditor({
       changed: (id, text) => this.workspace.setText(id, text),
       cursor: (line, col) => (this.cursorText.textContent = `Line ${line}, column ${col}`),
       suggest: (id, offset) => this.language.suggest(this.sources(id), id, offset),
     });
-    this.editorHost.append(this.editor.element);
+    this.editorHost.append(this.codeEditor.element);
     this.applyTheme();
     this.showActive();
     void this.check();
@@ -171,7 +186,7 @@ export class App {
   private firstVisit(): void {
     const project = this.workspace.create('project', FIRST_PROJECT, null);
     this.expanded.add(project.id);
-    const files = SAMPLES.map((s) => this.workspace.create('class', s.name, project.id, s.text));
+    const files = SAMPLES.map((s) => this.workspace.create(s.kind ?? 'class', s.name, project.id, s.text));
     this.view.tabs = files.map((f) => f.id);
     this.view.active = files[0].id;
   }
@@ -192,7 +207,7 @@ export class App {
 
   private create(kind: ItemKind, name: string, parent: string | null): Item {
     const clean = name.trim();
-    const item = this.workspace.create(kind, clean, parent, isClassName(clean) ? newClassText(clean) : NEW_STATEMENTS);
+    const item = this.workspace.create(kind, clean, parent, newFileText(kind, clean));
     if (isFile(item)) {
       this.open(item.id);
       this.editor?.focus();
@@ -236,12 +251,13 @@ export class App {
     this.storeView();
     this.renderTabs();
     this.explorer.render();
-    if (!this.editor) return;
-    this.editor.element.hidden = !item;
+    if (!this.codeEditor) return;
+    const { editor } = this;
+    for (const each of [this.codeEditor, this.enumEditor]) each.element.hidden = !item || each !== editor;
     this.emptyEditor.hidden = Boolean(item);
     if (item) {
-      this.editor.show(item.id, item.text ?? '');
-      this.editor.setErrors(item.id, this.errors.get(item.id) ?? []);
+      editor!.show(item.id, item.text ?? '');
+      editor!.setErrors(item.id, this.errors.get(item.id) ?? []);
       this.checkSoon();
     } else {
       this.cursorText.textContent = '';
@@ -253,7 +269,8 @@ export class App {
   private closeTab(id: string): void {
     const { view } = this;
     const at = view.tabs.indexOf(id);
-    this.editor?.close(id);
+    this.codeEditor?.close(id);
+    this.enumEditor.close(id);
     if (at < 0) return;
     view.tabs.splice(at, 1);
     if (view.active === id) view.active = view.tabs[Math.min(at, view.tabs.length - 1)];
@@ -304,7 +321,7 @@ export class App {
   private sources(id: string): SourceFile[] {
     const project = this.workspace.projectOf(id);
     if (!project) return [];
-    return this.workspace.files(project.id).map((f) => ({ id: f.id, name: f.name, text: f.text ?? '' }));
+    return this.workspace.files(project.id).map((f) => ({ id: f.id, name: f.name, text: f.text ?? '', kind: f.kind === 'enum' ? 'enum' : 'class' }));
   }
 
   private checkSoon(): void {
@@ -323,7 +340,7 @@ export class App {
     const before = this.errors;
     this.errors = Map.groupBy(found, (d) => d.file);
     this.panel.showErrors(found);
-    for (const id of this.view.tabs) this.editor?.setErrors(id, this.errors.get(id) ?? []);
+    for (const id of this.view.tabs) this.editorOf(id)?.setErrors(id, this.errors.get(id) ?? []);
     const changed = [...new Set([...before.keys(), ...this.errors.keys()])].some((id) => before.get(id)?.length !== this.errors.get(id)?.length);
     if (changed) {
       this.explorer.render();
@@ -338,7 +355,7 @@ export class App {
     this.panel.start();
     this.setRunning(true);
     this.runner.run(this.sources(active), active, {
-      log: (items, dropped) => this.panel.log(items, dropped),
+      log: (update) => this.panel.log(update),
       finished: (outcome) => this.finished(outcome),
     });
   }
@@ -411,6 +428,6 @@ export class App {
     this.themeButton.replaceChildren(icon(isDark ? 'sun' : 'moon'));
     this.themeButton.title = label;
     this.themeButton.setAttribute('aria-label', label);
-    this.editor?.setDark(isDark);
+    this.codeEditor?.setDark(isDark);
   }
 }

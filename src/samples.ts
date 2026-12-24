@@ -1,7 +1,12 @@
 // The first project a new visitor finds. A test runs each file.
 
+import { writeEnumFile } from './engine/enums.ts';
+import { isClassName, type ItemKind } from './store/workspace.ts';
+
 export interface Sample {
   name: string;
+  /** Without a kind it is a class file. */
+  kind?: 'enum';
   text: string;
 }
 
@@ -82,10 +87,80 @@ for (number = 2; number <= 50; number++)
 info(strFmt("%1 prime numbers:%2", found, list));
 `,
   },
+  {
+    name: 'TrafficLight',
+    kind: 'enum',
+    text: writeEnumFile({
+      extensible: false,
+      elements: [
+        { name: 'Red', label: 'Red', value: 0 },
+        { name: 'Amber', label: 'Amber', value: 1 },
+        { name: 'Green', label: 'Green', value: 2 },
+      ],
+    }),
+  },
+  {
+    name: 'Crossing',
+    text: `/// Uses the enum TrafficLight. Open it in the file list to see its values.
+class Crossing
+{
+    private TrafficLight light;
+
+    public static void main(Args _args)
+    {
+        Crossing crossing = new Crossing();
+
+        crossing.tryToGo();
+        crossing.change();
+        crossing.tryToGo();
+        crossing.change();
+        crossing.tryToGo();
+    }
+
+    public void change()
+    {
+        switch (light)
+        {
+            case TrafficLight::Red:
+                light = TrafficLight::Green;
+                break;
+            case TrafficLight::Green:
+                light = TrafficLight::Amber;
+                break;
+            default:
+                light = TrafficLight::Red;
+                break;
+        }
+    }
+
+    public void tryToGo()
+    {
+        try
+        {
+            if (light != TrafficLight::Green)
+            {
+                throw error(strFmt("Stop, the light is %1.", light));
+            }
+
+            info("Go!");
+        }
+        catch (Exception::Error)
+        {
+            info("Waiting for green");
+        }
+    }
+}
+`,
+  },
 ];
 
-/** The code of a new class file. */
-export function newClassText(name: string): string {
+/** What a new file starts with. */
+export function newFileText(kind: ItemKind, name: string): string {
+  if (kind === 'enum') return writeEnumFile({ extensible: false, elements: [{ name: 'None', label: '', value: 0 }] });
+  return isClassName(name) ? newClassText(name) : NEW_STATEMENTS;
+}
+
+function newClassText(name: string): string {
   return `class ${name}
 {
     public static void main(Args _args)
@@ -97,4 +172,4 @@ export function newClassText(name: string): string {
 }
 
 /** A file whose name cannot be the name of a class holds statements. */
-export const NEW_STATEMENTS = 'info("Hello");\n';
+const NEW_STATEMENTS = 'info("Hello");\n';
