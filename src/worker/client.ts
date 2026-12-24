@@ -1,5 +1,6 @@
 // The page's side of the workers.
 
+import type { Answer, Question } from '../engine/library/dialogs.ts';
 import type { Suggestion } from '../engine/complete.ts';
 import type { Diagnostic, SourceFile } from '../engine/source.ts';
 import type { LogUpdate } from './log-buffer.ts';
@@ -42,6 +43,8 @@ export class Language {
 
 export interface RunListener {
   log(update: LogUpdate): void;
+  /** The program waits until somebody answers. "stopped" ends when that is no longer needed. */
+  ask(question: Question, stopped: AbortSignal): Promise<Answer | undefined>;
   finished(outcome: Outcome): void;
 }
 
@@ -54,6 +57,7 @@ export class Runner {
   private listener: RunListener | undefined;
   private started = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private waiting: AbortController | undefined;
 
   get running(): boolean {
     return this.listener !== undefined;
@@ -66,6 +70,7 @@ export class Runner {
     this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
       if (data.id !== this.id) return;
       if (data.t === 'log') this.listener?.log(data.update);
+      else if (data.t === 'ask') void this.ask(data.question);
       else if (data.t === 'finished') this.end(data.outcome);
     };
     this.worker.onerror = (e) => {
@@ -73,6 +78,15 @@ export class Runner {
       this.replace(`The playground itself has a mistake: ${e.message}`);
     };
     this.worker.postMessage({ t: 'run', id: ++this.id, files, file } satisfies Request);
+  }
+
+  private async ask(question: Question): Promise<void> {
+    const { id } = this;
+    this.waiting = new AbortController();
+    const answer = await this.listener!.ask(question, this.waiting.signal);
+    if (id !== this.id || !this.running) return;
+    if (answer) this.worker.postMessage({ t: 'answer', id, answer } satisfies Request);
+    else this.stop();
   }
 
   stop(): void {
@@ -90,6 +104,8 @@ export class Runner {
   private end(outcome: Outcome): void {
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.waiting?.abort();
+    this.waiting = undefined;
     const { listener } = this;
     this.listener = undefined;
     listener?.finished(outcome);

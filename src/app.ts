@@ -8,6 +8,7 @@ import { h, icon, iconButton, splitter } from './ui/dom.ts';
 import { createEditor, type CodeEditor } from './ui/editor.ts';
 import { EnumEditor } from './ui/enum-editor.ts';
 import { Explorer } from './ui/explorer.ts';
+import { askQuestion } from './ui/question.ts';
 import { showToast } from './ui/overlay.ts';
 import { duration, Panel } from './ui/panel.ts';
 import { loadView, saveView, type ViewState } from './ui/view-state.ts';
@@ -356,6 +357,7 @@ export class App {
     this.setRunning(true);
     this.runner.run(this.sources(active), active, {
       log: (update) => this.panel.log(update),
+      ask: (question, stopped) => askQuestion(question, stopped),
       finished: (outcome) => this.finished(outcome),
     });
   }

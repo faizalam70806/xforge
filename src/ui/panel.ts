@@ -99,7 +99,7 @@ export class Panel {
     const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
     while (this.list.childElementCount > keep) this.list.lastElementChild!.remove();
     this.count = keep;
-    this.list.append(...items.map((item) => this.entry(item.level, item.text)));
+    this.list.append(...items.map((item) => this.entry(item.level, item.text, item.at && this.place(item.at.file, item.at.line, item.at.col))));
     this.dropped.hidden = !dropped;
     this.dropped.textContent = `${dropped.toLocaleString('en')} more messages are not shown.`;
     if (atEnd) log.scrollTop = log.scrollHeight;

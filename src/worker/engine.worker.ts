@@ -3,6 +3,7 @@
 
 import { suggest } from '../engine/complete.ts';
 import { compile, start, type Execution } from '../engine/engine.ts';
+import type { Answer } from '../engine/library/dialogs.ts';
 import type { Host } from '../engine/runtime.ts';
 import { LogBuffer } from './log-buffer.ts';
 import type { Outcome, Reply, Request } from './protocol.ts';
@@ -13,7 +14,7 @@ const scope = globalThis as unknown as { postMessage(m: Reply): void; onmessage:
 const SLICE_MS = 24;
 const INSTRUCTIONS = 20_000;
 
-let current: { id: number; stopped: boolean } | undefined;
+let current: { id: number; stopped: boolean; answer?: (given?: Answer) => void } | undefined;
 
 scope.onmessage = ({ data }) => {
   switch (data.t) {
@@ -26,19 +27,24 @@ scope.onmessage = ({ data }) => {
     case 'run':
       return run(data);
     case 'stop':
-      if (current?.id === data.id) current.stopped = true;
+      if (current?.id !== data.id) return;
+      current.stopped = true;
+      current.answer?.();
+      return;
+    case 'answer':
+      if (current?.id === data.id) current.answer?.(data.answer);
       return;
   }
 };
 
 function run({ id, files, file }: Extract<Request, { t: 'run' }>): void {
   if (current) current.stopped = true;
-  const me = { id, stopped: false };
+  const me: NonNullable<typeof current> = { id, stopped: false };
   current = me;
 
   const log = new LogBuffer();
   const host: Host = {
-    log: (level, text) => log.add(level, text),
+    log: (level, text, at) => log.add(level, text, at),
     cutLog: (count) => log.cut(count),
   };
   const flush = (): void => {
@@ -58,7 +64,7 @@ function run({ id, files, file }: Extract<Request, { t: 'run' }>): void {
   }
 
   const execution: Execution = started.execution;
-  const from = performance.now();
+  let from = performance.now();
   // A message to ourselves goes to the end of the queue, behind a Stop that waits there.
   const turn = new MessageChannel();
   turn.port1.onmessage = () => {
@@ -73,6 +79,18 @@ function run({ id, files, file }: Extract<Request, { t: 'run' }>): void {
       flush();
       turn.port2.postMessage(0);
       return;
+    }
+    if (status === 'waiting') {
+      flush();
+      const since = performance.now();
+      me.answer = (given) => {
+        me.answer = undefined;
+        // The time in which somebody thinks does not count.
+        from += performance.now() - since;
+        if (given) execution.answer(given);
+        turn.port2.postMessage(0);
+      };
+      return scope.postMessage({ t: 'ask', id, question: execution.question! });
     }
     turn.port1.close();
     const ms = performance.now() - from;
