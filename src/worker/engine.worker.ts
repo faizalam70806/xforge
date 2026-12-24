@@ -2,7 +2,7 @@
 // while somebody types, the other one runs programs and can be thrown away.
 
 import { suggest } from '../engine/complete.ts';
-import { checkScript, compile as compileFresh, start, startScript, suggestInScript, viewTable, type Compilation, type StoredData } from '../engine/engine.ts';
+import { checkScript, compile as compileFresh, linesToStop, start, startScript, suggestInScript, viewTable, type Breakpoint, type Compilation, type Go, type Shown, type Stop, type StoredData } from '../engine/engine.ts';
 import { format } from '../engine/format.ts';
 import { Scene } from '../engine/insight.ts';
 import type { Answer, Question } from '../engine/library/dialogs.ts';
@@ -22,7 +22,9 @@ const INSTRUCTIONS = 20_000;
 
 type RunRequest = Extract<Request, { t: 'run' }>;
 
-let current: { id: number; stopped: boolean; answer?: (given?: Answer) => void } | undefined;
+let current: { id: number; stopped: boolean; answer?: (given?: Answer) => void; go?: (go?: Go) => void; debug?: Debugger } | undefined;
+/** The variables of the last program are there until the next one starts. */
+let inside: ((ref: number) => Shown[]) | undefined;
 
 /** The pointer, the suggestions and the check ask about the same files many times. */
 let last: { files: SourceFile[]; compilation: Compilation } | undefined;
@@ -64,12 +66,23 @@ scope.onmessage = ({ data }) => {
       return scope.postMessage({ t: 'formatted', id: data.id, text: format(data.text) });
     case 'view':
       return scope.postMessage({ t: 'view', id: data.id, view: viewTable(compile(data.files), data.table, data.data, MAX_ROWS) });
+    case 'lines':
+      return scope.postMessage({ t: 'lines', id: data.id, lines: linesToStop(compile(data.files), data.file) });
     case 'run':
       return run(data);
+    case 'go':
+      if (current?.id === data.id) current.go?.(data.go);
+      return;
+    case 'breaks':
+      if (current?.id === data.id) current.debug?.setBreaks(data.breaks);
+      return;
+    case 'inside':
+      return scope.postMessage({ t: 'inside', id: data.id, ref: data.ref, list: inside?.(data.ref) ?? [] });
     case 'stop':
       if (current?.id !== data.id) return;
       current.stopped = true;
       current.answer?.();
+      current.go?.();
       return;
     case 'answer':
       if (current?.id === data.id) current.answer?.(data.answer);
@@ -95,39 +108,48 @@ function entryOf(item: SqlItem, file: SourceFile, starts: number[]): LogItem {
   }
 }
 
+interface Debugger {
+  readonly stop: Stop | undefined;
+  goOn(go: Go): void;
+  setBreaks(points: Breakpoint[]): void;
+  inside(ref: number): Shown[];
+}
+
 /** A program or a script that runs in slices. */
 interface Job {
   /** Works for a moment. */
-  run(): 'running' | 'waiting' | 'ended';
+  run(): 'running' | 'waiting' | 'paused' | 'ended';
   readonly question?: Question;
   answer?(answer: Answer): void;
+  readonly debug?: Debugger;
   readonly changes: StoredData | undefined;
   outcome(ms: number): Outcome;
 }
 
-function program({ files, file, data }: RunRequest, log: LogBuffer): Job | Outcome {
+function program({ files, file, data, debug }: RunRequest, log: LogBuffer): Job | Outcome {
   const host: Host = {
     log: (level, text, at, path) => log.add({ level, text, at, path }),
     cutLog: (count) => log.cut(count),
   };
-  const started = start(compile(files), file, host, undefined, { data });
+  const started = start(compile(files), file, host, undefined, { data, debug });
   if (!started.ok) return 'reason' in started ? { kind: 'nothing', reason: started.reason } : { kind: 'errors', diagnostics: started.diagnostics };
   const { execution } = started;
   return {
     run() {
       const status = execution.run(INSTRUCTIONS);
-      return status === 'running' || status === 'waiting' ? status : 'ended';
+      return status === 'running' || status === 'waiting' || status === 'paused' ? status : 'ended';
     },
     get question() {
       return execution.question;
     },
     answer: (given) => execution.answer(given),
+    debug: execution,
     get changes() {
       return execution.changes;
     },
     outcome(ms) {
       const { failure, files: used, isClean } = execution;
-      return failure ? { kind: 'failed', ms, failure } : { kind: 'done', ms, files: used, isClean };
+      return failure ? { kind: 'failed', ms, failure, left: execution.stop } : { kind: 'done', ms, files: used, isClean };
     },
   };
 }
@@ -156,6 +178,7 @@ function run(request: RunRequest): void {
   const { id } = request;
   const me: NonNullable<typeof current> = { id, stopped: false };
   current = me;
+  inside = undefined;
 
   const log = new LogBuffer();
   const flush = (): void => {
@@ -171,6 +194,8 @@ function run(request: RunRequest): void {
   const file = request.files.find((f) => f.id === request.file);
   const job = file?.kind === 'sql' ? script(request, file, log) : program(request, log);
   if ('kind' in job) return finish(job);
+  me.debug = job.debug;
+  inside = job.debug && ((ref) => job.debug!.inside(ref));
 
   let from = performance.now();
   // A message to ourselves goes to the end of the queue, behind a Stop that waits there.
@@ -199,6 +224,17 @@ function run(request: RunRequest): void {
         turn.port2.postMessage(0);
       };
       return scope.postMessage({ t: 'ask', id, question: job.question! });
+    }
+    if (status === 'paused') {
+      flush();
+      const since = performance.now();
+      me.go = (go) => {
+        me.go = undefined;
+        from += performance.now() - since;
+        if (go) job.debug!.goOn(go);
+        turn.port2.postMessage(0);
+      };
+      return scope.postMessage({ t: 'paused', id, stop: job.debug!.stop! });
     }
     turn.port1.close();
     finish(job.outcome(performance.now() - from), job.changes);

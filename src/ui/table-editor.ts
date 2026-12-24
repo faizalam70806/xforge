@@ -208,6 +208,18 @@ export class TableCodeEditor implements CodeEditor {
     this.editor.format?.();
   }
 
+  setBreaks(id: string, lines: number[]): void {
+    this.editor.setBreaks?.(id, lines);
+  }
+
+  reveal(line: number): void {
+    this.editor.reveal?.(line);
+  }
+
+  setStop(id: string, line: number | undefined, isTop?: boolean): void {
+    this.editor.setStop?.(id, line, isTop);
+  }
+
   goTo(line: number, col: number): void {
     this.editor.goTo(line, col);
   }

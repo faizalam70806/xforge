@@ -13,7 +13,16 @@ Read this first in a new session. "Continue" means: go on with the first open st
 7. **Done: the .NET part**, and a calmer red theme. See "State of step 7".
 8. **Done: published.** Repo https://github.com/faizalam70806/xforge, page https://faizalam70806.github.io/xforge/. Each push to main runs all tests and then updates the page.
 
-Ideas after that: breakpoints and stepping. Import and export of F&O XML.
+9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
+   - Done: the debugger.
+   - Next: exercises that check themselves, share links, F&O XML, offline use, a better editor for phones, more of X++, simple forms.
+   - Not started, needs a decision: accounts and cloud storage. They need a server.
+
+## State of step 9
+
+- Debugger, engine (`src/engine/debug.ts`): a program that starts with `debug` gets a `HALT` in front of each statement, all others stay as they are and lose no time. `state.debug` holds the breakpoints and how to go on. `Inspector` turns the values into text and gives what is inside of them on request. `linesToStop` tells which lines have a statement.
+- Debugger, page: `src/debugger.ts` (breakpoints, bar with the steps, values under the pointer), `ui/debug-view.ts` (Variables). The breakpoints are part of the look of the page (`view-state.ts`), not of the project. Run uses them when there are some.
+- Not in the debugger: conditions on breakpoints, changing a value, own expressions to watch, SQL scripts. On phones a click beside a line does nothing yet, but the steps work.
 
 ## State of step 7
 

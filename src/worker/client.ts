@@ -2,13 +2,13 @@
 
 import type { Answer, Question } from '../engine/library/dialogs.ts';
 import type { Suggestion } from '../engine/complete.ts';
-import type { StoredData, TableView } from '../engine/engine.ts';
+import type { Breakpoint, Go, Shown, Stop, StoredData, TableView } from '../engine/engine.ts';
 import type { CallHint, Hint, Place } from '../engine/insight.ts';
 import type { Renamed } from '../engine/rename.ts';
 import type { Diagnostic, SourceFile } from '../engine/source.ts';
 import type { SqlStore } from '../engine/sql/tables.ts';
 import type { LogUpdate } from './log-buffer.ts';
-import type { Outcome, Reply, Request } from './protocol.ts';
+import type { DebugStart, Outcome, Reply, Request } from './protocol.ts';
 
 function createWorker(): Worker {
   return new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module', name: 'xpp-engine' });
@@ -59,6 +59,12 @@ export class Language {
     return reply.t === 'renamed' ? reply.result : { ok: false, reason: '' };
   }
 
+  /** The lines of a file at which a program can pause. Nothing while it has mistakes. */
+  async lines(files: SourceFile[], file: string): Promise<number[] | undefined> {
+    const reply = await this.ask({ t: 'lines', id: ++this.id, files, file });
+    return reply.t === 'lines' ? reply.lines : undefined;
+  }
+
   async format(text: string): Promise<string | undefined> {
     const reply = await this.ask({ t: 'format', id: ++this.id, text });
     return reply.t === 'formatted' ? reply.text : undefined;
@@ -69,6 +75,8 @@ export interface RunListener {
   log(update: LogUpdate): void;
   /** The program waits until somebody answers. "stopped" ends when that is no longer needed. */
   ask(question: Question, stopped: AbortSignal): Promise<Answer | undefined>;
+  /** The program stands at a line until somebody calls go. */
+  paused(stop: Stop): void;
   finished(outcome: Outcome, changes?: StoredData): void;
 }
 
@@ -82,26 +90,66 @@ export class Runner {
   private started = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private waiting: AbortController | undefined;
+  private isPaused = false;
+  private readonly looks = new Map<number, (list: Shown[]) => void>();
 
   get running(): boolean {
     return this.listener !== undefined;
   }
 
-  run(files: SourceFile[], file: string, data: StoredData, listener: RunListener): void {
+  get paused(): boolean {
+    return this.isPaused;
+  }
+
+  run(files: SourceFile[], file: string, data: StoredData, listener: RunListener, debug?: DebugStart): void {
     if (this.running) return;
     this.listener = listener;
+    this.forget();
     this.started = performance.now();
     this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
       if (data.id !== this.id) return;
       if (data.t === 'log') this.listener?.log(data.update);
       else if (data.t === 'ask') void this.ask(data.question);
-      else if (data.t === 'finished') this.end(data.outcome, data.changes);
+      else if (data.t === 'paused') {
+        this.isPaused = true;
+        this.forget();
+        this.listener?.paused(data.stop);
+      } else if (data.t === 'inside') {
+        this.looks.get(data.ref)?.(data.list);
+        this.looks.delete(data.ref);
+      } else if (data.t === 'finished') this.end(data.outcome, data.changes);
     };
     this.worker.onerror = (e) => {
       e.preventDefault();
       this.replace(`The playground itself has a mistake: ${e.message}`);
     };
-    this.worker.postMessage({ t: 'run', id: ++this.id, files, file, data } satisfies Request);
+    this.worker.postMessage({ t: 'run', id: ++this.id, files, file, data, debug } satisfies Request);
+  }
+
+  /** Lets a paused program go on. */
+  go(go: Go): void {
+    if (!this.isPaused) return;
+    this.isPaused = false;
+    this.worker.postMessage({ t: 'go', id: this.id, go } satisfies Request);
+  }
+
+  setBreaks(breaks: Breakpoint[]): void {
+    if (this.running) this.worker.postMessage({ t: 'breaks', id: this.id, breaks } satisfies Request);
+  }
+
+  /** What is inside of a variable, while the program is paused or after an error has ended it. */
+  inside(ref: number): Promise<Shown[]> {
+    return new Promise((resolve) => {
+      const earlier = this.looks.get(ref);
+      this.looks.set(ref, (list) => (earlier?.(list), resolve(list)));
+      if (!earlier) this.worker.postMessage({ t: 'inside', id: this.id, ref } satisfies Request);
+    });
+  }
+
+  /** The numbers of the variables are valid only for one pause. */
+  private forget(): void {
+    for (const answer of this.looks.values()) answer([]);
+    this.looks.clear();
   }
 
   private async ask(question: Question): Promise<void> {
@@ -122,12 +170,14 @@ export class Runner {
   private replace(problem?: string): void {
     this.worker.terminate();
     this.worker = createWorker();
+    this.forget();
     this.end(problem ? { kind: 'nothing', reason: problem } : { kind: 'stopped', ms: performance.now() - this.started });
   }
 
   private end(outcome: Outcome, changes?: StoredData): void {
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.isPaused = false;
     this.waiting?.abort();
     this.waiting = undefined;
     const { listener } = this;

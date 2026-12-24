@@ -1,7 +1,7 @@
 // The messages between the page and the engine worker.
 
 import type { Suggestion } from '../engine/complete.ts';
-import type { RunFailure, StoredData, TableView } from '../engine/engine.ts';
+import type { Breakpoint, Go, RunFailure, Shown, Stop, StoredData, TableView } from '../engine/engine.ts';
 import type { CallHint, Hint, Place as TextPlace } from '../engine/insight.ts';
 import type { Answer, Question } from '../engine/library/dialogs.ts';
 import type { Renamed } from '../engine/rename.ts';
@@ -25,11 +25,18 @@ export type Outcome =
   /** "files" took part in the run. A test run with a failed test is not clean, and a script not with an error. */
   | { kind: 'done'; ms: number; files: string[]; isClean: boolean; errors?: number }
   | { kind: 'stopped'; ms: number }
-  | { kind: 'failed'; ms: number; failure: RunFailure }
+  /** left: the open calls and their variables at the moment of the error. */
+  | { kind: 'failed'; ms: number; failure: RunFailure; left?: Stop }
   /** The code has errors, so it did not start. */
   | { kind: 'errors'; diagnostics: Diagnostic[] }
   /** There is nothing to start. */
   | { kind: 'nothing'; reason: string };
+
+/** step: the program pauses at its first statement. */
+export interface DebugStart {
+  step: boolean;
+  breaks: Breakpoint[];
+}
 
 export type Request =
   /** sql: the tables that scripts have made, without their rows. */
@@ -41,7 +48,14 @@ export type Request =
   | { t: 'rename'; id: number; files: SourceFile[]; file: string; offset?: number; to: string }
   | { t: 'format'; id: number; text: string }
   | { t: 'view'; id: number; files: SourceFile[]; table: string; data: StoredData }
-  | { t: 'run'; id: number; files: SourceFile[]; file: string; data: StoredData }
+  /** The lines of a file at which a program can pause. */
+  | { t: 'lines'; id: number; files: SourceFile[]; file: string }
+  | { t: 'run'; id: number; files: SourceFile[]; file: string; data: StoredData; debug?: DebugStart }
+  /** Lets a paused program go on. */
+  | { t: 'go'; id: number; go: Go }
+  | { t: 'breaks'; id: number; breaks: Breakpoint[] }
+  /** What is inside of a value of a paused program, or of one that an error has ended. */
+  | { t: 'inside'; id: number; ref: number }
   /** What somebody has chosen in the window of a Dialog or Box. */
   | { t: 'answer'; id: number; answer: Answer }
   | { t: 'stop'; id: number };
@@ -54,6 +68,9 @@ export type Reply =
   | { t: 'formatted'; id: number; text?: string }
   | { t: 'view'; id: number; view?: TableView }
   | { t: 'log'; id: number; update: LogUpdate }
+  | { t: 'lines'; id: number; lines?: number[] }
+  | { t: 'paused'; id: number; stop: Stop }
+  | { t: 'inside'; id: number; ref: number; list: Shown[] }
   /** The program waits for an answer. */
   | { t: 'ask'; id: number; question: Question }
   /** With the tables that the program changed. */

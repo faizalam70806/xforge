@@ -269,7 +269,7 @@ export interface MethodInfo {
   /** For a method of an extension: the method that it wraps. */
   wraps?: MethodDecl;
   /** One entry per variable: the object, the parameters, then the others. */
-  slots: { name: string; type: Type }[];
+  slots: { name: string; type: Type; /** The part of the text in which it exists. */ from?: number; to?: number }[];
 }
 
 export interface FieldDecl extends Node {

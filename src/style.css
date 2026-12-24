@@ -1087,6 +1087,254 @@ main {
   font-family: var(--ui);
 }
 
+/* ---- the debugger */
+
+.break-dot {
+  cursor: pointer;
+}
+
+.break-dot::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: var(--error);
+  box-shadow: inset 0 1px 0 var(--light), 0 1px 2px var(--depth);
+  animation: drop 0.22s var(--spring);
+}
+
+.break-ghost::before {
+  opacity: 0.35;
+  box-shadow: none;
+  animation: none;
+}
+
+@keyframes drop {
+  from {
+    transform: scale(0.3);
+  }
+}
+
+/* The line that comes next. */
+.stop-line {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  box-shadow: inset 3px 0 0 var(--warning);
+}
+
+.call-line-mark {
+  background: color-mix(in srgb, var(--fresh) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--fresh);
+}
+
+.stop-line-sign::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin: -5px 0 0 -4px;
+  border: 5px solid transparent;
+  border-left: 8px solid var(--warning);
+  border-right: 0;
+}
+
+/* On a breakpoint the arrow lies in the dot. */
+.break-dot.stop-line-sign::after {
+  margin: -3.5px 0 0 -2px;
+  border-width: 3.5px 0 3.5px 5.5px;
+  border-left-color: var(--sheet);
+}
+
+.steps {
+  position: absolute;
+  z-index: 6;
+  top: 10px;
+  right: 22px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 28px);
+  padding: 7px 8px 5px 14px;
+  border-radius: 12px;
+  background: var(--tray);
+  box-shadow: var(--float);
+  animation: steps 0.24s var(--glide);
+}
+
+@keyframes steps {
+  from {
+    transform: translateY(-10px);
+    opacity: 0;
+  }
+}
+
+.steps-place {
+  min-width: 0;
+  margin: 0 8px 2px 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.key.step {
+  width: 38px;
+  padding: 0;
+}
+
+.debug {
+  display: flex;
+  min-height: 100%;
+  transition: opacity 0.2s;
+}
+
+.debug.stale {
+  opacity: 0.45;
+}
+
+.vars {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 12px 14px;
+  font: 14px/21px var(--code);
+}
+
+.vars .panel-empty {
+  padding: 8px 6px;
+  font: 13.5px/20px var(--ui);
+}
+
+.var {
+  display: grid;
+  grid-template-columns: minmax(120px, 30%) minmax(0, 1fr) minmax(0, max-content);
+  gap: 14px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 7px;
+}
+
+.var:hover {
+  background: var(--hover);
+}
+
+.var:focus-visible {
+  outline-offset: -2px;
+}
+
+.var[aria-expanded] {
+  cursor: pointer;
+}
+
+.var-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-left: calc(var(--level) * 18px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.var .twist {
+  margin-right: 5px;
+}
+
+.var[aria-expanded='true'] .twist .icon {
+  transform: rotate(90deg);
+}
+
+.var-text {
+  overflow: hidden;
+  color: var(--info);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.var-type {
+  overflow: hidden;
+  color: var(--muted);
+  font: 13px/21px var(--ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What the last step has changed. */
+.changed .var-text {
+  justify-self: start;
+  max-width: 100%;
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--given);
+  color: var(--ink);
+  font-weight: 600;
+  animation: changed 0.5s var(--glide);
+}
+
+@keyframes changed {
+  from {
+    background: var(--fresh);
+    color: var(--sheet);
+  }
+}
+
+.calls {
+  flex: none;
+  width: 250px;
+  margin: 2px 12px 12px 0;
+  padding-left: 12px;
+  border-left: 1px solid var(--rule);
+}
+
+.calls h2 {
+  margin: 0;
+  padding: 4px 10px;
+  color: var(--muted);
+  font: 500 13px/20px var(--ui);
+}
+
+.calls ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calls button {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 10px;
+  border-radius: 7px;
+  text-align: left;
+}
+
+.calls button:hover {
+  background: var(--hover);
+}
+
+.calls [aria-pressed='true'] {
+  background: var(--chosen);
+}
+
+.calls button span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.call-line {
+  flex: none;
+  color: var(--muted);
+}
+
+.calls-more {
+  padding: 4px 10px;
+  color: var(--muted);
+}
+
 /* ---- nothing is open */
 
 .editor-empty {
@@ -2399,6 +2647,12 @@ footer {
     height: 32px;
   }
 
+  /* Five of them need every point. */
+  .panel-tabs:has(#tab-debug:not([hidden])) [role='tab'] {
+    padding: 0 6px;
+    font-size: 13px;
+  }
+
   .choice button {
     height: 32px;
   }
@@ -2438,6 +2692,60 @@ footer {
 
   .form-editor {
     padding: 12px 8px 20px;
+  }
+
+  /* The steps lie at the foot of the code, where the thumb is. */
+  .steps {
+    top: auto;
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    max-width: none;
+    padding-left: 12px;
+  }
+
+  .steps-place {
+    flex: 1;
+  }
+
+  .steps .key {
+    width: 40px;
+    padding: 0;
+  }
+
+  .steps .key span,
+  .key.step {
+    display: none;
+  }
+
+  .debug {
+    flex-direction: column;
+  }
+
+  .vars {
+    flex: none;
+    padding: 2px 8px 8px;
+  }
+
+  .var {
+    grid-template-columns: minmax(90px, 38%) minmax(0, 1fr);
+    padding-block: 6px;
+  }
+
+  .var-type {
+    display: none;
+  }
+
+  .calls {
+    width: auto;
+    margin: 0 8px 12px;
+    padding: 8px 0 0;
+    border-top: 1px solid var(--rule);
+    border-left: 0;
+  }
+
+  .calls button {
+    padding-block: 9px;
   }
 
   /* A finger needs more room than the cross shows. */

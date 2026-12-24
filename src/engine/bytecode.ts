@@ -5,6 +5,7 @@ import type { QueryPlan } from './data/query.ts';
 import type { EnumInfo } from './enums.ts';
 import type { Value } from './runtime.ts';
 import type { TableCode } from './tables.ts';
+import type { Type } from './types.ts';
 
 export const Op = {
   // The first ones run most often.
@@ -135,6 +136,7 @@ export const Op = {
   CHANGE: 113, // like SEARCH. Leaves the records whose method the program has to call.
   NEXT_CHANGE: 114, // slot of these records, target when none is left
   CLR: 115, // what to do with .NET values (see clr/run.ts), number of values
+  HALT: 116, // offset of a statement in the source text. Only programs with the debugger have it.
 } as const;
 
 /** The operators of ANY_BINARY. The position is the number in the bytecode. */
@@ -162,7 +164,7 @@ export interface FunctionCode {
   constants: Value[];
   /** Start values of all variables, parameters first. */
   initial: Value[];
-  variables: string[];
+  variables: Slot[];
   params: number;
   /** How many of them a call must give, because they have no default. */
   required: number;
@@ -173,6 +175,19 @@ export interface FunctionCode {
   searches: SearchCode[];
   /** Pairs of (instruction, offset in the source text), in ascending order. */
   positions: Int32Array;
+  /** A function inside of a method. */
+  isLocal?: boolean;
+  /** The offsets of its HALT instructions. */
+  stops?: number[];
+}
+
+/** A variable. Those without a name belong to the compiler. */
+export interface Slot {
+  name: string;
+  type: Type;
+  /** The part of the source text in which it exists. Missing for the whole method. */
+  from?: number;
+  to?: number;
 }
 
 /** What a select statement, or one that changes many records, needs. */
@@ -196,6 +211,9 @@ export interface ClassCode {
   name: string;
   /** Start values of the variables of an object. */
   fields: Value[];
+  /** Their names, and the static variables of the class. The debugger shows them. */
+  variables: { name: string; type: Type }[];
+  shared: { name: string; type: Type; index: number }[];
   /** Each object gets its own arrays. */
   arrays: ArrayStart[];
   /** The function of each method. The names are in lower case. */

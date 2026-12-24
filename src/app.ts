@@ -1,7 +1,8 @@
 // Puts the parts of the page together.
 
+import { Debugger } from './debugger.ts';
 import type { Diagnostic, Fix, SourceFile } from './engine/source.ts';
-import type { StoredData } from './engine/engine.ts';
+import type { Go, Stop, StoredData } from './engine/engine.ts';
 import { PRACTICE_NAMES } from './engine/practice/tables.ts';
 import { withoutRows } from './engine/sql/stored.ts';
 import type { SqlStore } from './engine/sql/tables.ts';
@@ -30,6 +31,9 @@ import { timeOf, versionContent, VersionList, type VersionPart } from './ui/vers
 import { loadView, saveView, type Theme, type ViewState } from './ui/view-state.ts';
 import { Language, Runner } from './worker/client.ts';
 import type { LogItem, Outcome } from './worker/protocol.ts';
+
+/** With the breakpoints, if there are some. step: pause at the first statement. plain: without them. */
+type RunMode = 'usual' | 'step' | 'plain';
 
 const CHECK_DELAY = 250;
 const THEMES: { theme: Theme; name: string; sign: 'sun' | 'moon' | 'flame' }[] = [
@@ -69,6 +73,8 @@ export class App {
   private readonly oldCode = new Set<string>();
   /** The files of the running program as they were at its start, and what it said. */
   private started: { files: Map<string, Item>; file: string; project: string; output: LogItem[]; count: number } | undefined;
+  private readonly debug: Debugger;
+  private cursorLine = 1;
   private readonly explorer: Explorer;
   private readonly panel: Panel;
   private errors = new Map<string, Diagnostic[]>();
@@ -88,6 +94,8 @@ export class App {
   private readonly emptyEditor = h('div', { class: 'editor-empty' });
   private readonly buildButton: HTMLButtonElement;
   private readonly runButton: HTMLButtonElement;
+  private readonly runWord = h('span', {}, 'Run');
+  private readonly stepButton: HTMLButtonElement;
   private readonly stopButton: HTMLButtonElement;
   private readonly themeChoice: HTMLElement;
   private readonly root: HTMLElement;
@@ -191,7 +199,25 @@ export class App {
       open: (shown, part) => this.showVersion(shown, part),
       restore: (version) => this.restoreVersion(version),
     });
+    this.debug = new Debugger({
+      runner: this.runner,
+      language: this.language,
+      breaks: this.view.breaks,
+      store: () => this.storeView(),
+      sources: (file) => this.sources(file),
+      fileName: (id) => workspace.get(id)?.name ?? 'a deleted file',
+      editorOf: (id) => this.editorOf(id),
+      open: (file, line) => {
+        const item = workspace.get(file);
+        if (!item) return;
+        const before = this.editor;
+        if (item.kind === 'table') this.openTablePart(item, line);
+        if (file !== this.view.active || this.version || before !== this.editor) this.open(file);
+      },
+      resumed: () => this.setRunning(true),
+    });
     this.panel = new Panel({
+      debug: this.debug.view.element,
       data: this.dataView.element,
       versions: this.versionList.element,
       shown: () => this.refreshPanel(),
@@ -201,7 +227,8 @@ export class App {
     });
 
     this.buildButton = h('button', { type: 'button', class: 'key build', title: `Check all files of the project (${isMac ? '⌘' : 'Ctrl'}+Shift+B)`, onclick: () => void this.buildProject() }, icon('build'), 'Build');
-    this.runButton = h('button', { type: 'button', class: 'key run', title: `Run the open file (F5 or ${isMac ? '⌘' : 'Ctrl'}+Enter)`, onclick: () => this.run() }, icon('play'), 'Run', h('kbd', {}, 'F5'));
+    this.runButton = h('button', { type: 'button', class: 'key run', title: `Run the open file (F5 or ${isMac ? '⌘' : 'Ctrl'}+Enter)`, onclick: () => this.run() }, icon('play'), this.runWord, h('kbd', {}, 'F5'));
+    this.stepButton = h('button', { type: 'button', class: 'key step', title: 'Run step by step (F10)', 'aria-label': 'Run step by step', onclick: () => this.step('over') }, icon('over'));
     this.stopButton = h('button', { type: 'button', class: 'key stop', title: 'Stop the program (Shift+F5)', 'aria-label': 'Stop', disabled: true, onclick: () => this.runner.stop() }, icon('stop'));
     this.themeChoice = h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'Theme' }, ...THEMES.map(({ theme, name }) =>
       h('label', { title: `${name} theme`, 'data-choice': theme }, h('input', { type: 'radio', name: 'theme', value: theme, 'aria-label': name, onchange: () => this.useTheme(theme) }), h('span', {}))));
@@ -213,7 +240,10 @@ export class App {
       if (!remote) this.saver?.add(change);
       if (this.version && change.remove.includes(this.version.shown.file)) this.version = undefined;
       for (const item of change.put) if (item.text !== undefined) this.editorOf(item.id)?.setText(item.id, item.text);
-      for (const id of change.remove) this.closeTab(id);
+      for (const id of change.remove) {
+        this.closeTab(id);
+        if (this.view.breaks[id]) this.debug.setLines(id, []);
+      }
       // Typing changes only the text, which the tree and the tabs do not show.
       const outline = change.put.filter((i) => this.outline.get(i.id) !== `${i.parent} ${i.name}`);
       for (const item of outline) this.outline.set(item.id, `${item.parent} ${item.name}`);
@@ -261,7 +291,7 @@ export class App {
           logo(),
         ),
         h('button', { type: 'button', class: 'finder', 'aria-label': 'Find a file or a command', onclick: () => this.find() }, icon('search'), h('span', {}, 'Find a file or a command'), h('kbd', {}, isMac ? '⌘P' : 'Ctrl P')),
-        h('div', { class: 'header-end' }, this.themeChoice, h('div', { class: 'keys' }, this.buildButton, this.stopButton, this.runButton)),
+        h('div', { class: 'header-end' }, this.themeChoice, h('div', { class: 'keys' }, this.buildButton, this.stopButton, this.stepButton, this.runButton)),
       ),
       this.explorer.element,
       splitter({ label: 'Width of the file list', direction: 'vertical', get: () => view.sidebar, set: setSidebar, sign: 1 }),
@@ -270,7 +300,7 @@ export class App {
       h('div', { class: 'shade', onclick: () => root.classList.remove('files-open') }),
     );
     drawSizes();
-    this.editorHost.append(this.emptyEditor, this.enumEditor.element, this.tableEditor.element, this.versionHost);
+    this.editorHost.append(this.emptyEditor, this.enumEditor.element, this.tableEditor.element, this.versionHost, this.debug.bar);
   }
 
   /** An enum file has a grid. A table file has a grid for its fields and the code editor for its methods. */
@@ -295,13 +325,19 @@ export class App {
     this.codeEditor = await createEditor({
       changed: (id, text) => {
         const item = this.workspace.get(id);
+        this.debug.edited(id);
         if (item?.kind !== 'table') return this.workspace.setText(id, text);
         this.tableCode!.typed(text);
         this.workspace.setText(id, withCode(item.text!, text));
       },
-      cursor: (line, col) => (this.cursorText.textContent = `Line ${line}, column ${col}`),
+      cursor: (line, col) => {
+        this.cursorLine = line;
+        this.cursorText.textContent = `Line ${line}, column ${col}`;
+      },
+      toggleBreak: (id, line) => this.toggleBreak(id, line),
+      breaksMoved: (id, lines) => this.debug.setLines(id, lines, true),
       suggest: async (id, offset) => this.language.suggest(this.sources(id), id, offset, await this.sqlOf(id)),
-      hint: async (id, offset) => (await this.language.look(this.sources(id), id, offset, 'hint')).hint,
+      hint: async (id, offset) => this.debug.withValue(id, this.codeOf(id), offset, (await this.language.look(this.sources(id), id, offset, 'hint')).hint),
       call: async (id, offset) => (await this.language.look(this.sources(id), id, offset, 'call')).call,
       same: async (id, offset) => (await this.language.look(this.sources(id), id, offset, 'same')).same ?? [],
       rename: (id, offset, to) => this.renameSymbol(id, offset, to),
@@ -479,6 +515,7 @@ export class App {
       for (const id of this.oldCode) this.codeEditor.close(id);
       this.oldCode.clear();
       editor!.setErrors(item.id, this.errors.get(item.id) ?? []);
+      this.debug.draw(item.id);
       this.checkSoon();
     } else {
       this.cursorText.textContent = '';
@@ -496,6 +533,7 @@ export class App {
       );
     }
     if (!this.runner.running) this.runButton.disabled = !item;
+    this.stepButton.disabled = !this.canStep;
     this.buildButton.disabled = !item;
   }
 
@@ -615,8 +653,25 @@ export class App {
     }
   }
 
-  private run(): void {
+  /** Scripts run without the debugger. */
+  private get canStep(): boolean {
+    const kind = this.activeItem?.kind;
+    return this.debug.isPaused || (!this.runner.running && kind !== undefined && kind !== 'sql' && kind !== 'enum');
+  }
+
+  private step(go: Go): void {
+    if (this.debug.isPaused || this.debug.isStepping) this.debug.go(go);
+    else if (this.canStep && go !== 'out') this.run('step');
+  }
+
+  private toggleBreak(id: string, line: number): void {
+    const item = this.workspace.get(id);
+    if (item && item.kind !== 'sql' && item.kind !== 'enum') void this.debug.toggle(id, line);
+  }
+
+  private run(mode: RunMode = 'usual'): void {
     const { active } = this.view;
+    if (this.debug.isPaused || this.debug.isStepping) return this.debug.go('run');
     if (!active || this.runner.running || this.started) return;
     // Run starts the file as it is now, so an old version must not stay in front of it.
     if (this.version) {
@@ -625,11 +680,12 @@ export class App {
     }
     void this.saver?.flush();
     this.panel.start();
+    this.panel.hasVariables(false);
     this.setRunning(true);
-    void this.startRun(active);
+    void this.startRun(active, mode);
   }
 
-  private async startRun(active: string): Promise<void> {
+  private async startRun(active: string, mode: RunMode): Promise<void> {
     const project = this.workspace.projectOf(active)!.id;
     const files = this.sources(active);
     const run = { files: new Map(files.map((f) => [f.id, this.workspace.get(f.id)!])), file: active, project, output: [] as LogItem[], count: 0 };
@@ -637,6 +693,8 @@ export class App {
     // An example always starts with the same rows, so that it always gives the same result.
     if (project === EXAMPLES) await this.rows.set(EXAMPLES, undefined, false);
     const data = await this.rows.of(project);
+    const breaks = mode === 'plain' ? [] : this.debug.breaksIn(files);
+    this.debug.start(files);
     this.runner.run(files, active, data, {
       log: (update) => {
         this.panel.log(update);
@@ -645,8 +703,23 @@ export class App {
         run.count = update.keep + update.items.length + update.dropped;
       },
       ask: (question, stopped) => askQuestion(question, stopped),
+      paused: (stop) => this.paused(stop),
       finished: (outcome, changes) => this.finished(outcome, changes),
-    });
+    }, mode === 'step' || breaks.length ? { step: mode === 'step', breaks } : undefined);
+  }
+
+  /** The program stands at a line. Somebody looks at its variables and lets it go on. */
+  private paused(stop: Stop): void {
+    this.setRunning(false);
+    this.runWord.textContent = 'Continue';
+    this.stopButton.disabled = false;
+    this.root.classList.add('paused');
+    const isFirst = this.debug.paused(stop);
+    this.stepButton.disabled = false;
+    this.panel.hasVariables(true);
+    // Later, somebody may rather watch the Infolog.
+    if (isFirst) this.panel.show('debug');
+    this.statusText.textContent = `Paused. ${this.debug.where}`;
   }
 
   private setRunning(running: boolean): void {
@@ -655,6 +728,7 @@ export class App {
     // The key stays down until the program ends.
     this.runButton.classList.toggle('down', running);
     this.stopButton.disabled = !running;
+    this.stepButton.disabled = running || !this.canStep;
     // Most programs end at once. A word that flashes up for them only disturbs.
     if (running) this.runTimer = setTimeout(() => (this.root.classList.add('running'), (this.statusText.textContent = 'Running…')), 150);
     else this.root.classList.remove('running');
@@ -664,6 +738,12 @@ export class App {
     const stopHadFocus = document.activeElement === this.stopButton;
     this.setRunning(false);
     if (stopHadFocus) this.runButton.focus();
+    this.root.classList.remove('paused');
+    this.runWord.textContent = 'Run';
+    const left = outcome.kind === 'failed' ? outcome.left : undefined;
+    this.debug.ended(left);
+    if (this.panel.view === 'debug') this.panel.show('log', true);
+    this.panel.hasVariables(Boolean(left?.calls.some((c) => c.variables.length)));
     if (outcome.kind === 'errors') {
       this.checked = new Map([...(this.started?.files ?? [])].map(([id, item]) => [id, item.text ?? '']));
       this.showErrors(this.mergeErrors(outcome.diagnostics));
@@ -852,7 +932,10 @@ export class App {
     if (e.key === 'F5' && !command) {
       if (e.shiftKey) this.runner.stop();
       else this.run();
-    } else if (e.key === 'Enter' && command) this.run();
+    } else if (e.key === 'F10' && !command && !e.altKey && !e.shiftKey) this.step('over');
+    else if (e.key === 'F11' && !command && !e.altKey) this.step(e.shiftKey ? 'out' : 'into');
+    else if (e.key === 'F9' && !command && !e.altKey && !e.shiftKey) this.breakAtCursor();
+    else if (e.key === 'Enter' && command) this.run();
     else if (letter === 'b' && command && e.shiftKey) {
       press(this.buildButton);
       void this.buildProject();
@@ -864,6 +947,16 @@ export class App {
     else return;
     e.preventDefault();
     e.stopPropagation();
+  }
+
+  private breakAtCursor(): void {
+    const { activeItem: item } = this;
+    if (item && this.editor?.setBreaks) this.toggleBreak(item.id, this.cursorLine);
+  }
+
+  /** The text that the code editor shows. A table file has its fields behind the code. */
+  private codeOf(id: string): string {
+    return this.workspace.get(id)?.text ?? '';
   }
 
   /** The field for files and commands. */
@@ -889,6 +982,11 @@ export class App {
     return [
       { label: 'Run the open file', icon: 'play', keys: 'F5', run: () => this.run() },
       { label: 'Stop the program', icon: 'stop', keys: 'Shift+F5', run: () => this.runner.stop() },
+      ...(this.debug.isPaused
+        ? ([['over', 'Step over', 'F10'], ['into', 'Step into', 'F11'], ['out', 'Step out', 'Shift+F11']] as const).map(([go, label, keys]): PaletteItem => ({ label, icon: go, keys, run: () => this.debug.go(go) }))
+        : [{ label: 'Run step by step', icon: 'over', keys: 'F10', run: () => this.step('over') } as const]),
+      { label: 'Set or remove a breakpoint', icon: 'pin', keys: 'F9', run: () => this.breakAtCursor() },
+      ...(this.debug.hasBreaks() ? [{ label: 'Remove all breakpoints', icon: 'pin', run: () => this.debug.removeAll() }, { label: 'Run without breakpoints', icon: 'play', run: () => this.run('plain') }] as const : []),
       { label: 'Build the project', icon: 'build', keys: `${ctrl}Shift+B`, run: () => void this.buildProject() },
       { label: 'Put the code in order', icon: 'wand', keys: 'Shift+Alt+F', run: () => (this.editor?.focus(), this.editor?.format?.()) },
       fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), fresh('New SQL script', 'sql'), fresh('New folder', 'folder'), fresh('New project', 'project'),

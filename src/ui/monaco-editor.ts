@@ -351,6 +351,9 @@ export class MonacoEditor implements CodeEditor {
   /** The errors of each text, as long as nobody has changed it since the check. */
   private readonly errors = new Map<string, Diagnostic[]>();
   private id = '';
+  private readonly breaks = new Map<string, { lines: number[]; marks: string[] }>();
+  private stop: { id: string; model: monaco.editor.ITextModel; line: number; isTop: boolean; marks: string[] } | undefined;
+  private ghost: monaco.editor.IEditorDecorationsCollection | undefined;
   /** True while a text from outside goes in, which is not typing. */
   private silent = false;
 
@@ -375,7 +378,8 @@ export class MonacoEditor implements CodeEditor {
       stickyScroll: { enabled: false },
       wordBasedSuggestions: 'off',
       fixedOverflowWidgets: true,
-      lineNumbersMinChars: 4,
+      lineNumbersMinChars: 3,
+      glyphMargin: true,
       overviewRulerBorder: false,
       hideCursorInOverviewRuler: true,
       ariaLabel: 'Code',
@@ -389,6 +393,7 @@ export class MonacoEditor implements CodeEditor {
       suggest: { localityBonus: true },
     });
     this.editor.onDidChangeCursorPosition(({ position }) => events.cursor(position.lineNumber, position.column));
+    this.addMargin();
     // A click in the moment a file opens can miss the text, which is drawn a little later.
     this.element.addEventListener('mousedown', () =>
       setTimeout(() => this.element.contains(document.activeElement) || this.editor.focus()),
@@ -409,7 +414,9 @@ export class MonacoEditor implements CodeEditor {
       const created = model;
       model.onDidChangeContent(() => {
         this.errors.delete(id);
-        if (!this.silent) this.events.changed(id, created.getValue());
+        if (this.silent) return;
+        this.moveBreaks(id, created);
+        this.events.changed(id, created.getValue());
       });
       this.models.set(id, model);
     }
@@ -430,6 +437,8 @@ export class MonacoEditor implements CodeEditor {
   }
 
   close(id: string): void {
+    this.breaks.delete(id);
+    if (this.stop?.model === this.models.get(id)) this.stop = undefined;
     this.models.get(id)?.dispose();
     this.models.delete(id);
     this.errors.delete(id);
@@ -444,6 +453,7 @@ export class MonacoEditor implements CodeEditor {
     // As an edit, so that Ctrl+Z still reaches the text before it.
     model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
     this.silent = false;
+    this.setBreaks(id, this.breaks.get(id)?.lines ?? []);
   }
 
   setErrors(id: string, errors: Diagnostic[]): void {
@@ -451,6 +461,72 @@ export class MonacoEditor implements CodeEditor {
     if (!model) return;
     this.errors.set(id, errors);
     monaco.editor.setModelMarkers(model, LANGUAGE, errors.map(markerOf));
+  }
+
+  // ---- breakpoints
+
+  /** The strip on the left of the line numbers, where a click sets a breakpoint. */
+  private addMargin(): void {
+    const { GUTTER_GLYPH_MARGIN } = monaco.editor.MouseTargetType;
+    const lineAt = (e: monaco.editor.IEditorMouseEvent): number | undefined =>
+      e.target.type === GUTTER_GLYPH_MARGIN && this.editor.getModel()?.getLanguageId() === LANGUAGE ? e.target.position?.lineNumber : undefined;
+    this.ghost = this.editor.createDecorationsCollection();
+    let shown: number | undefined;
+    const show = (line: number | undefined): void => {
+      if (line === shown) return;
+      shown = line;
+      const isSet = line !== undefined && this.breaks.get(this.id)?.lines.includes(line);
+      this.ghost!.set(line === undefined || isSet ? [] : [{ range: new monaco.Range(line, 1, line, 1), options: { glyphMarginClassName: 'break-dot break-ghost' } }]);
+    };
+    this.editor.onMouseMove((e) => show(lineAt(e)));
+    this.editor.onMouseLeave(() => show(undefined));
+    this.editor.onMouseDown((e) => {
+      const line = lineAt(e);
+      if (line === undefined || !e.event.leftButton) return;
+      show(undefined);
+      this.events.toggleBreak(this.id, line);
+    });
+  }
+
+  setBreaks(id: string, lines: number[]): void {
+    const model = this.models.get(id);
+    if (!model) return;
+    const { TrackedRangeStickiness: { NeverGrowsWhenTypingAtEdges } } = monaco.editor;
+    const marks = model.deltaDecorations(this.breaks.get(id)?.marks ?? [], lines.map((line) => ({
+      range: new monaco.Range(line, 1, line, model.getLineMaxColumn(Math.min(line, model.getLineCount()))),
+      options: { glyphMarginClassName: 'break-dot', glyphMarginHoverMessage: { value: 'The program pauses here' }, stickiness: NeverGrowsWhenTypingAtEdges },
+    })));
+    this.breaks.set(id, { lines, marks });
+    if (this.stop?.id === id) this.setStop(id, this.stop.line, this.stop.isTop);
+  }
+
+  /** The marks of Monaco move with the text. */
+  private moveBreaks(id: string, model: monaco.editor.ITextModel): void {
+    const own = this.breaks.get(id);
+    if (!own?.marks.length) return;
+    const lines = [...new Set(own.marks.flatMap((m) => model.getDecorationRange(m)?.startLineNumber ?? []))].sort((a, b) => a - b);
+    if (lines.join() === own.lines.join()) return;
+    own.lines = lines;
+    this.events.breaksMoved(id, lines);
+  }
+
+  setStop(id: string, line: number | undefined, isTop = true): void {
+    if (this.stop && !this.stop.model.isDisposed()) this.stop.model.deltaDecorations(this.stop.marks, []);
+    this.stop = undefined;
+    const model = this.models.get(id);
+    if (!model || line === undefined || line > model.getLineCount()) return;
+    const name = isTop ? 'stop-line' : 'call-line-mark';
+    // Monaco draws only one sign per line.
+    const sign = `${this.breaks.get(id)?.lines.includes(line) ? 'break-dot ' : ''}${name}-sign`;
+    const marks = model.deltaDecorations([], [{ range: new monaco.Range(line, 1, line, 1), options: { isWholeLine: true, className: name, glyphMarginClassName: sign, zIndex: 5 } }]);
+    this.stop = { id, model, line, isTop, marks };
+  }
+
+  reveal(line: number): void {
+    // The first lines on the screen can lie under the bar with the steps.
+    const top = this.editor.getVisibleRanges()[0]?.startLineNumber ?? 1;
+    if (line < top + 4 && top > 1) this.editor.revealLineInCenter(line);
+    else this.editor.revealLineInCenterIfOutsideViewport(line);
   }
 
   apply(edits: Fix['edits']): void {

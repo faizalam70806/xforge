@@ -1,11 +1,12 @@
 // The way into the engine: compile a project, start a program, run it in slices.
 
 import type { MethodDecl } from './ast.ts';
-import type { ClassInfo, FunctionCode, Program } from './bytecode.ts';
+import { sourceOffset, type ClassInfo, type FunctionCode, type Program } from './bytecode.ts';
 import { checkProject, type FieldSymbol, type FileUnit, type ProjectSymbols } from './checker.ts';
 import { ancestors, dispatchTable, findAttribute, findField, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
 import { arrayStart, calculation, constantValue, defaultValue, generate, maker, starter, staticsOf, testStarter } from './codegen.ts';
 import { showTable, type TableView } from './data/show.ts';
+import { Inspector, placeBreaks, stopLines, type Breakpoint, type Debugging, type Go, type OpenCall, type Shown, type Stop } from './debug.ts';
 import { loadData, storeTable, type Data, type StoredData } from './data/store.ts';
 import { parseEnum } from './enums.ts';
 import { tableId } from './ids.ts';
@@ -22,9 +23,9 @@ import { isSystemFile, systemFiles } from './system/files.ts';
 import { eventsOf, HANDLER_FILE, writeHandlers } from './system/handlers.ts';
 import { fieldId, parseTable, SYSTEM_FIELDS, TABLEID, type TableCode, type TableInfo } from './tables.ts';
 import { isExtended, typeKey } from './types.ts';
-import { answer, runSlice, startState, type StartOptions, type VmState } from './vm.ts';
+import { answer, goOn, runSlice, startState, type Frame, type StartOptions, type VmState } from './vm.ts';
 
-export type { StartOptions, StoredData, TableView };
+export type { Breakpoint, Go, OpenCall, Shown, StartOptions, Stop, StoredData, TableView };
 
 export interface Compilation {
   symbols: ProjectSymbols;
@@ -195,7 +196,7 @@ function prepare(compilation: Compilation, file: string, host: Host, entry?: Sta
     index = method.info!.index;
   }
 
-  const program = link(symbols, new Set(used));
+  const program = link(symbols, new Set(used), Boolean(options?.debug));
   const wrong = fillStartValues(program, symbols, new Set(used));
   if (wrong) return { ok: false, diagnostics: [wrong] };
   const entryPoint = symbols.methods[index];
@@ -208,7 +209,7 @@ function startTests(symbols: ProjectSymbols, used: FileUnit[], cls: ClassSymbol,
   const tests = testMethods(cls);
   if (!tests.length) return { ok: false, reason: `The class ${cls.name} has no test methods. Add a public method whose name starts with test.` };
   if (findMethod(cls, 'new')?.method.params.some((p) => !p.init)) return { ok: false, reason: `The constructor of ${cls.name} needs values, so the tests cannot start.` };
-  const program = link(symbols, new Set(used));
+  const program = link(symbols, new Set(used), Boolean(options?.debug));
   const wrong = fillStartValues(program, symbols, new Set(used));
   if (wrong) return { ok: false, diagnostics: [wrong] };
   const inits = symbols.staticInits.filter((m) => used.includes(symbols.methods[m.info!.index].unit));
@@ -217,10 +218,21 @@ function startTests(symbols: ProjectSymbols, used: FileUnit[], cls: ClassSymbol,
   return { ok: true, execution: new Execution(symbols, program, host, options, { first, names: tests.map((t) => t.name) }) };
 }
 
+/** The start values of a class are no lines that somebody steps through. */
+const isStepped = (method: MethodDecl, file: string): boolean => isOwnFile(file) && method.name !== 'start values';
+
+/** The lines of a file at which a program can pause, or nothing while the file has mistakes. */
+export function linesToStop({ symbols }: Compilation, file: string): number[] | undefined {
+  const unit = symbols.units.find((u) => u.id === file);
+  if (!unit || unit.enum || unit.bag.items.length) return undefined;
+  const functions = symbols.methods.flatMap((m) => (m.unit === unit && isStepped(m.method, file) ? [generate(m.method, m.method.name, file, true)] : []));
+  return stopLines(functions, file, (offset) => positionAt(unit.bag.starts, offset).line);
+}
+
 /** Puts the bytecode of the files together. Files with errors that nobody uses stay empty. */
-function link(symbols: ProjectSymbols, used: Set<FileUnit>): Program {
+function link(symbols: ProjectSymbols, used: Set<FileUnit>, canPause = false): Program {
   const functions = symbols.methods.map(({ method, unit, owner }) =>
-    used.has(unit) ? generate(method, owner ? `${owner.name}::${method.name}` : method.info!.isLocal ? method.name : '', unit.id) : EMPTY,
+    used.has(unit) ? generate(method, owner ? `${owner.name}::${method.name}` : method.info!.isLocal ? method.name : '', unit.id, canPause && isStepped(method, unit.id)) : EMPTY,
   );
   const files = new Set([...used].map((u) => u.id));
   const classes = [...symbols.classes.values()].map((cls) => {
@@ -230,6 +242,8 @@ function link(symbols: ProjectSymbols, used: Set<FileUnit>): Program {
       name: cls.name,
       // Each record knows its table.
       fields: fields.map((f, i) => (cls.table && i === TABLEID ? tableId(cls.name, cls.index) : startValue(f))),
+      variables: fields.map(({ name, type }) => ({ name, type })),
+      shared: usable ? [...cls.fields.values()].filter((f) => f.isStatic && !f.isConst && !cls.methods.get(f.name.toLowerCase())?.isDelegate).map(({ name, type, index }) => ({ name, type, index })) : [],
       arrays: fields.flatMap((f) => arrayStart(f.decl.variable, f.index) ?? []),
       methods: usable ? dispatchTable(cls) : {},
       statics: Object.fromEntries([...cls.methods].flatMap(([name, m]) => (m.info!.self || m.modifiers.some((w) => w === 'private' || w === 'protected') ? [] : [[name, m.info!.index]]))),
@@ -369,6 +383,8 @@ export class Execution {
   private readonly program: Program;
   private readonly host: Host;
   private readonly options?: StartOptions;
+  private readonly debug?: Debugging;
+  private inspector?: Inspector;
   private readonly tests?: { first: number; names: string[]; at: number; passed: number; steps: number };
   /** Messages of all tests so far, and those of the tests that are done. */
   private shown = 0;
@@ -388,6 +404,50 @@ export class Execution {
       };
     }
     this.state = startState(program, tests?.first ?? program.functions.length - 1, options);
+    if (options?.debug) {
+      this.debug = { go: options.debug.step ? 'into' : 'run', depth: 0, breaks: {} };
+      this.state.debug = this.debug;
+      this.setBreaks(options.debug.breaks);
+    }
+  }
+
+  // ---- the debugger
+
+  private place(file: string, offset: number): { line: number; col: number } {
+    return positionAt(this.symbols.units.find((u) => u.id === file)!.bag.starts, offset);
+  }
+
+  setBreaks(points: Breakpoint[]): void {
+    if (this.debug) this.debug.breaks = placeBreaks(this.program.functions, points.filter((p) => this.symbols.units.some((u) => u.id === p.file)), (file, offset) => this.place(file, offset).line);
+  }
+
+  /** Lets a paused program go on. */
+  goOn(go: Go): void {
+    this.inspector = undefined;
+    goOn(this.state, go);
+  }
+
+  /** Where a paused program stands and what its variables hold. After an error, this is what was left. */
+  get stop(): Stop | undefined {
+    const { state, program, debug } = this;
+    if (state.status !== 'paused' && state.status !== 'failed') return undefined;
+    this.inspector = new Inspector(program, state);
+    const reason = state.status === 'failed' ? 'end' : debug!.go === 'run' ? 'breakpoint' : 'step';
+    return this.inspector.stop(reason, (frame: Frame) => {
+      const fn = program.functions[frame.fn];
+      if (!isOwnFile(fn.file) || this.isStarter(frame.fn)) return undefined;
+      const offset = sourceOffset(fn, frame.ip - 1);
+      return { file: fn.file, offset, ...this.place(fn.file, offset) };
+    });
+  }
+
+  /** The functions that start a program or a test are not in the code of the project. */
+  private isStarter(fn: number): boolean {
+    return fn >= this.symbols.methods.length;
+  }
+
+  inside(ref: number): Shown[] {
+    return this.inspector?.inside(ref) ?? [];
   }
 
   run(instructions: number): VmState['status'] {
@@ -411,6 +471,7 @@ export class Execution {
     if (tests.at < count) {
       this.before = this.shown;
       this.state = startState(this.program, tests.first + tests.at, this.options);
+      this.state.debug = this.debug;
       return 'running';
     }
     const all = `${tests.passed} of ${count} ${count === 1 ? 'test' : 'tests'} passed`;

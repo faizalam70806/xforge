@@ -615,6 +615,7 @@ export class FileChecker {
     }
     this.unit.locals.push({ name, type, start: end, end: scopeEnd });
     const slot = this.slot(name, type);
+    Object.assign(this.method.info!.slots[slot], { from: end, to: scopeEnd });
     this.scopes.at(-1)!.locals.push({ name: name.toLowerCase(), slot, type, method: this.method, isConst, isInferred });
     return slot;
   }

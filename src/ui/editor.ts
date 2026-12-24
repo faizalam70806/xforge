@@ -19,6 +19,10 @@ export interface EditorEvents {
   format(text: string): Promise<string | undefined>;
   textOf(id: string): string | undefined;
   goTo(id: string, line: number, col: number): void;
+  /** Somebody clicks beside a line. */
+  toggleBreak(id: string, line: number): void;
+  /** An edit has moved the breakpoints. */
+  breaksMoved(id: string, lines: number[]): void;
 }
 
 export interface ShowOptions {
@@ -38,6 +42,12 @@ export interface CodeEditor {
   /** Changes the open file, so that Ctrl+Z brings back what it was. */
   apply?(edits: Fix['edits']): void;
   format?(): void;
+  /** The lines with a breakpoint. */
+  setBreaks?(id: string, lines: number[]): void;
+  /** Marks the line at which the program stands. isTop: it is about to run this one. Others are waiting for a method. */
+  setStop?(id: string, line: number | undefined, isTop?: boolean): void;
+  /** Scrolls to a line, without the focus. */
+  reveal?(line: number): void;
   goTo(line: number, col: number): void;
   focus(): void;
   setTheme(theme: Theme): void;

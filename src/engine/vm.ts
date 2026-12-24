@@ -7,6 +7,7 @@ import { BUILTINS, type Builtin } from './builtins.ts';
 import { isSystemFile } from './system/files.ts';
 import { ANY_OPERATORS, GOES_ON_THROWING, sourceOffset, type ArrayStart, type FunctionCode, type Program } from './bytecode.ts';
 import { systemMember } from './classes.ts';
+import { pausesAt, type Breakpoint, type Debugging, type Go } from './debug.ts';
 import { catches, rememberException, runClr } from './clr/run.ts';
 import type { Clr } from './clr/types.ts';
 import { changeRecords } from './data/change.ts';
@@ -61,8 +62,8 @@ export interface Failure {
 }
 
 export interface VmState {
-  /** A program that waits goes on after answer(). */
-  status: 'running' | 'waiting' | 'done' | 'failed';
+  /** A program that waits goes on after answer(), one that is paused after goOn(). */
+  status: 'running' | 'waiting' | 'paused' | 'done' | 'failed';
   frames: Frame[];
   stack: Value[];
   /** Instructions so far. */
@@ -85,6 +86,8 @@ export interface VmState {
   net: { last?: Clr; madeDates?: boolean; culture?: string };
   /** What the program wants to know while it waits, and the object for the answer. */
   question?: { question: Question; target: Value };
+  /** Set when the program runs with the debugger. */
+  debug?: Debugging;
 }
 
 export interface StartOptions {
@@ -92,6 +95,8 @@ export interface StartOptions {
   company?: string;
   /** The rows that the tables start with. */
   data?: StoredData;
+  /** Runs the program with the debugger. step: it pauses at its first statement. */
+  debug?: { step: boolean; breaks: Breakpoint[] };
 }
 
 const MAX_CALLS = 5000;
@@ -790,6 +795,15 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           break;
         }
 
+        case 116 /* HALT */: {
+          const offset = code[ip++];
+          if (!state.debug || !pausesAt(state.debug, frame.fn, offset, frames.length)) break;
+          frame.ip = ip;
+          stack.length = sp;
+          state.steps += budget - left;
+          return (state.status = 'paused');
+        }
+
         default:
           throw new Error(`Unknown instruction ${code[ip - 1]} in ${fn.name}`);
       }
@@ -856,6 +870,12 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
     ip = frame.ip;
     base = frame.base;
   }
+}
+
+/** Lets a paused program go on. */
+export function goOn(state: VmState, go: Go): void {
+  Object.assign(state.debug!, { go, depth: state.frames.length });
+  state.status = 'running';
 }
 
 /** Where the program stands. Inside of a class of the system, this is the line of the project that called it. */

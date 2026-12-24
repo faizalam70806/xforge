@@ -122,8 +122,9 @@ type Region =
       last?: { slot: number; exits: Exit[]; jumps: number[] };
     };
 
-export function generate(method: MethodDecl, name: string, file: string): FunctionCode {
-  return new Generator(method).run(name, file);
+/** With canPause, a HALT stands in front of each statement. */
+export function generate(method: MethodDecl, name: string, file: string, canPause = false): FunctionCode {
+  return new Generator(method, canPause).run(name, file);
 }
 
 /** The first function of a program. It calls the method that the user starts. */
@@ -198,6 +199,12 @@ export function staticsOf(e: Expr): number[] {
   }
 }
 
+/** Loops do it at the place where each round begins, and a block leaves it to what is inside. */
+function pausesBefore(s: Stmt): boolean {
+  if (s.k === 'declare') return s.vars.some((v) => v.init);
+  return !['empty', 'function', 'block', 'while', 'doWhile', 'for', 'try', 'using'].includes(s.k);
+}
+
 class Generator {
   private readonly method: MethodDecl;
   private readonly code: number[] = [];
@@ -206,10 +213,13 @@ class Generator {
   private readonly positions: number[] = [];
   private readonly tries: TryCode[] = [];
   private readonly searches: SearchCode[] = [];
+  private readonly stops: number[] = [];
+  private canPause: boolean;
   private regions: Region[] = [];
 
-  constructor(method: MethodDecl) {
+  constructor(method: MethodDecl, canPause: boolean) {
     this.method = method;
+    this.canPause = canPause;
   }
 
   run(name: string, file: string): FunctionCode {
@@ -235,6 +245,8 @@ class Generator {
     for (const s of method.body) this.statement(s);
     // A method that ends without return gives the empty value of its type.
     this.at(Math.max(method.start, method.end - 1));
+    // Before it ends, somebody can look at its variables once more.
+    if (name) this.halt(method.end - 1);
     this.empty(info.returns);
     this.emit(Op.RETURN);
     return this.finish(name, file);
@@ -271,7 +283,7 @@ class Generator {
       code: Int32Array.from(this.code),
       constants: this.constants,
       initial: info.slots.map((s) => defaultValue(s.type)),
-      variables: info.slots.map((s) => s.name),
+      variables: info.slots,
       params: info.self + info.params.length,
       required: info.self + this.method.params.filter((p) => !p.init).length,
       types: info.params.map(typeKey),
@@ -279,6 +291,8 @@ class Generator {
       tries: this.tries,
       searches: this.searches,
       positions: Int32Array.from(this.positions),
+      isLocal: info.isLocal,
+      stops: this.canPause ? this.stops : undefined,
     };
   }
 
@@ -294,6 +308,14 @@ class Generator {
     if (positions.length && positions.at(-1) === offset) return;
     if (positions.length && positions.at(-2) === this.code.length) positions[positions.length - 1] = offset;
     else positions.push(this.code.length, offset);
+  }
+
+  /** A program with the debugger can pause here. */
+  private halt(offset: number): void {
+    if (!this.canPause) return;
+    this.at(offset);
+    this.emit(Op.HALT, offset);
+    this.stops.push(offset);
   }
 
   private jump(op: number): number {
@@ -338,6 +360,7 @@ class Generator {
   // ---- statements
 
   private statement(s: Stmt): void {
+    if (pausesBefore(s)) this.halt(s.start);
     this.at(s.start);
     switch (s.k) {
       case 'empty':
@@ -404,7 +427,9 @@ class Generator {
         return;
       }
       case 'while': {
+        // Each round looks at the condition again.
         const top = this.code.length;
+        this.halt(s.start);
         const out = this.jumpUnless(s.test);
         const loop = this.loop(s.body);
         this.land(...loop.continues);
@@ -416,6 +441,7 @@ class Generator {
         const top = this.code.length;
         const loop = this.loop(s.body);
         this.land(...loop.continues);
+        this.halt(s.test.start);
         this.at(s.test.start);
         this.expr(s.test);
         this.emit(Op.JUMP_TRUE, top);
@@ -424,6 +450,7 @@ class Generator {
       }
       case 'for': {
         if (s.init) this.statement(s.init);
+        else this.halt(s.start);
         const top = this.code.length;
         const out = s.test ? this.jumpUnless(s.test) : [];
         const loop = this.loop(s.body);
@@ -480,6 +507,7 @@ class Generator {
         const out = this.jump(Op.JUMP_FALSE);
         const loop = this.loop(s.body);
         this.land(...loop.continues);
+        this.halt(s.start);
         this.emit(Op.JUMP, top);
         this.land(out, ...loop.breaks);
         return;
@@ -561,6 +589,14 @@ class Generator {
     this.emit(Op.RETURN);
   }
 
+  /** The end of a using statement is no line of the program. */
+  private quietly(s: Stmt): void {
+    const { canPause } = this;
+    this.canPause = false;
+    this.statement(s);
+    this.canPause = canPause;
+  }
+
   private try(s: Extract<Stmt, { k: 'try' }>, dispose?: Stmt): void {
     const info: TryCode = { catches: [], slot: s.slot ?? -1 };
     const region: Extract<Region, { k: 'try' }> = {
@@ -598,7 +634,8 @@ class Generator {
 
     info.finally = this.code.length;
     this.land(...last.jumps);
-    this.statement(s.last!);
+    if (dispose) this.quietly(s.last!);
+    else this.statement(s.last!);
     // Slot 0: go on behind the try. 1: an exception waits. From 2 on: a return, break or continue waits.
     this.emit(Op.LOAD, last.slot);
     const done = this.jump(Op.JUMP_FALSE);
@@ -624,7 +661,7 @@ class Generator {
         return;
       }
       this.emit(Op.END_TRY);
-      if (region.dispose) this.statement(region.dispose);
+      if (region.dispose) this.quietly(region.dispose);
     }
   }
 

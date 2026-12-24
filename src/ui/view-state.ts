@@ -9,12 +9,14 @@ export interface ViewState {
   expanded: string[];
   sidebar: number;
   panel: number;
+  /** The lines with a breakpoint, by file. */
+  breaks: Record<string, number[]>;
   /** system: light or dark, as the computer has it, until somebody chooses. */
   theme: 'system' | Theme;
 }
 
 const KEY = 'xpp-playground.view';
-const FIRST: ViewState = { tabs: [], expanded: [], sidebar: 264, panel: 240, theme: 'system' };
+const FIRST: ViewState = { tabs: [], expanded: [], sidebar: 264, panel: 240, breaks: {}, theme: 'system' };
 
 export function loadView(): ViewState {
   try {

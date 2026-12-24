@@ -14,12 +14,14 @@ export interface PanelHost {
   /** The content of the views that other parts of the page fill. */
   data: HTMLElement;
   versions: HTMLElement;
+  debug: HTMLElement;
   /** A view comes to the front. */
   shown(view: PanelView): void;
 }
 
-export type PanelView = 'log' | 'errors' | 'data' | 'versions';
-const VIEWS: PanelView[] = ['log', 'errors', 'data', 'versions'];
+export type PanelView = 'log' | 'errors' | 'debug' | 'data' | 'versions';
+/** "debug" is there only while there are variables to look at. */
+const VIEWS: PanelView[] = ['log', 'errors', 'debug', 'data', 'versions'];
 
 export function duration(ms: number): string {
   if (ms < 1) return 'less than 1 ms';
@@ -80,11 +82,11 @@ export class Panel {
 
   constructor(host: PanelHost) {
     this.host = host;
-    this.tabs = { log: this.tab('log', 'Infolog'), errors: this.tab('errors', 'Error List'), data: this.tab('data', 'Data'), versions: this.tab('versions', 'Versions') };
+    this.tabs = { log: this.tab('log', 'Infolog'), errors: this.tab('errors', 'Error List'), debug: this.tab('debug', 'Variables'), data: this.tab('data', 'Data'), versions: this.tab('versions', 'Versions') };
     this.tabs.errors.append(this.badge);
     const page = (view: PanelView, ...content: HTMLElement[]): HTMLElement =>
       h('div', { class: 'panel-view', role: 'tabpanel', id: `view-${view}`, 'aria-labelledby': `tab-${view}`, tabindex: 0 }, ...content);
-    this.views = { log: page('log', this.logEmpty, this.list, this.dropped), errors: page('errors'), data: page('data', host.data), versions: page('versions', host.versions) };
+    this.views = { log: page('log', this.logEmpty, this.list, this.dropped), errors: page('errors'), debug: page('debug', host.debug), data: page('data', host.data), versions: page('versions', host.versions) };
     this.element = h(
       'section',
       { class: 'panel', 'aria-label': 'Results' },
@@ -97,6 +99,7 @@ export class Panel {
       ...VIEWS.map((v) => this.views[v]),
     );
     this.showErrors([]);
+    this.tabs.debug.hidden = true;
     this.show('log', true);
     // The number of errors makes its tab wider, and the font comes a little later than the page.
     const watch = new ResizeObserver(() => this.slide());
@@ -111,7 +114,8 @@ export class Panel {
         onclick: () => this.show(view),
         onkeydown: (e: KeyboardEvent) => {
           if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-          const other = VIEWS[(VIEWS.indexOf(view) + (e.key === 'ArrowLeft' ? -1 : 1) + VIEWS.length) % VIEWS.length];
+          const views = VIEWS.filter((v) => !this.tabs[v].hidden);
+          const other = views[(views.indexOf(view) + (e.key === 'ArrowLeft' ? -1 : 1) + views.length) % views.length];
           this.show(other);
           this.tabs[other].focus();
         },
@@ -137,6 +141,13 @@ export class Panel {
     this.element.dataset.view = view;
     this.slide();
     if (!silent) this.host.shown(view);
+  }
+
+  /** Shows or hides the tab with the variables. */
+  hasVariables(is: boolean): void {
+    this.tabs.debug.hidden = !is;
+    if (!is && this.view === 'debug') this.show('log', true);
+    else this.slide();
   }
 
   // ---- Infolog
@@ -210,7 +221,8 @@ export class Panel {
       }
     }
     if (changed.length) text += `. Rows changed in ${changed.join(', ')}`;
-    this.list.append(h('li', { class: `total total-${outcome.kind} fresh` }, text));
+    const left = outcome.kind === 'failed' && outcome.left?.calls.some((c) => c.variables.length);
+    this.list.append(h('li', { class: `total total-${outcome.kind} fresh` }, text, left && h('button', { type: 'button', class: 'place', onclick: () => this.show('debug') }, 'See the variables')));
     // Rows are read from the first one. An error at the end is more important.
     const rows = outcome.kind === 'done' && !outcome.errors ? this.list.querySelector<HTMLElement>('.entry-grid') : null;
     log.scrollTop = log.scrollHeight;

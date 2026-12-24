@@ -15,6 +15,7 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 - **Editor** with X++ colours, suggestions and red underlines while you type. The mouse on a word explains it, F12 goes to its definition, F2 renames it in all files, and Shift+Alt+F puts the code in order.
 - **Errors in plain words.** Many have a button that repairs the line. Habits from Java, C#, Python and JavaScript, such as `System.out.println` or `elif`, are recognised and get the X++ way of writing it.
 - **Build, Run and Stop.** The output appears in an Infolog. An endless loop does not freeze the page.
+- **Debugger** with the keys of Visual Studio. A click beside a line sets a breakpoint, F10 and F11 go through the program step by step, and the Variables view shows every value and marks what the last step has changed. After an error it shows what the variables held at that moment.
 - **Projects** with folders, classes, enums, tables and SQL scripts. Everything saves itself in the browser.
 - **Folders on your computer.** In Chrome and Edge, a project can be a real folder: the page reads and writes its `.xpp` and `.sql` files, so that other editors and Git can use them too. Other browsers can import a folder. All of them can download and upload a project as a .zip file.
 - **Tables** with fields, indexes and methods, `select` with joins, groups and transactions, and a panel that shows the rows. Small practice versions of CustTable, SalesLine and eight more tables are there from the start, with made-up rows.
