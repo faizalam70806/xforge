@@ -132,3 +132,89 @@ i testTenCupsAreCheaper passed
 e Order at least one cup.
 i testZeroCupsAreRefused passed
 i 3 of 3 tests passed
+
+## Read rows with SQL
+g AccountNum | CustGroup | CreditMax
+  C0001 | 10 | 5000.000000
+  C0002 | 10 | 1500.000000
+  C0003 | 20 | 20000.000000
+  C0004 | 10 | 0.000000
+  C0005 | 20 | 12000.000000
+  C0006 | 30 | 800.000000
+  C0007 | 30 | 9500.000000
+  C0008 | 20 | 7500.500000
+  C0009 | 10 | 2500.000000
+  C0010 |  | 3000.000000
+  N0001 | 10 | 4000.000000
+  N0002 | 10 | 600.000000
+i (12 rows affected)
+g ItemId | Price
+  A110 | 690.000000
+  A100 | 420.000000
+  A100 | 420.000000
+i (3 rows affected)
+g AccountNum | PerMonth | Credit
+  C0001 | 416.666666666 | high
+  C0002 | 125.000000000 | normal
+  C0004 | 0.000000000 | normal
+  C0009 | 208.333333333 | normal
+  N0001 | 333.333333333 | normal
+  N0002 | 50.000000000 | normal
+i (6 rows affected)
+
+## Join and group with SQL
+g CustAccount | Orders | Amount
+  C0007 | 1 | 2264.500000
+  C0003 | 2 | 2113.500000
+  C0008 | 1 | 1820.000000
+  C0001 | 2 | 1431.000000
+  N0001 | 1 | 273.000000
+  C0002 | 1 | 199.500000
+  C0006 | 1 | 111.800000
+i (7 rows affected)
+g AccountNum | SalesId
+  C0004 | NULL
+  C0005 | NULL
+  C0009 | NULL
+  C0010 | NULL
+  N0002 | NULL
+i (5 rows affected)
+g CustGroup | AccountNum | CreditMax
+   | C0010 | 3000.000000
+  10 | C0001 | 5000.000000
+  20 | C0003 | 20000.000000
+  30 | C0007 | 9500.000000
+i (4 rows affected)
+
+## Tables and procedures with SQL
+i (2 rows affected)
+i Mira takes book 1
+i Jon has to wait
+g Title | Copies | Lent
+  Learning to cook | 0 | 1
+  Trees of Europe | 2 | 0
+i (2 rows affected)
+
+## SQL from X++
+i C0001 may owe 5,000.00
+i C0002 may owe 1,500.00
+i C0004 may owe 0.00
+i C0009 may owe 2,500.00
+i 4 rows changed
+i The limits are still there: 9,000.00 in total
+
+## Receipt with .NET
+w This is not a line of a receipt: one eraser
+i   3 Notebook        7.50
+ 12 Pencil          9.60
+  1 Backpack       39.90
+    Total          57.00
+
+## Deadlines with .NET
+i 31 March 2026 is a Tuesday, 30 days after the start.
+i 24 December 2026 is a Thursday, 298 days after the start.
+w next week: String was not recognized as a valid DateTime.
+i 29 February 2028 is a Tuesday, 730 days after the start.
+i Step: Plan
+i Step: Build
+i Step: Test

@@ -1144,4 +1144,277 @@ class TeaPrice
       },
     ],
   },
+  {
+    title: 'Read rows with SQL',
+    files: [{
+      name: 'ReadRows',
+      kind: 'sql',
+      text: code`-- T-SQL works on the same rows as your X++ programs. Press Run: each SELECT shows its result below.
+
+SELECT AccountNum, CustGroup, CreditMax
+FROM CustTable
+ORDER BY AccountNum;
+
+-- WHERE keeps the rows that match. AS gives a column another name.
+SELECT TOP (3) ItemId, SalesPrice AS Price
+FROM SalesLine
+WHERE SalesPrice > 10
+ORDER BY SalesPrice DESC, ItemId;
+
+-- A calculation, and a choice between two texts.
+SELECT AccountNum,
+       CreditMax / 12 AS PerMonth,
+       CASE WHEN CreditMax >= 5000 THEN 'high' ELSE 'normal' END AS Credit
+FROM CustTable
+WHERE CustGroup = '10';
+`,
+    }],
+  },
+  {
+    title: 'Join and group with SQL',
+    files: [{
+      name: 'JoinAndGroup',
+      kind: 'sql',
+      text: code`-- What did each customer order? A join puts the rows of two tables side by side.
+SELECT s.CustAccount,
+       COUNT(DISTINCT s.SalesId) AS Orders,
+       SUM(l.LineAmount)         AS Amount
+FROM SalesTable AS s
+JOIN SalesLine AS l ON l.SalesId = s.SalesId AND l.DataAreaId = s.DataAreaId
+GROUP BY s.CustAccount
+HAVING SUM(l.LineAmount) > 0
+ORDER BY Amount DESC;
+
+-- LEFT JOIN also keeps customers without an order. Their columns are NULL then.
+SELECT c.AccountNum, s.SalesId
+FROM CustTable AS c
+LEFT JOIN SalesTable AS s ON s.CustAccount = c.AccountNum AND s.DataAreaId = c.DataAreaId
+WHERE s.SalesId IS NULL
+ORDER BY c.AccountNum;
+
+-- A window function numbers the rows inside of each group.
+WITH Ranked AS
+(
+    SELECT CustGroup, AccountNum, CreditMax,
+           ROW_NUMBER() OVER (PARTITION BY CustGroup ORDER BY CreditMax DESC, AccountNum) AS Place
+    FROM CustTable
+)
+SELECT CustGroup, AccountNum, CreditMax
+FROM Ranked
+WHERE Place = 1
+ORDER BY CustGroup;
+`,
+    }],
+  },
+  {
+    title: 'Tables and procedures with SQL',
+    files: [{
+      name: 'OwnTables',
+      kind: 'sql',
+      text: code`-- A script can make its own tables. They stay, so this one first cleans up after its last run.
+DROP TABLE IF EXISTS Loan;
+DROP TABLE IF EXISTS Book;
+
+CREATE TABLE Book
+(
+    BookId int IDENTITY(1, 1) PRIMARY KEY,
+    Title  nvarchar(60) NOT NULL,
+    Copies int NOT NULL CHECK (Copies >= 0)
+);
+CREATE TABLE Loan
+(
+    BookId   int NOT NULL REFERENCES Book (BookId),
+    Reader   nvarchar(30) NOT NULL,
+    LoanDate date NOT NULL
+);
+
+INSERT INTO Book (Title, Copies) VALUES (N'Learning to cook', 1), (N'Trees of Europe', 2);
+GO
+
+-- A procedure lends a book: both changes happen, or none of them.
+CREATE OR ALTER PROCEDURE LendBook @BookId int, @Reader nvarchar(30)
+AS
+BEGIN
+    SET NOCOUNT ON;
+    BEGIN TRY
+        BEGIN TRANSACTION;
+        INSERT INTO Loan (BookId, Reader, LoanDate) VALUES (@BookId, @Reader, '2026-01-15');
+        UPDATE Book SET Copies = Copies - 1 WHERE BookId = @BookId;
+        COMMIT;
+        PRINT CONCAT(@Reader, ' takes book ', @BookId);
+    END TRY
+    BEGIN CATCH
+        IF @@TRANCOUNT > 0 ROLLBACK;
+        PRINT CONCAT(@Reader, ' has to wait');
+    END CATCH
+END;
+GO
+
+EXEC LendBook @BookId = 1, @Reader = N'Mira';
+EXEC LendBook @BookId = 1, @Reader = N'Jon';
+
+SELECT b.Title, b.Copies, COUNT(l.Reader) AS Lent
+FROM Book AS b
+LEFT JOIN Loan AS l ON l.BookId = b.BookId
+GROUP BY b.Title, b.Copies
+ORDER BY b.Title;
+`,
+    }],
+  },
+  {
+    title: 'SQL from X++',
+    files: [{
+      name: 'SqlFromXpp',
+      text: code`/// A program can send SQL itself. In everyday code, select is the better choice: the compiler checks it.
+class SqlFromXpp
+{
+    public static void main(Args _args)
+    {
+        Connection connection = new Connection();
+        Statement statement = connection.createStatement();
+
+        // A value never belongs into the text of the SQL. It travels in a map, and cannot change the statement.
+        // select looks only at the rows of your company. SQL sees all of them, so it has to ask for DataAreaId.
+        Map parameters = SqlParams::create();
+        parameters.add('Group', '10');
+        parameters.add('Company', curExt());
+
+        ResultSet result = statement.executeQueryWithParameters(
+            @"SELECT AccountNum, CreditMax
+              FROM CustTable
+              WHERE CustGroup = @Group AND DataAreaId = @Company
+              ORDER BY AccountNum", parameters);
+
+        while (result.next())
+        {
+            info(strFmt("%1 may owe %2", result.getString(1), result.getReal(2)));
+        }
+
+        // SQL takes part in the transaction of the program. ttsabort takes the change back.
+        ttsbegin;
+        int changed = statement.executeUpdateWithParameters(
+            "UPDATE CustTable SET CreditMax = 0 WHERE CustGroup = @Group AND DataAreaId = @Company", parameters);
+        info(strFmt("%1 rows changed", changed));
+        ttsabort;
+
+        CustTable custTable;
+        select sum(CreditMax) from custTable
+            where custTable.CustGroup == '10';
+        info(strFmt("The limits are still there: %1 in total", custTable.CreditMax));
+
+        statement.close();
+    }
+}
+`,
+    }],
+  },
+  {
+    title: 'Receipt with .NET',
+    files: [{
+      name: 'ReceiptPrinter',
+      text: code`// .NET is a large library that X++ can use as well. The names of its types start with System.
+
+using System.Text;
+using System.Text.RegularExpressions;
+
+class ReceiptPrinter
+{
+    /// Builds a receipt out of lines such as "3 x Notebook a 2.50".
+    public static str print(container _lines)
+    {
+        StringBuilder receipt = new StringBuilder();
+        Regex pattern = new Regex(@"^(\d+) x (.+) a (\d+\.\d\d)$");
+        real total;
+
+        for (int i = 1; i <= conLen(_lines); i++)
+        {
+            str line = conPeek(_lines, i);
+            Match match = pattern.Match(line);
+
+            if (!match.Success)
+            {
+                warning(strFmt("This is not a line of a receipt: %1", line));
+                continue;
+            }
+
+            // Position 0 is the whole match, then come the parts in ( ).
+            GroupCollection parts = match.Groups;
+            int number = str2Int(parts.get_Item(1).Value);
+            str name = parts.get_Item(2).Value;
+            real price = str2Num(parts.get_Item(3).Value);
+
+            total += number * price;
+            receipt.AppendLine(System.String::Format("{0,3} {1,-12}{2,8:0.00}", number, name, number * price));
+        }
+
+        receipt.Append(System.String::Format("    {0,-12}{1,8:0.00}", "Total", total));
+        return receipt.ToString();
+    }
+
+    public static void main(Args _args)
+    {
+        info(ReceiptPrinter::print(["3 x Notebook a 2.50", "12 x Pencil a 0.80", "one eraser", "1 x Backpack a 39.90"]));
+    }
+}
+`,
+    }],
+  },
+  {
+    title: 'Deadlines with .NET',
+    files: [{
+      name: 'DeadlineReport',
+      text: code`// Lists, dates and exceptions of .NET. A type with < > always needs its full name.
+
+class DeadlineReport
+{
+    public static void main(Args _args)
+    {
+        System.Collections.Generic.List<str> answers = new System.Collections.Generic.List<str>();
+        answers.Add("2026-03-31");
+        answers.Add("2026-12-24");
+        answers.Add("next week");
+        answers.Add("2028-02-29");
+
+        System.DateTime start = new System.DateTime(2026, 3, 1);
+
+        // Positions start at 0 in .NET, and at 1 in a container of X++.
+        for (int i = 0; i < answers.Count; i++)
+        {
+            str text = answers.get_Item(i);
+
+            try
+            {
+                System.DateTime day = System.DateTime::ParseExact(text, "yyyy-MM-dd", null);
+                System.TimeSpan left = day.Subtract(start);
+                info(strFmt("%1 is a %2, %3 days after the start.", day.ToString("d MMMM yyyy"), day.DayOfWeek.ToString(), left.Days));
+            }
+            catch (Exception::CLRError)
+            {
+                // The error of .NET lies inside of the one that X++ gets.
+                System.Exception problem = CLRInterop::getLastException();
+                warning(strFmt("%1: %2", text, problem.GetBaseException().Message));
+            }
+        }
+
+        DeadlineReport::readSteps("Plan\nBuild\nTest");
+    }
+
+    /// using closes the reader at the end of the block, even after an error.
+    private static void readSteps(str _text)
+    {
+        using (System.IO.StringReader reader = new System.IO.StringReader(_text))
+        {
+            str line = reader.ReadLine();
+
+            while (line)
+            {
+                info(strFmt("Step: %1", line));
+                line = reader.ReadLine();
+            }
+        }
+    }
+}
+`,
+    }],
+  },
 ];

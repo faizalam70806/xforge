@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { compile } from '../src/engine/engine.ts';
+import { checkScript, compile, startScript } from '../src/engine/engine.ts';
+import type { SqlHost } from '../src/engine/sql/session.ts';
 import type { Answer } from '../src/engine/library/dialogs.ts';
 import { practiceData } from '../src/engine/practice/rows.ts';
 import { EXAMPLE_LIST } from '../src/examples.ts';
@@ -18,6 +19,7 @@ const ANSWERS: Record<string, Answer[]> = { AskForInput: [{ button: 'Ok', values
 
 /** Runs the first of the files and writes down what it says. */
 function outputOf(files: Pick<Item, 'name' | 'kind' | 'text'>[], answers: Answer[] = []): string {
+  if (files[0].kind === 'sql') return outputOfScript(files[0].text!);
   const others = files.slice(1).map((f) => [f.kind === 'class' ? f.name : `${f.name}.${f.kind}`, f.text!]);
   const result = run(files[0].text!, Object.fromEntries(others), {}, [...answers], { data: practiceData() });
   assert.deepEqual(result.errors, [], files[0].name);
@@ -25,13 +27,27 @@ function outputOf(files: Pick<Item, 'name' | 'kind' | 'text'>[], answers: Answer
   return result.log.map((text, i) => `${result.levels[i][0]} ${text}`).join('\n');
 }
 
+/** g is a grid: its columns, and then one line for each row. */
+function outputOfScript(text: string): string {
+  assert.deepEqual(checkScript(compile([]), { id: 's', name: 's', text, kind: 'sql' }, practiceData()), []);
+  const lines: string[] = [];
+  const show: SqlHost['show'] = (item) => {
+    assert.notEqual(item.k, 'error', JSON.stringify(item));
+    if (item.k === 'grid') lines.push(`g ${item.grid.columns.map((c) => c.name).join(' | ')}`, ...item.grid.rows.map((row) => `  ${row.map((v) => v ?? 'NULL').join(' | ')}`));
+    else lines.push(`i ${item.text}`);
+  };
+  const { steps } = startScript(compile([]), text, practiceData(), { show, now: () => 0, random: () => 0, company: 'dat', user: 'Admin' });
+  for (const _ of steps);
+  return lines.join('\n');
+}
+
 const outputs = EXAMPLE_LIST.map(({ files }) => outputOf(files.map((f) => ({ name: f.name, kind: f.kind ?? 'class', text: f.text })), ANSWERS[files[0].name]));
 
 if (process.argv.includes('--write')) writeFileSync(EXPECTED, EXAMPLE_LIST.map(({ title }, i) => `## ${title}\n${outputs[i]}\n`).join('\n'));
 const expected = new Map(readFileSync(EXPECTED, 'utf8').split(/^## /m).slice(1).map((part) => [part.slice(0, part.indexOf('\n')), part.slice(part.indexOf('\n') + 1).trim()]));
 
-test('there are 20 examples, and each has an expected output', () => {
-  assert.equal(EXAMPLE_LIST.length, 20);
+test('there are 26 examples, and each has an expected output', () => {
+  assert.equal(EXAMPLE_LIST.length, 26);
   assert.deepEqual([...expected.keys()], EXAMPLE_LIST.map((e) => e.title));
 });
 
