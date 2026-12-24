@@ -82,9 +82,10 @@ export const isNumber = (t: Type): boolean => isWhole(t) || t.k === 'real';
  * Extended data types whose base type a source confirms (conformance pG31 and pG32).
  * The length of a text type cannot be guessed, so all others are unknown.
  */
-export const EXTENDED_TYPES: Record<string, Type> = {
-  custaccount: { k: 'str', length: 20 },
-  amountmst: REAL,
-  transdate: DATE,
-  recid: INT64,
-};
+export const EXTENDED: { name: string; type: Type }[] = [
+  { name: 'CustAccount', type: { k: 'str', length: 20 } },
+  { name: 'AmountMST', type: REAL },
+  { name: 'TransDate', type: DATE },
+  { name: 'RecId', type: INT64 },
+];
+export const EXTENDED_TYPES: Record<string, Type> = Object.fromEntries(EXTENDED.map((t) => [t.name.toLowerCase(), t.type]));

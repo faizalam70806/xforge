@@ -409,6 +409,10 @@ class Parser {
       case 'else':
         this.fail('This else belongs to no if. Check the ; or } before it.');
         break;
+      case 'catch':
+      case 'finally':
+        this.fail(`This ${t.text} belongs to no try. Check the } before it.`);
+        break;
       case 'case':
       case 'default':
         this.fail(`${t.text} belongs directly inside a switch.`);

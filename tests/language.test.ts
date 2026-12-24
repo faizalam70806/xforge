@@ -114,6 +114,10 @@ test('try, catch, finally and retry', () => {
   assert.deepEqual(log('int i; for (i = 1; i <= 3; i++) { try { if (i == 2) { continue; } info(int2Str(i)); } finally { info("f"); } }'), ['1', 'f', 'f', '3', 'f']);
 });
 
+test('a catch without a try says so', () => {
+  assert.deepEqual(run('info("a");\ncatch { info("b"); }').errors, ['2:1 This catch belongs to no try. Check the } before it.']);
+});
+
 test('an exception goes through calls to the next catch', () => {
   const deep = 'class Deep { public static void go(int n) { if (n == 0) { throw error("deep"); } Deep::go(n - 1); } }';
   assert.deepEqual(log('try { Deep::go(20); } catch (Exception::Error) { info("caught"); }', { Deep: deep }), ['deep', 'caught']);

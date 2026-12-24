@@ -61,13 +61,17 @@ function registerLanguage(suggest: (model: monaco.editor.ITextModel, offset: num
     function: monaco.languages.CompletionItemKind.Function,
     method: monaco.languages.CompletionItemKind.Method,
     class: monaco.languages.CompletionItemKind.Class,
+    field: monaco.languages.CompletionItemKind.Field,
+    enum: monaco.languages.CompletionItemKind.Enum,
+    value: monaco.languages.CompletionItemKind.EnumMember,
+    macro: monaco.languages.CompletionItemKind.Constant,
     keyword: monaco.languages.CompletionItemKind.Keyword,
   };
   // Variables of the code come before the words everybody has.
-  const ORDER: Record<Suggestion['kind'], string> = { variable: '0', method: '1', function: '2', class: '3', keyword: '4' };
+  const ORDER: Record<Suggestion['kind'], string> = { variable: '0', value: '0', macro: '0', field: '1', method: '1', function: '2', class: '3', enum: '3', keyword: '4' };
 
   monaco.languages.registerCompletionItemProvider(LANGUAGE, {
-    triggerCharacters: [':'],
+    triggerCharacters: [':', '.', '#'],
     async provideCompletionItems(model, position, context) {
       const before = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
       if (context.triggerCharacter === ':' && !before.endsWith('::')) return { suggestions: [] };
@@ -210,6 +214,7 @@ export class MonacoEditor implements CodeEditor {
     if (this.models.has(this.id)) this.views.set(this.id, this.editor.saveViewState());
     this.id = id;
     this.editor.setModel(this.model(id, text));
+    this.colourText();
     const view = this.views.get(id);
     if (view) this.editor.restoreViewState(view);
     const at = this.editor.getPosition();
@@ -262,8 +267,14 @@ export class MonacoEditor implements CodeEditor {
 
   setDark(dark: boolean): void {
     monaco.editor.setTheme(dark ? 'xpp-dark' : 'xpp-light');
-    // With Monaco 0.58 the open text lost its colours at the first change of the theme.
-    // This call brings them back. It is not part of Monaco's public interface.
+    this.colourText();
+  }
+
+  /**
+   * With Monaco 0.58 the open text lost its colours at the first change of the theme, and a new
+   * text gets them only when the browser is idle. This call is not part of Monaco's public interface.
+   */
+  private colourText(): void {
     const model = this.editor.getModel() as { tokenization?: { forceTokenization?(line: number): void }; getLineCount(): number } | null;
     model?.tokenization?.forceTokenization?.(model.getLineCount());
   }
