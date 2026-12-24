@@ -24,6 +24,7 @@ import { isSystemFile, systemFiles } from './system/files.ts';
 import { eventsOf, HANDLER_FILE, writeHandlers } from './system/handlers.ts';
 import { fieldId, parseTable, relationOf, SYSTEM_FIELDS, TABLEID, type TableCode, type TableInfo } from './tables.ts';
 import { isExtended, typeKey } from './types.ts';
+import { viewCode } from './views.ts';
 import { answer, goOn, runSlice, startState, type Frame, type StartOptions, type VmState } from './vm.ts';
 
 export type { Breakpoint, Go, OpenCall, Shown, StartOptions, Stop, StoredData, TableView };
@@ -343,6 +344,7 @@ function tableCode(cls: ClassSymbol, table: TableInfo, tables: ClassSymbol[]): T
     unique: (cls.isInherited ? tables.filter((t) => derivesFrom(t, root)) : [cls]).flatMap((t) => placed(t).flatMap(({ name, fields, unique }) => (unique ? [{ name, fields, kinds: kindsOf(t) }] : []))),
     relation: relation?.type.toLowerCase() === 'int64' ? findField(root, relation.name)!.index : undefined,
     isAbstract: table.abstract === true,
+    view: viewCode(cls),
   };
 }
 

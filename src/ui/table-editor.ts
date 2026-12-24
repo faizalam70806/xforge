@@ -5,6 +5,7 @@ import type { Diagnostic, Fix } from '../engine/source.ts';
 import { h } from './dom.ts';
 import type { CodeEditor, EditorEvents, ShowOptions } from './editor.ts';
 import { Grid } from './grid.ts';
+import { ViewForm } from './view-form.ts';
 
 const KIND_TEXT: Record<TableDesign['type'], string> = {
   Regular: 'Regular: the rows stay',
@@ -22,6 +23,8 @@ export interface TableHost {
   /** The names that a field can have as its type. */
   types(): string[];
   tables(): TableChoice[];
+  /** Those that a view can read: also all practice tables. */
+  readable(): TableChoice[];
   nameOf(id: string): string;
   /** Gives a table the field that it needs before others can extend it. */
   makeBase(name: string): void;
@@ -53,6 +56,7 @@ export class TableEditor implements CodeEditor {
   private readonly fields: Grid<FieldDesign>;
   private readonly indexes: Grid<IndexDesign>;
   private readonly form: HTMLElement;
+  private readonly view: ViewForm;
   private readonly damaged = h('p', { hidden: true }, 'The fields of this table are damaged and cannot be shown. Delete the file and create the table again.');
   private id = '';
   private text = '';
@@ -114,7 +118,8 @@ export class TableEditor implements CodeEditor {
       this.indexes.element,
       this.types,
     );
-    this.element = h('div', { class: 'form-editor', tabindex: '-1' }, this.form, this.damaged);
+    this.view = new ViewForm(() => host.readable(), () => this.store());
+    this.element = h('div', { class: 'form-editor', tabindex: '-1' }, this.form, this.view.element, this.damaged);
   }
 
   show(id: string, text: string, { readOnly = false }: ShowOptions = {}): void {
@@ -136,10 +141,12 @@ export class TableEditor implements CodeEditor {
   private load(text: string): void {
     this.text = text;
     const design = readDesign(splitTableFile(text).design);
-    this.form.hidden = !design;
+    this.form.hidden = !design || Boolean(design.view);
+    this.view.element.hidden = !design?.view;
     this.damaged.hidden = Boolean(design);
     this.design = design ?? EMPTY;
     const { readOnly } = this;
+    if (design?.view) return this.view.load(design, readOnly);
     this.label.value = this.design.label;
     this.label.readOnly = readOnly;
     this.showBase();
@@ -159,7 +166,7 @@ export class TableEditor implements CodeEditor {
       for (let t = find(name); t && !list.includes(t); t = find(t.design.extends)) list.push(t);
       return list;
     };
-    const names = all.filter((t) => t.name.toLowerCase() !== own.toLowerCase() && t.design.type === 'Regular' && !above(t.name).some((x) => x.name.toLowerCase() === own.toLowerCase())).map((t) => t.name);
+    const names = all.filter((t) => !t.design.view && t.name.toLowerCase() !== own.toLowerCase() && t.design.type === 'Regular' && !above(t.name).some((x) => x.name.toLowerCase() === own.toLowerCase())).map((t) => t.name);
     if (design.extends && !names.some((n) => n.toLowerCase() === design.extends!.toLowerCase())) names.push(design.extends);
     this.base.replaceChildren(h('option', { value: '' }, 'Common, as every table'), ...names.sort().map((n) => h('option', { value: n }, n)));
     this.base.value = names.find((n) => n.toLowerCase() === design.extends?.toLowerCase()) ?? '';
@@ -205,19 +212,22 @@ export class TableEditor implements CodeEditor {
   setErrors(id: string, errors: Diagnostic[]): void {
     if (id !== this.id) return;
     const lines = designLines(this.text);
+    if (this.design.view) return this.view.setErrors(lines.settings, errors);
     this.fields.setErrors(lines.fields, errors);
     this.indexes.setErrors(lines.indexes, errors);
   }
 
   goTo(line: number): void {
     const lines = designLines(this.text);
-    if (line >= lines.indexes) this.indexes.focusRow(line - lines.indexes);
+    if (this.design.view) this.view.goTo(line - lines.settings);
+    else if (line >= lines.indexes) this.indexes.focusRow(line - lines.indexes);
     else if (line >= lines.fields) this.fields.focusRow(Math.min(line - lines.fields, this.design.fields.length - 1));
     else this.label.focus();
   }
 
   focus(): void {
     if (this.readOnly) this.element.focus();
+    else if (this.design.view) this.view.focus();
     else if (this.design.fields.length) this.fields.focusRow(0);
     else this.label.focus();
     this.element.scrollTop = 0;

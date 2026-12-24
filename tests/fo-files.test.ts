@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { isViewFile } from '../src/engine/tables.ts';
 import { EXAMPLE_LIST } from '../src/examples.ts';
 import { addModel, looksLikeFo, readModel, writeModel, type FoFile } from '../src/store/fo-files.ts';
 import { readXml } from '../src/store/xml.ts';
@@ -104,6 +105,10 @@ test('what the playground writes for F&O can be read again and still runs', () =
     // A text file is no object of F&O, so the program has nothing to read afterwards.
     if (files.some((f) => f.kind === 'text')) {
       assert.match(writeModel('Mine', files.map((f): FoFile => ({ ...f, kind: f.kind ?? 'class' }))).left.join(), /^prices\.csv: a text file/);
+      continue;
+    }
+    if (files.some((f) => isViewFile(f.text))) {
+      assert.match(writeModel('Mine', files.map((f): FoFile => ({ ...f, kind: f.kind ?? 'class' }))).left.join(), /^CustOrderTotals: views are not written for F&O yet$/);
       continue;
     }
     const own = files.filter((f) => f.kind !== 'sql').map((f): FoFile => ({ name: f.name, kind: f.kind ?? 'class', text: f.text }));

@@ -23,7 +23,18 @@ const derived = (name: string, base: string, fields: [string, string][]): Source
   return { id: name, name, kind: 'table', text: writeTableFile('', design) };
 };
 
+/** A view. pN15 says that its field Party holds the RecId of a DirPartyTable. */
+const PARTY_VIEW: SourceFile = {
+  id: 'DirPartyView', name: 'DirPartyView', kind: 'table',
+  text: writeTableFile('', {
+    label: '', type: 'Regular', company: false, created: false, modified: false, indexes: [],
+    fields: [{ name: 'Party', type: '', label: '', mandatory: false, from: 'DirPartyTable.RecId' }],
+    view: { sources: [{ table: 'DirPartyTable', name: '', on: '' }], ranges: [] },
+  }),
+};
+
 const TABLES: SourceFile[] = [
+  PARTY_VIEW,
   derived('DirPerson', 'DirPartyTable', [['BirthYear', 'int'], ['Hobbies', 'str 60']]),
   table('TmpRecIdFilter', [['RefRecId', 'int64']], 'TempDB'),
   table('CustTrans', [['AccountNum', 'CustAccount'], ['TransDate', 'TransDate']]),

@@ -1,5 +1,6 @@
 // The tree of projects, folders and files.
 
+import { isViewFile } from '../engine/tables.ts';
 import { isBound, NameProblem, isFile, type Item, type ItemKind, type Workspace } from '../store/workspace.ts';
 import { h, icon, iconButton, type IconName } from './dom.ts';
 import { choosePlace, showMenu, showMenuAt, type MenuEntry } from './overlay.ts';
@@ -11,7 +12,7 @@ export interface ExplorerHost {
   activeFile(): string | undefined;
   /** How many errors a file has. */
   errors(id: string): number;
-  create(kind: ItemKind, name: string, parent: string | null): Item;
+  create(kind: ItemKind, name: string, parent: string | null, isView?: boolean): Item;
   /** Throws a NameProblem when the name does not work. */
   rename(id: string, name: string): void;
   remove(id: string): void;
@@ -32,7 +33,10 @@ export interface ExplorerHost {
   viewChanged(): void;
 }
 
-type Editing = { id: string } | { kind: ItemKind; parent: string | null };
+type Editing = { id: string } | { kind: ItemKind; parent: string | null; isView?: boolean };
+
+/** A view is a table file, but it looks different. */
+export const fileIcon = ({ kind, text }: Pick<Item, 'kind' | 'text'>): IconName => (kind === 'table' && isViewFile(text) ? 'view' : ICON[kind]);
 
 const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class', enum: 'enum', table: 'table', label: 'label', sql: 'sql', text: 'text' };
 const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass', enum: 'NewEnum', table: 'NewTable', label: 'Texts', sql: 'Query', text: 'data.csv' };
@@ -169,7 +173,7 @@ export class Explorer {
         },
       },
       hit ? undefined : h('span', { class: 'twist' }, folder && icon('chevron')),
-      icon(item.fixed && item.kind === 'project' ? 'book' : linked ? 'drive' : ICON[item.kind]),
+      icon(item.fixed && item.kind === 'project' ? 'book' : linked ? 'drive' : fileIcon(item)),
       h('span', { class: 'row-name' }, item.name, item.kind === 'sql' && h('span', { class: 'ending' }, '.sql'), hit?.excerpt !== undefined && h('span', { class: 'excerpt' }, `${hit.line}: ${hit.excerpt}`)),
       item.kind === 'project' && this.solved(item.id),
       item.solved !== undefined && h('span', { class: 'solved', role: 'img', 'aria-label': 'Solved', title: 'Solved' }, icon('check')),
@@ -228,7 +232,7 @@ export class Explorer {
             this.host.workspace.checkName(editing.kind, input.value, editing.parent);
             done = true;
             this.editing = undefined;
-            this.selected = this.host.create(editing.kind, input.value, editing.parent).id;
+            this.selected = this.host.create(editing.kind, input.value, editing.parent, editing.isView).id;
           }
         } catch (e) {
           if (!(e instanceof NameProblem)) throw e;
@@ -279,7 +283,7 @@ export class Explorer {
     for (let item = this.host.workspace.get(id); item?.parent; item = this.host.workspace.get(item.parent)) this.host.expanded.add(item.parent);
   }
 
-  startCreate(kind: ItemKind, inside?: string): void {
+  startCreate(kind: ItemKind, inside?: string, isView = false): void {
     const { workspace, expanded } = this.host;
     this.searchBox.value = '';
     let parent: string | null = null;
@@ -291,7 +295,7 @@ export class Explorer {
       expanded.add(parent);
       this.reveal(parent);
     }
-    this.editing = { kind, parent };
+    this.editing = { kind, parent, isView };
     this.render();
   }
 
@@ -327,6 +331,7 @@ export class Explorer {
       { label: 'New class', icon: 'class', run: () => this.startCreate('class', inside) },
       { label: 'New enum', icon: 'enum', run: () => this.startCreate('enum', inside) },
       { label: 'New table', icon: 'table', run: () => this.startCreate('table', inside) },
+      { label: 'New view', icon: 'view', run: () => this.startCreate('table', inside, true) },
       { label: 'New label file', icon: 'label', run: () => this.startCreate('label', inside) },
       { label: 'New SQL script', icon: 'sql', run: () => this.startCreate('sql', inside) },
       { label: 'New text file', icon: 'text', run: () => this.startCreate('text', inside) },

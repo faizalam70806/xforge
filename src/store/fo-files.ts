@@ -239,7 +239,8 @@ export function writeModel(name: string, files: FoFile[]): Exported {
       else if (file.kind === 'class') for (const part of parts) add('AxClass', part.name, sourceXml(part));
       else {
         const table = readDesign(design);
-        if (table && parts[0]) add('AxTable', file.name, sourceXml(parts[0]) + tableXml(table));
+        if (table?.view) left.push(`${file.name}: views are not written for F&O yet`);
+        else if (table && parts[0]) add('AxTable', file.name, sourceXml(parts[0]) + tableXml(table));
         else left.push(`${file.name}: the file is damaged`);
       }
     }

@@ -240,3 +240,10 @@ i BIKE 7: 15.00 per day, with a basket
 i VAN 12: 80.00 per day, up to 900 kg
 i It carries 30 boxes.
 i 2 vehicles
+
+## A view with totals
+i C0007 Kestrel Outdoor: 2,264.50 in 3 lines
+i C0003 Greenfield Garden Supplies: 2,113.50 in 5 lines
+i C0008 Riverside School: 1,820.00 in 1 lines
+i C0001 Harbour Bikes: 1,431.00 in 4 lines
+i 50.00 more for C0007

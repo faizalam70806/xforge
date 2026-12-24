@@ -1639,4 +1639,79 @@ class FleetReport
       },
     ],
   },
+  {
+    title: 'A view with totals',
+    files: [
+      {
+        name: 'BestCustomers',
+        text: code`// CustOrderTotals is a view. It has no rows of its own: each time you read it,
+// it joins the customers, orders and lines, and adds up the amounts of each customer.
+
+class BestCustomers
+{
+    public static void main(Args _args)
+    {
+        CustOrderTotals totals;
+
+        // In a select, a view looks like any other table.
+        while select totals
+            order by Amount desc
+            where totals.Amount > 1000
+        {
+            info(strFmt("%1 %2: %3 in %4 lines", totals.AccountNum, totals.CustomerName, totals.Amount, totals.Lines));
+        }
+
+        // A new line changes the totals at once.
+        select firstonly totals
+            order by Amount desc;
+        str best = totals.AccountNum;
+        real before = totals.Amount;
+
+        SalesTable salesTable;
+        select firstonly salesTable
+            where salesTable.CustAccount == best;
+
+        ttsbegin;
+        SalesLine line;
+        line.SalesId = salesTable.SalesId;
+        line.LineAmount = 50;
+        line.insert();
+
+        select firstonly totals
+            where totals.AccountNum == best;
+        info(strFmt("%1 more for %2", totals.Amount - before, best));
+
+        // This was only a try.
+        ttsabort;
+    }
+}
+`,
+      },
+      {
+        name: 'CustOrderTotals',
+        kind: 'table',
+        text: writeTableFile(code`public class CustOrderTotals extends common
+{
+}
+`, {
+          label: 'Order totals of customers', type: 'Regular', company: true, created: false, modified: false, indexes: [],
+          fields: [
+            { name: 'AccountNum', type: '', label: '', mandatory: false, from: 'CustTable.AccountNum' },
+            { name: 'CustomerName', type: '', label: 'Customer', mandatory: false, from: 'DirPartyTable.Name' },
+            { name: 'Amount', type: '', label: 'All orders', mandatory: false, from: 'SalesLine.LineAmount', total: 'Sum' },
+            { name: 'Lines', type: '', label: 'Lines', mandatory: false, from: 'SalesLine.RecId', total: 'Count' },
+          ],
+          view: {
+            sources: [
+              { table: 'CustTable', name: '', on: '' },
+              { table: 'DirPartyTable', name: '', on: 'DirPartyTable.RecId == CustTable.Party' },
+              { table: 'SalesTable', name: '', on: 'SalesTable.CustAccount == CustTable.AccountNum' },
+              { table: 'SalesLine', name: '', on: 'SalesLine.SalesId == SalesTable.SalesId' },
+            ],
+            ranges: [],
+          },
+        }),
+      },
+    ],
+  },
 ];

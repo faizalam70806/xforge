@@ -235,6 +235,7 @@ function change({ state }: Context, table: TableCode, rec: Rec, program: Program
     if (state.tts > 0) data.touched = true;
     return;
   }
+  if (table.view) throw new RunError(`${table.name} is a view. Its rows can only be read.`);
   // A statement for the base table can reach rows of the tables that extend it.
   const names = table.kinds && rows ? new Set(rows.map((row) => program.classes[classOfTable(program, row[TABLEID] as number)].name.toLowerCase())) : [table.name.toLowerCase()];
   touch(data, table.root, state.tts > 0, names);

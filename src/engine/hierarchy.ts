@@ -9,6 +9,7 @@ import {
 } from './classes.ts';
 import { endOfLine, RELATION, relationOf } from './tables.ts';
 import { sameType, typeName, type Type } from './types.ts';
+import { checkViews, linkViews } from './views.ts';
 
 interface Entry {
   cls: ClassSymbol;
@@ -69,6 +70,7 @@ export function linkClasses(symbols: ProjectSymbols): void {
   }
   for (const { cls, unit } of all) breakCircle(cls, unit);
   for (const { cls } of all) if (cls.table && cls.name !== 'Common') inherit(cls, symbols);
+  linkViews(symbols);
   for (const { cls } of all) {
     let top = cls;
     while (top.base) top = top.base;
@@ -111,6 +113,10 @@ function baseTable(symbols: ProjectSymbols, unit: FileUnit, cls: ClassSymbol): C
   const found = symbols.classes.get(name.toLowerCase());
   if (!found?.table) {
     aboutTable(unit, found ? `${found.name} is a class, so the table ${cls.name} cannot extend it.` : missing(`table ${name}`));
+    return undefined;
+  }
+  if (found.table.view) {
+    aboutTable(unit, `${found.name} is a view, so the table ${cls.name} cannot extend it.`);
     return undefined;
   }
   if (found.table.practice && !relationOf(found.table)) {
@@ -184,6 +190,7 @@ function level(m: MethodDecl): number {
 
 /** The rules between a class and the ones it belongs to. The signatures are known here, the code is not checked yet. */
 export function checkMembers(symbols: ProjectSymbols): void {
+  checkViews(symbols);
   for (const { cls, unit } of entries(symbols)) {
     const { decl, name } = cls;
     const { bag } = unit;

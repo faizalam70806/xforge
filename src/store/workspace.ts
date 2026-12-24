@@ -279,6 +279,18 @@ export function linesOf({ kind, text = '' }: Pick<Item, 'kind' | 'text'>): strin
     const table = readDesign(design);
     const lines = code.replace(/\n$/, '').split('\n');
     if (!table) return lines;
+    if (table.view) {
+      return [
+        ...lines,
+        '',
+        `View${table.label && ` (${table.label})`}`,
+        ...table.fields.map((f) => `Field ${f.name}: ${f.total ? `${f.total} of ` : ''}${f.from}${f.label && ` (${f.label})`}`),
+        '',
+        ...table.view.sources.map((s) => `Table ${s.table}${s.name && ` as ${s.name}`}${s.on && `, joined where ${s.on}`}`),
+        '',
+        ...table.view.ranges.map((r) => `Only rows where ${r.field}: ${r.value}`),
+      ];
+    }
     const { label, type, company, created, modified } = table;
     const settings = [type, company ? 'own rows for each company' : 'the same rows for all companies', created && 'CreatedDateTime and CreatedBy', modified && 'ModifiedDateTime and ModifiedBy'];
     return [

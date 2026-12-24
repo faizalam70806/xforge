@@ -172,6 +172,12 @@ export function newFileText(kind: ItemKind, name: string): string {
   return isClassName(name) ? newClassText(name) : NEW_STATEMENTS;
 }
 
+export const newViewText = (name: string): string => writeTableFile(`public class ${name} extends common\n{\n}\n`, {
+  label: '', type: 'Regular', company: false, created: false, modified: false, indexes: [],
+  fields: ['CustTable.AccountNum', 'CustTable.CustGroup', 'CustGroup.Name'].map((from) => ({ name: from === 'CustGroup.Name' ? 'GroupName' : from.split('.')[1], type: '', label: '', mandatory: false, from })),
+  view: { sources: [{ table: 'CustTable', name: '', on: '' }, { table: 'CustGroup', name: '', on: 'CustGroup.CustGroup == CustTable.CustGroup' }], ranges: [] },
+});
+
 function newClassText(name: string): string {
   return `class ${name}
 {

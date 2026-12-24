@@ -4,6 +4,7 @@ import { fetch, fieldNumber, fieldType, openCursor, rangeTest, type Aggregate, t
 import { decToText, type Dec } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import { enumInfo, kindOf, RunError, there, unsupported, type Box, type Con, type Context, type Cursor, type Obj, type Rec, type Value } from '../runtime.ts';
+import { RELATIONS } from '../practice/relations.ts';
 import { fieldId, RECID, type TableCode } from '../tables.ts';
 import { ANYTYPE, BOOLEAN, INT, INT64, STR, type Type } from '../types.ts';
 import { params, type Builtin } from './builtin.ts';
@@ -112,15 +113,6 @@ const QUERY: Builtin[] = [
 
 const FUNCTIONS: [number, Aggregate][] = [
   [SelectionField.Sum, 'sum'], [SelectionField.Avg, 'avg'], [SelectionField.Max, 'maxof'], [SelectionField.Min, 'minof'], [SelectionField.Count, 'count'],
-];
-
-/** Which fields of the practice tables belong together. */
-const RELATIONS: [string, string, string, string][] = [
-  ['CustGroup', 'CustGroup', 'CustTable', 'CustGroup'], ['PaymTerm', 'PaymTermId', 'CustTable', 'PaymTermId'], ['PaymTerm', 'PaymTermId', 'VendTable', 'PaymTermId'],
-  ['PaymTerm', 'PaymTermId', 'CustGroup', 'PaymTermId'], ['PaymSched', 'Name', 'PaymTerm', 'PaymSched'], ['CustTable', 'AccountNum', 'SalesTable', 'CustAccount'],
-  ['VendTable', 'AccountNum', 'PurchTable', 'OrderAccount'], ['SalesTable', 'SalesId', 'SalesLine', 'SalesId'], ['PurchTable', 'PurchId', 'PurchLine', 'PurchId'],
-  ['InventTable', 'ItemId', 'SalesLine', 'ItemId'], ['InventTable', 'ItemId', 'PurchLine', 'ItemId'], ['CustTable', 'AccountNum', 'SalesLine', 'CustAccount'],
-  ['VendTable', 'AccountNum', 'PurchLine', 'VendAccount'], ['DirPartyTable', 'RecId', 'CustTable', 'Party'], ['DirPartyTable', 'RecId', 'VendTable', 'Party'],
 ];
 
 function relation(above: TableCode, table: TableCode): Value[] | undefined {

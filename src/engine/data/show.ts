@@ -2,8 +2,9 @@
 
 import type { Program } from '../bytecode.ts';
 import { decToText, type Dec } from '../decimal.ts';
-import { formatValue, isRec, toAny, type Value } from '../runtime.ts';
+import { formatValue, isRec, toAny, type Context, type Value } from '../runtime.ts';
 import { DATAAREAID, RECID, SYSTEM_FIELDS } from '../tables.ts';
+import { viewRows } from './query.ts';
 import { isKind, loadData, type Row, type StoredData } from './store.ts';
 
 export interface TableView {
@@ -13,6 +14,7 @@ export interface TableView {
   rows: (string | null)[][];
   /** Rows of the table. The list above can be shorter. */
   total: number;
+  isView?: boolean;
 }
 
 const NUMBERS = ['int', 'int64', 'real'];
@@ -21,7 +23,10 @@ export function showTable(program: Program, name: string, stored: StoredData, li
   const key = name.toLowerCase();
   const table = program.classes.find((c) => c.table?.name.toLowerCase() === key)?.table;
   if (!table) return undefined;
-  const rows = [...(loadData(program, stored).tables[table.root] ?? new Map<bigint, Row>()).values()].filter((row) => isKind(table, row));
+  const data = loadData(program, stored);
+  // A search needs no more of a running program than its rows.
+  const context = { program, state: { data, company: '', tts: 0 } } as unknown as Context;
+  const rows = table.view ? viewRows(table, context) : [...(data.tables[table.root] ?? new Map<bigint, Row>()).values()].filter((row) => isKind(table, row));
   const columns = [
     ...table.fields.map((f, i) => ({ name: f.name, label: f.label, type: f.type, at: SYSTEM_FIELDS.length + i })),
     ...(table.company ? [{ name: 'DataAreaId', label: 'Company', type: 'str', at: DATAAREAID }] : []),
@@ -32,6 +37,7 @@ export function showTable(program: Program, name: string, stored: StoredData, li
     columns: columns.map(({ name: column, label, type }) => ({ name: column, label, isNumber: NUMBERS.includes(type.split(':')[0]) })),
     rows: rows.slice(0, limit).map((row) => columns.map(({ at, type }) => cell(row[at], type, program))),
     total: rows.length,
+    isView: Boolean(table.view),
   };
 }
 

@@ -201,6 +201,7 @@ button:disabled {
 .icon-class,
 .icon-enum,
 .icon-table,
+.icon-view,
 .icon-label,
 .icon-text,
 .icon-sql {
@@ -218,7 +219,8 @@ button:disabled {
   --kind: var(--enum);
 }
 
-.icon-table {
+.icon-table,
+.icon-view {
   --kind: var(--warning);
 }
 
@@ -681,7 +683,7 @@ h1 {
   outline-offset: -2px;
 }
 
-.row > .icon:not(.icon-class, .icon-enum, .icon-table, .icon-label, .icon-text, .icon-sql) {
+.row > .icon:not(.icon-class, .icon-enum, .icon-table, .icon-view, .icon-label, .icon-text, .icon-sql) {
   width: 20px;
   padding: 0 2px;
   color: var(--muted);
@@ -2110,6 +2112,22 @@ main {
 .grid .grid-check {
   width: 92px;
   text-align: center;
+}
+
+.grid .grid-wide {
+  width: 38%;
+}
+
+.grid .grid-widest {
+  width: 56%;
+}
+
+.grid tbody .grid-wide input {
+  min-width: 190px;
+}
+
+.grid tbody .grid-widest input {
+  min-width: 310px;
 }
 
 .grid .grid-remove {

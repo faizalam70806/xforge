@@ -16,7 +16,7 @@ A function counts as checked when at least one snippet that uses it gives the ri
 | Snippets | All | Same result | Left out, see below | Wrong result |
 | --- | --: | --: | --: | --: |
 | Without Dynamics 365 | 381 | 366 | 15 | 0 |
-| With tables or classes of Dynamics 365 | 436 | 374 | 62 | 0 |
+| With tables or classes of Dynamics 365 | 436 | 375 | 61 | 0 |
 
 54 of the snippets with the same result are code that the real compiler refuses. The playground refuses it too.
 
@@ -51,10 +51,11 @@ The number says how many snippets with the same result use this part of the lang
 | Delegates and `eventhandler` | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-events) |
 | Extension methods | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/extensibility/class-extensions) |
 | Chain of Command with `next` | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/extensibility/method-wrapping-coc) |
-| `select` and `while select` | 144 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select) |
+| `select` and `while select` | 145 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select) |
 | `join`, `outer join`, `exists join` and `notexists join` | 25 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
 | `order by`, `group by`, `sum`, `avg`, `count`, `minof` and `maxof` | 72 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
 | Tables that extend a table | 8 cases | [page](https://learn.microsoft.com/en-us/previous-versions/dynamicsax-2012/developer/selecting-data-from-a-table-inheritance-hierarchy) |
+| Views | 1 case | [page](https://learn.microsoft.com/en-us/previous-versions/dynamicsax-2012/developer/view-basics) |
 | `insert`, `update` and `delete` | 64 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-insert) |
 | `insert_recordset`, `update_recordset` and `delete_from` | 16 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-update) |
 | `ttsbegin`, `ttscommit` and `ttsabort` | 86 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-transaction) |
@@ -171,5 +172,4 @@ Some examples and what the playground says about them:
 - `pL33_dateToDateTimeKind`: The Kind of a System.DateTime depends on how the utcdatetime was made, which a value does not show. The engine stops when a program asks for it.
 - `pM53_modInWhere`: The real kernel ends with an internal error, so there is no value to compare. The engine says that it does not support this.
 - `pM33_validTimeStateEqualsRangeWhere`, `pM87_validTimeStateDateCounts`: The table keeps records with a validity period (validTimeState). The playground has none of these, and the engine says so.
-- `pN15_selectFromView`: DirPartyView is a view. The playground has no views, and the engine says so.
 - `pN17_selectFromEntity`, `pN18_countFromEntity`: CustCustomerGroupEntity is a data entity. The playground has no data entities, and the engine says so.

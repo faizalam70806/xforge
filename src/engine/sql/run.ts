@@ -16,6 +16,7 @@ function projectTables(program: Program, data: Data, journal: Journal, isOpen: (
     get(name) {
       const key = name.toLowerCase();
       const code = codes.find((t) => t.name.toLowerCase() === key);
+      if (code?.view) notYet(`T-SQL with ${code.name}, a view of X++. Write CREATE VIEW for a view of T-SQL`);
       if (code?.kinds) notYet(`T-SQL with ${code.name}, which belongs to an inheritance of tables. How F&O spreads it over the database differs between versions`);
       if (code && !made.has(key)) made.set(key, new ProjectTable(code, program, data, journal, isOpen));
       return made.get(key);

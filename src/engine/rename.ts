@@ -5,7 +5,7 @@ import { compile, type Compilation } from './engine.ts';
 import { Scene, type Place } from './insight.ts';
 import type { SourceFile } from './source.ts';
 import { isSystemFile } from './system/files.ts';
-import { splitTableFile } from './tables.ts';
+import { readDesign, splitTableFile } from './tables.ts';
 import { RESERVED } from './words.ts';
 
 /** The part of a file that holds code. */
@@ -94,7 +94,15 @@ export function usesOfType(files: SourceFile[], file: string): Place[] {
   const inDesigns = files.flatMap((f): Place[] => {
     if (f.kind !== 'table' || f.id === file || !name) return [];
     const { design, at } = splitTableFile(f.text);
-    return [...design.matchAll(/"(?:extends|type)":"(\w+)"/g)].flatMap((m) => (m[1].toLowerCase() === name.toLowerCase() ? [{ file: f.id, start: at + m.index + m[0].length - 1 - name.length, end: at + m.index + m[0].length - 1 }] : []));
+    const isOurs = (m: RegExpExecArray): boolean => m[1].toLowerCase() === name.toLowerCase();
+    const found = [...design.matchAll(/"(?:extends|type|table)":"(\w+)"/g)].filter(isOurs).map((m) => m.index + m[0].length - 1 - name.length);
+    // A view also writes its fields as Table.Field, unless the table has another name there.
+    if (readDesign(design)?.view?.sources.some((s) => !s.name && s.table.toLowerCase() === name.toLowerCase())) {
+      for (const text of design.matchAll(/"(?:from|on|field)":"((?:[^"\\]|\\.)*)"/g)) {
+        for (const m of text[1].matchAll(/\b(\w+)\s*\./g)) if (isOurs(m)) found.push(text.index + text[0].length - 1 - text[1].length + m.index);
+      }
+    }
+    return found.map((start) => ({ file: f.id, start: at + start, end: at + start + name.length }));
   });
   return place && name ? inDesigns.concat(usesOf(compilation, files.filter((f) => f.id !== file), [place], name.toLowerCase())) : [];
 }

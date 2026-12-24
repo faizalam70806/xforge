@@ -158,7 +158,7 @@ function find(compilation: Compilation, file: string, text: string, offset: numb
 }
 
 const typesOf = (symbols: ProjectSymbols): Suggestion[] => [
-  ...[...symbols.classes.values()].map((c): Suggestion => ({ label: c.name, kind: 'class', detail: c.table ? 'table' : 'class', help: c.table?.label || undefined })),
+  ...[...symbols.classes.values()].map((c): Suggestion => ({ label: c.name, kind: 'class', detail: c.table?.view ? 'view' : c.table ? 'table' : 'class', help: c.table?.label || undefined })),
   ...[...SYSTEM_CLASSES.values(), ...WRITTEN_CLASSES.values()].map((label): Suggestion => ({ label, kind: 'class', detail: 'class of the system' })),
   ...[...symbols.enums.values()].map((e): Suggestion => ({ label: e.name, kind: 'enum', detail: e.file ? 'enum' : 'enum of the system' })),
   ...EXTENDED.map((t): Suggestion => ({ label: t.name, kind: 'class', detail: typeName(t.type) })),

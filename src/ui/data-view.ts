@@ -52,7 +52,7 @@ export class DataView {
     const { columns, rows, total } = view;
     this.count.textContent = rows.length < total ? `${rows.length.toLocaleString('en')} of ${total.toLocaleString('en')} rows` : total === 1 ? '1 row' : `${total.toLocaleString('en')} rows`;
     if (!total) {
-      this.rows.replaceChildren(h('p', { class: 'panel-empty' }, `${this.table} is empty. A program fills it with insert, between ttsbegin and ttscommit. A SQL script fills it with INSERT.`));
+      this.rows.replaceChildren(h('p', { class: 'panel-empty' }, view.isView ? `${this.table} finds no rows in its tables.` : `${this.table} is empty. A program fills it with insert, between ttsbegin and ttscommit. A SQL script fills it with INSERT.`));
       return;
     }
     const { scrollLeft, scrollTop } = this.rows;

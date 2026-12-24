@@ -9,7 +9,7 @@ import {
   compareText, fromAny, RunError, toAny, truthOf, unsupported, type Con, type Context, type Cursor, type Rec, type Value,
 } from '../runtime.ts';
 import { DATAAREAID, fieldAt, RECID, RECVERSION, TABLEID, type TableCode } from '../tables.ts';
-import { classOfTable, clearRecord, declaredOf, isKind, realTable, rowsOf, type Row } from './store.ts';
+import { classOfTable, clearRecord, declaredOf, isKind, isTemporary, newRecord, realTable, rowsOf, type Row } from './store.ts';
 
 /** A calculation over the rows of a search. Types are those of typeKey, without the length of a text. */
 export type Term =
@@ -310,7 +310,7 @@ export function search(plan: QueryPlan, params: Value[], buffers: Rec[], context
   const { companies } = plan;
   const wanted = typeof companies === 'number' ? new Set((params[companies] as Con).items.map((v) => String(v).toLowerCase())) : undefined;
   const all = buffers.map((buffer, i): Row[] => {
-    let list = [...rowsOf(context, buffer).values()];
+    let list = tables[i].view && !isTemporary(program, buffer) ? viewRows(tables[i], context) : [...rowsOf(context, buffer).values()];
     if (tables[i].kinds) list = list.filter((row) => isKind(tables[i], row));
     if (!tables[i].company || companies === 'all') return list;
     return list.filter((row) => (wanted ? wanted.has(row[DATAAREAID] as string) : row[DATAAREAID] === state.company));
@@ -396,14 +396,40 @@ export function search(plan: QueryPlan, params: Value[], buffers: Rec[], context
   return plan.first !== undefined && records.length > plan.first ? records.slice(0, plan.first) : records;
 }
 
+/** Rows with the same key are in the same group. */
+const groupKey = (values: Value[]): string => JSON.stringify(values.map((v) => (typeof v === 'object' && v !== null && 'm' in v ? `${v.m}e${v.s}` : typeof v === 'object' ? null : `${typeof v} ${hash(v)}`)));
+
+/** The number that F&O gives each row of a view with totals. */
+const TOTAL_RECID = 1010n;
+
+/** The rows of a view, for all companies. The tables behind it can be views too. */
+export function viewRows({ id, view, company }: TableCode, context: Context): Row[] {
+  const { program } = context;
+  const { sources, fields } = view!;
+  const plan: QueryPlan = { sources: sources.map(({ where }) => ({ join: 'inner', where })), aggregates: [], group: [], order: [], companies: 'all', forUpdate: false, pessimistic: false };
+  const found = search(plan, [], sources.map(({ cls }) => newRecord(program, cls)), context);
+  const own = (recId: Value, area: Value, values: Value[]): Row => [recId, id, area, 1, 0, '', 0, '', ...values];
+  const areaOf = ([first]: Tuple): Value => (company ? first![DATAAREAID] : '');
+  if (fields.every((f) => !f.fn)) return found.map((tuple) => own(tuple[0]![RECID], areaOf(tuple), fields.map(({ source, at }) => tuple[source]![at])));
+  const groups = new Map<string, Tuple[]>();
+  for (const tuple of found) {
+    const key = groupKey([areaOf(tuple), ...fields.flatMap(({ source, at, fn }) => (fn ? [] : [tuple[source]![at]]))]);
+    const list = groups.get(key);
+    if (list) list.push(tuple);
+    else groups.set(key, [tuple]);
+  }
+  return [...groups.values()].map((list) => own(TOTAL_RECID, areaOf(list[0]), fields.map(({ source, at, fn }) => {
+    if (!fn) return list[0][source]![at];
+    const table = program.classes[sources[source].cls].table!;
+    return calculate(fn, list.map((tuple) => tuple[source]![at]), plain(fieldType(table, at)), null);
+  })));
+}
+
 /** One record per group. It has only the fields of the group and the results. */
 function aggregate(plan: QueryPlan, found: Tuple[], buffers: Rec[], tables: TableCode[], program: Program): Tuple[] {
   const groups = new Map<string, Tuple[]>();
   for (const tuple of found) {
-    const key = JSON.stringify(plan.group.map(({ source, at }) => {
-      const v = tuple[source]?.[at] ?? null;
-      return typeof v === 'object' && v !== null && 'm' in v ? `${v.m}e${v.s}` : typeof v === 'object' ? null : `${typeof v} ${hash(v)}`;
-    }));
+    const key = groupKey(plan.group.map(({ source, at }) => tuple[source]?.[at] ?? null));
     const list = groups.get(key);
     if (list) list.push(tuple);
     else groups.set(key, [tuple]);

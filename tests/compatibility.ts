@@ -45,6 +45,7 @@ const FEATURES: [string, string, RegExp][] = [
   ['`join`, `outer join`, `exists join` and `notexists join`', 'xpp-data/xpp-select-statement', /\bjoin\b/i],
   ['`order by`, `group by`, `sum`, `avg`, `count`, `minof` and `maxof`', 'xpp-data/xpp-select-statement', /\border by\b|\bgroup by\b|\b(sum|avg|count|minof|maxof)\s*\(/i],
   ['Tables that extend a table', 'https://learn.microsoft.com/en-us/previous-versions/dynamicsax-2012/developer/selecting-data-from-a-table-inheritance-hierarchy', /\bDirPerson\b/],
+  ['Views', 'https://learn.microsoft.com/en-us/previous-versions/dynamicsax-2012/developer/view-basics', /\bDirPartyView v;\s[^]*select firstonly Party from v/],
   ['`insert`, `update` and `delete`', 'xpp-data/xpp-insert', /\.(insert|update|delete|write)\(/i],
   ['`insert_recordset`, `update_recordset` and `delete_from`', 'xpp-data/xpp-update', /insert_recordset|update_recordset|delete_from/i],
   ['`ttsbegin`, `ttscommit` and `ttsabort`', 'xpp-data/xpp-transaction', /\bttsbegin\b/i],

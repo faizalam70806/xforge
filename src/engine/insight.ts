@@ -6,7 +6,7 @@ import type { MethodDecl, Stmt, Using } from './ast.ts';
 import { BUILTINS, builtinIndex, builtinSignature, memberIndex, SYSTEM_CLASSES, SYSTEM_OBJECTS, type Builtin } from './builtins.ts';
 import { recordType, type FileUnit, type ProjectSymbols } from './checker.ts';
 import { netConstructor, netMember, netNameAt, netNamespace, netNameTo, netType, type NetName } from './clr/help.ts';
-import { findField, findMethod, systemMember, type ClassSymbol, type FieldSymbol, type Found } from './classes.ts';
+import { ancestors, findField, findMethod, systemMember, type ClassSymbol, type FieldSymbol, type Found } from './classes.ts';
 import type { Compilation } from './engine.ts';
 import { findElement } from './enums.ts';
 import { tokenize, type Token } from './lexer.ts';
@@ -401,10 +401,10 @@ export class Scene {
     const cls = this.symbols.classes.get(word);
     if (cls) {
       const text = this.symbols.units.find((u) => u.id === cls.file)?.bag.file.text ?? '';
-      const what = cls.table ? 'table' : cls.decl.isInterface ? 'interface' : 'class';
-      const names = cls.table?.fields.map((f) => f.name) ?? [];
+      const what = cls.table?.view ? 'view' : cls.table ? 'table' : cls.decl.isInterface ? 'interface' : 'class';
+      const names = cls.table ? [cls, ...ancestors(cls)].reverse().flatMap((c) => c.table?.fields.map((f) => f.name) ?? []) : [];
       const fields = names.length ? `Its fields: ${names.length > 8 ? `${names.slice(0, 8).join(', ')} and ${names.length - 8} more` : names.join(', ')}.` : undefined;
-      const above = !cls.table && cls.base ? ` extends ${cls.base.name}` : '';
+      const above = cls.base && cls.base.name !== 'Common' ? ` extends ${cls.base.name}` : '';
       return { title: `${what} ${cls.name}${above}`, help: commentAbove(text, cls.decl.nameStart).help ?? fields, type: typeOf(cls), isType: true, place: placeOf(cls) };
     }
     const extended = EXTENDED.find((t) => t.name.toLowerCase() === word);

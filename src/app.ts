@@ -6,12 +6,12 @@ import type { Go, Stop, StoredData } from './engine/engine.ts';
 import { PRACTICE_NAMES, PRACTICE_TABLES } from './engine/practice/tables.ts';
 import { withoutRows } from './engine/sql/stored.ts';
 import type { SqlStore } from './engine/sql/tables.ts';
-import { readDesign, RELATION, relationOf, splitTableFile, withCode, writeTableFile } from './engine/tables.ts';
+import { isViewFile, readDesign, extendsOther, RELATION, relationOf, splitTableFile, withCode, writeTableFile } from './engine/tables.ts';
 import { EXTENDED } from './engine/types.ts';
 import type { Verdict } from './engine/judge.ts';
 import { EXERCISE_LIST, type Exercise } from './exercises.ts';
 import { EXAMPLES, EXERCISES, exerciseFile, exerciseOf, fixedItems, givenFile, hasFreshRows, PRACTICE } from './fixed.ts';
-import { FIRST_PROJECT, newFileText, SAMPLES } from './samples.ts';
+import { FIRST_PROJECT, newFileText, newViewText, SAMPLES } from './samples.ts';
 import { Database, Saver } from './store/db.ts';
 import { canOpenFolders } from './store/folder-links.ts';
 import { ProjectRows } from './store/rows.ts';
@@ -23,7 +23,7 @@ import { onInstallable, startOffline } from './offline/page.ts';
 import { createEditor, isMobileBrowser, languageOf, type CodeEditor } from './ui/editor.ts';
 import { EnumEditor } from './ui/enum-editor.ts';
 import { LabelEditor } from './ui/label-editor.ts';
-import { Explorer } from './ui/explorer.ts';
+import { Explorer, fileIcon } from './ui/explorer.ts';
 import { Links } from './ui/links.ts';
 import { logo } from './ui/logo.ts';
 import { askQuestion } from './ui/question.ts';
@@ -67,7 +67,7 @@ export class App {
   }, (id) => this.workspace.get(id)?.name ?? 'File');
   private readonly tableEditor: CodeEditor = new TableEditor(
     { changed: (id, text) => this.workspace.setText(id, text), cursor: () => (this.cursorText.textContent = '') },
-    { types: () => this.fieldTypes(), tables: () => this.tableChoices(), nameOf: (id) => this.workspace.get(id)?.name ?? '', makeBase: (name) => this.makeBase(name) },
+    { types: () => this.fieldTypes(), tables: () => this.tableChoices(), readable: () => this.tableChoices(true), nameOf: (id) => this.workspace.get(id)?.name ?? '', makeBase: (name) => this.makeBase(name) },
   );
   private tableCode: TableCodeEditor | undefined;
   /** The table files whose methods are open, not their fields. */
@@ -201,7 +201,7 @@ export class App {
       },
       activeFile: () => this.view.active,
       errors: (id) => this.errors.get(id)?.length ?? 0,
-      create: (kind, name, parent) => this.create(kind, name, parent),
+      create: (kind, name, parent, isView) => this.create(kind, name, parent, isView),
       rename: (id, name) => this.renameItem(id, name),
       remove: (id) => this.remove(id),
       undoDelete: () => this.undoDelete(),
@@ -222,7 +222,10 @@ export class App {
         const { nextRecId, tables, sql } = await this.rows.of(project);
         const key = table.toLowerCase();
         const made = sql?.tables[key];
-        return this.language.view(this.projectSources(project), table, { nextRecId, tables: tables[key] ? { [key]: tables[key] } : {}, sql: made && { tables: { [key]: made }, code: sql!.code } });
+        const files = this.projectSources(project);
+        // A view and a table that others extend also show rows of other tables.
+        const needsAll = files.some((f) => f.kind === 'table' && (extendsOther(f.text) || (f.name.toLowerCase() === key && isViewFile(f.text))));
+        return this.language.view(files, table, { nextRecId, tables: needsAll ? tables : tables[key] ? { [key]: tables[key] } : {}, sql: made && { tables: { [key]: made }, code: sql!.code } });
       },
       isChanged: () => this.rows.isChanged(this.dataProject),
       reset: () => void this.resetRows(),
@@ -417,9 +420,9 @@ export class App {
     saveView(this.view);
   }
 
-  private create(kind: ItemKind, name: string, parent: string | null): Item {
+  private create(kind: ItemKind, name: string, parent: string | null, isView = false): Item {
     const clean = name.trim();
-    const item = this.workspace.create(kind, clean, parent, newFileText(kind, clean));
+    const item = this.workspace.create(kind, clean, parent, isView ? newViewText(clean) : newFileText(kind, clean));
     if (isFile(item)) {
       this.open(item.id);
       this.editor?.focus();
@@ -615,7 +618,7 @@ export class App {
             onclick: () => (this.open(id), this.editor?.focus()),
             onkeydown: (e: KeyboardEvent) => this.tabKey(e, id),
           },
-          icon(item.kind as FileKind),
+          icon(fileIcon(item)),
           h('span', {}, item.name, item.kind === 'sql' && h('span', { class: 'ending' }, '.sql')),
         ),
         iconButton('close', `Close ${item.name}`, () => this.closeTab(id)),
@@ -932,7 +935,7 @@ export class App {
       ];
     } else if (item) {
       if (item.kind === 'table') {
-        content.push(choice('Part of the table', [['fields', 'Fields'], ['methods', 'Methods']], this.codeOpen.has(item.id) ? 'methods' : 'fields', (part) => {
+        content.push(choice(isViewFile(item.text) ? 'Part of the view' : 'Part of the table', [['fields', 'Fields'], ['methods', 'Methods']], this.codeOpen.has(item.id) ? 'methods' : 'fields', (part) => {
           if (part === 'methods') this.codeOpen.add(item.id);
           else this.codeOpen.delete(item.id);
           this.showActive();
@@ -959,14 +962,14 @@ export class App {
   }
 
   /** What somebody can choose as the type of a field. */
-  /** The tables that the open one can extend: those of its project and DirPartyTable. */
-  private tableChoices(): TableChoice[] {
+  /** The tables of the project of the open one, with the practice tables that it can extend, or with all of them. */
+  private tableChoices(withPractice = false): TableChoice[] {
     const project = this.view.active && this.workspace.projectOf(this.view.active);
     const choices = (files: { name: string; kind?: string; text?: string }[]): TableChoice[] => files.flatMap((f) => {
       const design = f.kind === 'table' && readDesign(splitTableFile(f.text!).design);
       return design ? [{ name: f.name, design }] : [];
     });
-    return [...choices(project ? this.workspace.files(project.id) : []), ...choices(PRACTICE_TABLES).filter((t) => relationOf(t.design))];
+    return [...choices(project ? this.workspace.files(project.id) : []), ...choices(PRACTICE_TABLES).filter((t) => withPractice ? PRACTICE_NAMES.includes(t.name) || t.name === 'DirPartyTable' : relationOf(t.design))];
   }
 
   private makeBase(name: string): void {
@@ -1110,7 +1113,7 @@ export class App {
     const files = [...workspace.projects, ...workspace.fixedProjects].flatMap((p) => workspace.files(p.id));
     const rank = (f: Item): number => (view.tabs.includes(f.id) ? 0 : 1);
     return files.sort((a, b) => rank(a) - rank(b)).map((f) => ({
-      label: f.kind === 'sql' ? `${f.name}.sql` : f.name, detail: workspace.path(f.id).slice(0, -1).join(' / '), icon: f.kind as FileKind, run: () => (this.open(f.id), this.editor?.focus()),
+      label: f.kind === 'sql' ? `${f.name}.sql` : f.name, detail: workspace.path(f.id).slice(0, -1).join(' / '), icon: fileIcon(f), run: () => (this.open(f.id), this.editor?.focus()),
     }));
   }
 
@@ -1130,7 +1133,7 @@ export class App {
       ...(this.openExercise ? [{ label: 'Do the next exercise', icon: 'book', run: () => this.open(exerciseFile(this.openExercise!)) } as const] : []),
       { label: 'Build the project', icon: 'build', keys: `${ctrl}Shift+B`, run: () => void this.buildProject() },
       { label: 'Put the code in order', icon: 'wand', keys: 'Shift+Alt+F', run: () => (this.editor?.focus(), this.editor?.format?.()) },
-      fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), fresh('New label file', 'label'), fresh('New SQL script', 'sql'), fresh('New text file', 'text'), fresh('New folder', 'folder'), fresh('New project', 'project'),
+      fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), { label: 'New view', icon: 'view', run: () => this.explorer.startCreate('table', undefined, true) }, fresh('New label file', 'label'), fresh('New SQL script', 'sql'), fresh('New text file', 'text'), fresh('New folder', 'folder'), fresh('New project', 'project'),
       { label: 'Open a folder of this computer', icon: 'drive', keys: `${ctrl}O`, run: () => void this.transfer.openFolder() },
       { label: 'Upload a .zip file', icon: 'upload', run: () => this.transfer.upload() },
       { label: 'Bring in F&O files (.xml)', icon: 'upload', run: () => this.transfer.importModel() },

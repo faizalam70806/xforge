@@ -86,7 +86,6 @@ export const SKIPPED: Record<string, string> = {
   pM33_validTimeStateEqualsRangeWhere: VALID_TIME,
   pM87_validTimeStateDateCounts: VALID_TIME,
   pM53_modInWhere: 'The real kernel ends with an internal error, so there is no value to compare. The engine says that it does not support this.',
-  pN15_selectFromView: 'DirPartyView is a view. The playground has no views, and the engine says so.',
   pN17_selectFromEntity: ENTITY,
   pN18_countFromEntity: ENTITY,
   pK31_retryThroughFinallyInCatch: 'The real compiler crashes, so there is no value to compare. The engine says that it does not support this.',

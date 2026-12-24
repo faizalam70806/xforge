@@ -1,6 +1,7 @@
 // Table files: what a table looks like, how its file is written, and the fields that every table has.
 
 import type { ClassDecl, FieldDecl } from './ast.ts';
+import type { Aggregate, Term } from './data/query.ts';
 import type { DiagnosticBag, SourceFile } from './source.ts';
 import { INT, INT64, UTCDATETIME, type Type } from './types.ts';
 
@@ -8,12 +9,26 @@ import { INT, INT64, UTCDATETIME, type Type } from './types.ts';
 export type TableKind = 'Regular' | 'InMemory' | 'TempDB';
 export const TABLE_KINDS: TableKind[] = ['Regular', 'InMemory', 'TempDB'];
 
+export type Total = 'Sum' | 'Avg' | 'Min' | 'Max' | 'Count';
+export const TOTALS: Total[] = ['Sum', 'Avg', 'Min', 'Max', 'Count'];
+
 export interface FieldDesign {
   name: string;
-  /** As in the code: str 20, int, NoYes, CustAccount. */
+  /** As in the code: str 20, int, NoYes, CustAccount. A field of a view has the type of the field behind it. */
   type: string;
   label: string;
   mandatory: boolean;
+  /** Only for a view: the field behind it, such as CustTable.AccountNum, and what to calculate for a group. */
+  from?: string;
+  total?: Total;
+}
+
+/** What makes a view of a table file. */
+export interface ViewDesign {
+  /** The tables behind the view. All after the first are joined, with a condition such as SalesLine.SalesId == SalesTable.SalesId. */
+  sources: { table: string; /** Another name, for a table that is there twice. */ name: string; on: string }[];
+  /** Which rows the view has. The values are those of a range in a Query. */
+  ranges: { field: string; value: string }[];
 }
 
 export interface IndexDesign {
@@ -40,6 +55,7 @@ export interface TableDesign {
   relation?: string;
   fields: FieldDesign[];
   indexes: IndexDesign[];
+  view?: ViewDesign;
 }
 
 /** F&O lets a table name this field as it wants. This is the usual name. */
@@ -57,6 +73,8 @@ export interface TableInfo extends TableDesign {
   /** Where the lines of the fields and indexes start in the file. */
   fieldAt: number[];
   indexAt: number[];
+  sourceAt?: number[];
+  rangeAt?: number[];
 }
 
 /** What the running program knows about a table. */
@@ -79,6 +97,14 @@ export interface TableCode {
   /** The place of the field that keeps the number of the table. */
   relation?: number;
   isAbstract: boolean;
+  view?: ViewCode;
+}
+
+/** How a view gets its rows. */
+export interface ViewCode {
+  sources: { cls: number; where?: Term }[];
+  /** With a total, the fields without one make the groups. */
+  fields: { source: number; at: number; fn?: Aggregate }[];
 }
 
 // ---- fields of the system
@@ -144,12 +170,19 @@ export function withCode(text: string, code: string): string {
 
 /** One field or index per line. The messages about them and the comparison of versions need that. */
 export function writeTableFile(code: string, d: TableDesign): string {
-  const { fields, indexes, ...rest } = d;
+  const { fields, indexes, view, ...rest } = d;
   const more = { ...(rest.extends ? { extends: rest.extends } : {}), ...(rest.abstract ? { abstract: true } : {}), ...(rest.relation ? { relation: rest.relation } : {}) };
   const head = JSON.stringify({ label: rest.label, type: rest.type, company: rest.company, created: rest.created, modified: rest.modified, ...more }).slice(0, -1);
   const lines = (list: object[]): string => (list.length ? `${list.map((x) => JSON.stringify(x)).join(',\n')}\n` : '');
   // A label with */ would end the comment.
   const design = (text: string): string => text.replaceAll('*/', '*\\/');
+  if (view) {
+    const own = fields.map(({ name, label, from = '', total }) => ({ name, label, from, ...(total ? { total } : {}) }));
+    const sources = view.sources.map(({ table, name, on }) => ({ table, name, on }));
+    const ranges = view.ranges.map(({ field, value }) => ({ field, value }));
+    const settings = JSON.stringify({ label: rest.label }).slice(0, -1);
+    return `${code.replace(/\n*$/, '')}${MARK}${design(`${settings},"fields":[\n${lines(own)}],"sources":[\n${lines(sources)}],"ranges":[\n${lines(ranges)}]}`)}${END}`;
+  }
   const f = fields.map(({ name, type, label, mandatory }) => ({ name, type, label, mandatory }));
   const i = indexes.map(({ name, fields: list, unique }) => ({ name, fields: list, unique }));
   return `${code.replace(/\n*$/, '')}${MARK}${design(`${head},"fields":[\n${lines(f)}],"indexes":[\n${lines(i)}]}`)}${END}`;
@@ -157,7 +190,17 @@ export function writeTableFile(code: string, d: TableDesign): string {
 
 export function readDesign(design: string): TableDesign | undefined {
   try {
-    const data = JSON.parse(design) as Partial<TableDesign>;
+    const data = JSON.parse(design) as Partial<TableDesign & ViewDesign>;
+    if (Array.isArray(data.fields) && Array.isArray(data.sources) && Array.isArray(data.ranges)) {
+      return {
+        label: String(data.label ?? ''), type: 'Regular', company: false, created: false, modified: false, indexes: [],
+        fields: data.fields.map((f) => ({ name: String(f.name || (f.from ?? '').split('.').at(-1)!.trim()), type: '', label: String(f.label ?? ''), mandatory: false, from: String(f.from ?? ''), total: TOTALS.find((t) => t === f.total) })),
+        view: {
+          sources: data.sources.map((s) => ({ table: String(s.table ?? ''), name: String(s.name ?? ''), on: String(s.on ?? '') })),
+          ranges: data.ranges.map((r) => ({ field: String(r.field ?? ''), value: String(r.value ?? '') })),
+        },
+      };
+    }
     if (!Array.isArray(data.fields) || !Array.isArray(data.indexes)) return undefined;
     return {
       label: String(data.label ?? ''),
@@ -176,6 +219,12 @@ export function readDesign(design: string): TableDesign | undefined {
   }
 }
 
+/** Is this table file a view? Cheap enough to ask for each row of the file list. */
+export const isViewFile = (text = ''): boolean => text.includes('\n],"sources":[\n');
+
+/** Does this table extend another one? */
+export const extendsOther = (text: string): boolean => readDesign(splitTableFile(text).design)?.extends !== undefined;
+
 /** Reads the design of a table file and reports what is wrong with the names. The checker looks at the types. */
 export function parseTable(file: SourceFile, bag: DiagnosticBag): TableInfo {
   const { design, at } = splitTableFile(file.text);
@@ -190,12 +239,16 @@ export function parseTable(file: SourceFile, bag: DiagnosticBag): TableInfo {
   const fieldLines = data.fields.map((_, i) => start(first + i));
   const indexLines = data.indexes.map((_, i) => start(first + data.fields.length + 1 + i));
   const info: TableInfo = { ...data, fields: [], indexes: [], settingsAt: at, fieldAt: [], indexAt: [] };
+  if (data.view) {
+    info.sourceAt = data.view.sources.map((_, i) => start(first + data.fields.length + 1 + i));
+    info.rangeAt = data.view.ranges.map((_, i) => start(first + data.fields.length + data.view!.sources.length + 2 + i));
+  }
   const report = (message: string, from: number): void => bag.add('name', message, from, endOfLine(file.text, from));
   const taken = new Set(SYSTEM_FIELDS.map((f) => f.name.toLowerCase()));
   data.fields.forEach((f, i) => {
     const key = f.name.toLowerCase();
     if (!/^[A-Za-z_]\w*$/.test(f.name)) return report(f.name ? `${f.name} cannot be the name of a field. Use letters, digits and _.` : 'This field has no name.', fieldLines[i]);
-    if (SYSTEM_FIELDS.some((s) => s.name.toLowerCase() === key)) return report(`${f.name} is a field of the system. Every table has it already.`, fieldLines[i]);
+    if (SYSTEM_FIELDS.some((s) => s.name.toLowerCase() === key)) return report(`${f.name} is a field of the system. Every ${data.view ? 'view' : 'table'} has it already.`, fieldLines[i]);
     if (taken.has(key)) return report(`There are two fields with the name ${f.name}.`, fieldLines[i]);
     taken.add(key);
     info.fields.push(f);

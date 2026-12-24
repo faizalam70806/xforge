@@ -5,6 +5,7 @@ import { memberIndex, SYSTEM_CLASSES } from './builtins.ts';
 import { parentOf } from './ids.ts';
 import type { IndexDesign, TableInfo } from './tables.ts';
 import type { Type } from './types.ts';
+import type { ViewLinks } from './views.ts';
 
 export interface FieldSymbol {
   name: string;
@@ -45,6 +46,8 @@ export interface ClassSymbol {
   starters: MethodDecl[];
   /** Set for a table. Its fields are the variables, and Common is the base class unless it extends another table. */
   table?: TableInfo;
+  /** For a view: the tables behind it and what it takes from them. */
+  view?: ViewLinks;
   /** The table extends another one, or another one extends it. */
   isInherited?: boolean;
 }

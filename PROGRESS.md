@@ -15,7 +15,7 @@ Read this first in a new session. "Continue" means: go on with the first open st
 
 9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
    - Done: the debugger, exercises that check themselves, share links, F&O files in and out, offline use, a better editor for phones.
-   - More of X++: label files, text files and tables that extend a table are done. Next: views, tables with validity periods.
+   - More of X++: label files, text files, tables that extend a table and views are done. Next: tables with validity periods.
    - After that: simple forms.
    - Not started, needs a decision: accounts and cloud storage. They need a server.
 
@@ -46,6 +46,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - Microsoft's pages about TextIo leave gaps. The program stops where the standard delimiter between fields would count, and for reals, dates and enums. Unverified: the status at the end of a file (here FileTooShort), an empty line (one empty field), null for a missing file (the examples of Microsoft test for it).
 - Table inheritance: the design of a table has `extends`, `abstract` and `relation` (the field that F&O calls InstanceRelationType). `inherit` in `hierarchy.ts` puts the base table into the class chain, so fields, methods and casts work as for classes. All rows of an inheritance are together under the name of the first table (`TableCode.root`), and `kinds` tells which of them a table sees. Each table is stored for itself.
 - A select into a variable of the base table changes the class of the record to that of its row (`Buffer.declared` keeps the one of the variable). Rules and tests come from Microsoft's pages about AX 2012 and from eight snippets of the real compiler. The practice table DirPartyTable can be a base table, so a DirPerson of one's own works.
+- Views: a view is a table file whose design has `sources` and `ranges` instead of indexes (`src/engine/views.ts`, `ui/view-form.ts`). `linkViews` finds the fields behind it and their types, `viewRows` in `data/query.ts` reads the rows new for each search. Rules from Microsoft's page "View Basics": inner joins only, totals for each field, read-only. Without a company in the first table, the view has none.
+- Unverified for views: with totals, the fields without one make the groups, no rows give no group, and RecId is 1010 for each row. Not there: views from a query object, computed columns, outer joins, T-SQL on a view of X++, and views in F&O files.
 - Not with inheritance: temporary tables, T-SQL, handlers for events of tables, `insert` of a record that was read through the base table. Unverified: a derived table takes over company, created and modified from the first table.
 
 ## State of step 7

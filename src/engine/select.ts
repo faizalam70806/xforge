@@ -128,6 +128,9 @@ export class QueryChecker {
       const field = this.field(tables[source].cls, ref.name, ref);
       return field && { source, at: field.index, field };
     };
+    tables.forEach(({ cls }, i) => {
+      if (q.forUpdate && cls.table?.view) checker.unsupported(`forupdate with ${cls.name}, because it is a view`, q.sources[i]);
+    });
     const isGrouped = q.sources.some((s) => s.group.length || s.fields?.some((f) => f.aggregate));
     for (const [i, s] of q.sources.entries()) {
       for (const ref of s.group) {
@@ -307,6 +310,7 @@ export class QueryChecker {
   }
 
   private real(cls: ClassSymbol, at: Place): void {
+    if (cls.table?.view) this.checker.report('name', `${cls.name} is a view. Its rows can only be read.`, at);
     if (cls.name === 'Common') this.checker.unsupported('this statement with a variable of Common', at);
   }
 
