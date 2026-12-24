@@ -6,18 +6,19 @@ The playground is not Microsoft's compiler, and nobody has compared it with a ru
 
 - **Checked against the real compiler**: [817 snippets](tests/conformance/conformance.txt) with the result that the real X++ compiler gave. They are part of [MXTXppInterpreter](https://github.com/milnet92/MXTXppInterpreter) by Oriol Ribes Amenós.
 - **Checked against the docs only**: a test of this project compares the result with [Microsoft's reference](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference). No snippet of the real compiler uses it.
+- **Without a source**: a test of this project runs it, but no source confirms the result.
 - **Not supported**: the playground stops with a message and the line. It does not guess.
 
 A function counts as checked when at least one snippet that uses it gives the right result. That does not cover every combination of values. [PROGRESS.md](PROGRESS.md#unverified) lists the points that no source answers.
 
 ## The snippets of the real compiler
 
-| Snippets | All | Same result | Need .NET, not supported | Left out, see below | Wrong result |
-| --- | --: | --: | --: | --: | --: |
-| Without Dynamics 365 | 381 | 223 | 150 | 8 | 0 |
-| With tables or classes of Dynamics 365 | 436 | 322 | 85 | 29 | 0 |
+| Snippets | All | Same result | Left out, see below | Wrong result |
+| --- | --: | --: | --: | --: |
+| Without Dynamics 365 | 381 | 366 | 15 | 0 |
+| With tables or classes of Dynamics 365 | 436 | 366 | 70 | 0 |
 
-36 of the snippets with the same result are code that the real compiler refuses. The playground refuses it too.
+54 of the snippets with the same result are code that the real compiler refuses. The playground refuses it too.
 
 ## Language
 
@@ -25,24 +26,24 @@ The number says how many snippets with the same result use this part of the lang
 
 | Part | Real compiler | Reference |
 | --- | --- | --- |
-| Whole numbers that wrap at 32 and 64 bits, `div` and `mod` | 43 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
-| `real` with 28 digits | 20 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
-| `str`, also with a length | 156 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
-| `date`, `timeOfDay` and `utcdatetime` | 18 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
-| `boolean`, `guid` and `anytype` | 17 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
-| `var` and constants | 10 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-variables-data-types) |
-| Enums | 148 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
-| Arrays | 20 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-collection) |
-| Containers | 22 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-collection) |
+| Whole numbers that wrap at 32 and 64 bits, `div` and `mod` | 51 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
+| `real` with 28 digits | 31 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
+| `str`, also with a length | 176 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
+| `date`, `timeOfDay` and `utcdatetime` | 27 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
+| `boolean`, `guid` and `anytype` | 29 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
+| `var` and constants | 24 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-variables-data-types) |
+| Enums | 243 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
+| Arrays | 33 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-collection) |
+| Containers | 24 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-collection) |
 | `&&` and `||` with the same precedence, left to right | 7 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
-| Shifts and operators for bits | 21 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
-| `? :` | 25 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
+| Shifts and operators for bits | 25 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
+| `? :` | 34 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
 | `like` | 46 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
-| `is` and `as` | 5 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
-| `if`, `switch`, `while`, `do while` and `for` | 48 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference) |
-| `try`, `catch`, `finally`, `throw` and `retry` | 62 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-exceptions) |
+| `is` and `as` | 6 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
+| `if`, `switch`, `while`, `do while` and `for` | 54 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference) |
+| `try`, `catch`, `finally`, `throw` and `retry` | 84 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-exceptions) |
 | Macros | 40 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-macros) |
-| Functions inside of a function | 32 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-classes-methods) |
+| Functions inside of a function | 34 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-classes-methods) |
 | Default parameters and `prmIsDefault` | 1 case | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-classes-methods) |
 | Classes, inheritance, `abstract` and `super` | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-inheritance) |
 | Interfaces | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-interfaces) |
@@ -51,11 +52,11 @@ The number says how many snippets with the same result use this part of the lang
 | Extension methods | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/extensibility/class-extensions) |
 | Chain of Command with `next` | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/extensibility/method-wrapping-coc) |
 | `select` and `while select` | 141 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select) |
-| `join`, `outer join`, `exists join` and `notexists join` | 24 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
-| `order by`, `group by`, `sum`, `avg`, `count`, `minof` and `maxof` | 71 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
+| `join`, `outer join`, `exists join` and `notexists join` | 25 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
+| `order by`, `group by`, `sum`, `avg`, `count`, `minof` and `maxof` | 72 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
 | `insert`, `update` and `delete` | 64 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-insert) |
 | `insert_recordset`, `update_recordset` and `delete_from` | 16 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-update) |
-| `ttsbegin`, `ttscommit` and `ttsabort` | 84 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-transaction) |
+| `ttsbegin`, `ttscommit` and `ttsabort` | 86 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-transaction) |
 | `changecompany` and `crosscompany` | 14 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
 
 The parts with "docs only" cannot be in the snippets, because each snippet is the inside of a method. The project has tests of its own for them.
@@ -64,7 +65,7 @@ The parts with "docs only" cannot be in the snippets, because each snippet is th
 
 Checked against the real compiler: `abs`, `any2Int`, `any2Int64`, `any2Real`, `any2Str`, `char2Num`, `checkFailed`, `classId2Name`, `classIdGet`, `className2Id`, `con2Buf`, `con2Str`, `conDel`, `conFind`, `conIns`, `conLen`, `conPeek`, `conPoke`, `curExt`, `curUserId`, `date2Num`, `date2Str`, `dateNull`, `dayName`, `dayOfMth`, `dayOfWk`, `dayOfYr`, `decRound`, `dimOf`, `emptyGuid`, `endMth`, `enum2int`, `enum2Str`, `error`, `exp10`, `fieldId2Name`, `fieldName2Id`, `frac`, `guid2Str`, `info`, `infologLine`, `int2Str`, `int642Str`, `log10`, `max`, `min`, `mkDate`, `mthOfYr`, `newGuid`, `nextMth`, `num2Char`, `num2Date`, `num2Str`, `num2Str0`, `power`, `prevYr`, `queryValue`, `round`, `sessionId`, `setPrefix`, `sign`, `sqrt`, `str2Con`, `str2Date`, `str2Enum`, `str2Guid`, `str2Int`, `str2Int64`, `str2Num`, `strAlpha`, `strCmp`, `strDel`, `strFind`, `strFmt`, `strIns`, `strKeep`, `strLen`, `strLine`, `strLTrim`, `strLwr`, `strNFind`, `strPoke`, `strRem`, `strRep`, `strReplace`, `strRTrim`, `strScan`, `strUpr`, `subStr`, `symbol2Enum`, `tableId2Name`, `tableName2Id`, `time2Str`, `today`, `trunc`, `typeOf`, `utcDateTimeNull`, `warning`, `wkOfYr`, `year`
 
-Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyToDate`, `anyToEnum`, `anyToGuid`, `anyToInt`, `anyToInt64`, `anyToReal`, `anyToStr`, `asin`, `atan`, `buf2Con`, `conNull`, `cos`, `cosh`, `cTerm`, `datetime2Str`, `ddb`, `dg`, `exp`, `fV`, `idg`, `int64Max`, `intMax`, `literalStr`, `logN`, `match`, `maxInt`, `mthName`, `nextQtr`, `nextYr`, `pmt`, `prevMth`, `prevQtr`, `pt`, `pV`, `rate`, `sin`, `sinh`, `sln`, `str2Datetime`, `str2Time`, `strColSeq`, `strContains`, `strEndsWith`, `strLRTrim`, `strPrompt`, `strStartsWith`, `syd`, `systemDateGet`, `tan`, `tanh`, `term`, `timeNow`, `uint2Str`
+Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyToDate`, `anyToEnum`, `anyToGuid`, `anyToInt`, `anyToInt64`, `anyToReal`, `anyToStr`, `asin`, `atan`, `buf2Con`, `conNull`, `cos`, `cosh`, `cTerm`, `datetime2Str`, `ddb`, `dg`, `exp`, `fieldId2PName`, `fV`, `getPrefix`, `idg`, `indexId2Name`, `indexName2Id`, `int64Max`, `intMax`, `intvMax`, `intvName`, `intvNo`, `intvNorm`, `literalStr`, `logN`, `match`, `maxInt`, `mthName`, `nextQtr`, `nextYr`, `pmt`, `prevMth`, `prevQtr`, `pt`, `pV`, `rate`, `sin`, `sinh`, `sln`, `str2Datetime`, `str2Time`, `strColSeq`, `strContains`, `strEndsWith`, `strLRTrim`, `strPrompt`, `strStartsWith`, `syd`, `systemDateGet`, `tableId2PName`, `tan`, `tanh`, `term`, `timeNow`, `uint2Str`
 
 ## Classes of the system
 
@@ -76,11 +77,11 @@ Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyT
 | Box | none | `yesNo`, `okCancel`, `yesNoCancel`, `info`, `warning`, `stop` |
 | ClassFactory | none | `globalCache` |
 | Common | `insert`, `doInsert`, `update`, `doUpdate`, `delete`, `doDelete`, `clear`, `data`, `orig`, `RowCount`, `selectForUpdate`, `validateWrite`, `initValue`, `isTmp`, `isTempDb`, `setTmp`, `setTmpData`, `linkPhysicalTableInstance`, `skipDataMethods`, `skipEvents`, `skipDatabaseLog` | `write`, `validateField`, `validateDelete`, `modifiedField`, `skipDeleteActions`, `skipAosValidation` |
-| DateTimeUtil | `newDateTime`, `getToday`, `utcNow`, `getUserPreferredTimeZone`, `toStr`, `year`, `day`, `hour`, `addDays`, `getDifference` | `month`, `minute`, `second`, `date`, `time`, `addHours`, `addMinutes`, `addSeconds` |
+| DateTimeUtil | `newDateTime`, `getToday`, `utcNow`, `getUserPreferredTimeZone`, `toStr`, `year`, `day`, `hour`, `parse`, `addDays`, `getDifference` | `month`, `minute`, `second`, `date`, `time`, `addHours`, `addMinutes`, `addSeconds` |
 | Debug | `assert` | none |
 | Dialog | none | `new`, `caption`, `addField`, `addText`, `run`, `closedOk` |
 | DialogField | none | `value`, `label` |
-| DictClass | `new` | `name`, `callStatic` |
+| DictClass | `new`, `callStatic` | `name` |
 | DictEnum | `new`, `values`, `index2Symbol`, `index2Value` | `name`, `index2Label` |
 | DictField | `new`, `name`, `type` | `id`, `label`, `mandatory`, `baseType` |
 | DictTable | `new`, `name`, `fieldCnt`, `makeRecord` | `id`, `label`, `fieldCnt2Id`, `fieldName2Id`, `fieldName` |
@@ -89,7 +90,7 @@ Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyT
 | List | `new`, `addEnd`, `addStart`, `elements`, `toString`, `getEnumerator` | `empty`, `typeId`, `appendList`, `merge`, `pack`, `create` |
 | ListEnumerator | `moveNext`, `current` | `new`, `reset` |
 | ListIterator | none | `new`, `more`, `next`, `begin`, `end`, `delete`, `value` |
-| Map | `new`, `insert`, `lookup`, `exists`, `elements`, `toString`, `definitionString`, `pack`, `create`, `getEnumerator` | `remove`, `empty`, `keyType`, `valueType`, `keySet`, `valueSet` |
+| Map | `new`, `insert`, `lookup`, `exists`, `elements`, `toString`, `definitionString`, `pack`, `create`, `getEnumerator` | `add`, `remove`, `empty`, `keyType`, `valueType`, `keySet`, `valueSet` |
 | MapEnumerator | `moveNext`, `currentKey`, `currentValue` | `new`, `reset` |
 | MapIterator | `new`, `more`, `begin`, `key`, `value` | `next`, `end`, `delete`, `domainValue`, `rangeValue`, `find`, `valuePair` |
 | Query | `new`, `addDataSource` | `dataSourceCount`, `dataSourceNo`, `dataSourceTable`, `allowCrossCompany` |
@@ -98,9 +99,12 @@ Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyT
 | QueryRun | `new`, `next`, `get` | `getNo`, `query` |
 | RecordInsertList | `new`, `add`, `insertDatabase` | none |
 | RecordSortedList | `new`, `sortOrder`, `ins`, `len`, `first` | `next` |
+| ResultSet | none | `next`, `getString`, `getInt`, `getInt64`, `getReal`, `getBoolean`, `getDate`, `getDateTime`, `getGuid`, `wasNull`, `getMetaData`, `close` |
+| ResultSetMetaData | none | `getColumnCount`, `getColumnName` |
 | Set | `new`, `add`, `in`, `elements`, `getEnumerator` | `remove`, `empty`, `typeId`, `union`, `intersection`, `difference`, `pack`, `create` |
 | SetEnumerator | `moveNext`, `current` | `new`, `reset` |
 | SetIterator | none | `new`, `more`, `next`, `begin`, `end`, `delete`, `value` |
+| Statement | none | `new`, `executeQuery`, `executeQueryWithParameters`, `executeUpdate`, `executeUpdateWithParameters`, `close` |
 | Struct | `new`, `value`, `add`, `exists`, `fields`, `fieldName`, `fieldType`, `toString` | `valueIndex`, `index`, `remove`, `pack`, `create` |
 | SysDictTable | `new`, `name`, `isSql` | `id`, `label`, `fieldCnt`, `fieldCnt2Id`, `fieldName2Id`, `fieldName`, `makeRecord` |
 | SysGlobalCache | `set`, `get`, `remove` | `isSet` |
@@ -111,15 +115,22 @@ Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyT
 
 A method that is not in this list gives an error. The practice tables have the names and the main fields of tables in F&O, but their rows and most of their methods are made up for this project.
 
+## Without a source
+
+Typical programs for F&O use these names, but no page of the reference describes them. Each one has a test here. Nobody has compared the result with F&O, so check it there.
+
+- Functions and methods: `Info.line`, `Info.add`, `Info.infologData`, `Info.copy`, `Info.cut`, `Info.view`, `DateTimeUtil.addMonths`, `DateTimeUtil.addYears`, `DateTimeUtil.minValue`, `DateTimeUtil.maxValue`, `DateTimeUtil.getSystemDateTime`, `DateTimeUtil.getSystemDate`, `DateTimeUtil.getTimeNow`, `DateTimeUtil.getCompanyTimeZone`, `DateTimeUtil.applyTimeZoneOffset`, `DateTimeUtil.removeTimeZoneOffset`, `Args.name`, `Args.record`, `Args.dataset`, `Args.menuItemName`, `DictEnum.id`, `DictEnum.value2Symbol`, `DictEnum.value2Label`, `DictEnum.symbol2Value`, `SysDictEnum.new`, `SysDictClass.new`, `DictClass.id`, `DictClass.makeObject`, `DictClass.callObject`, `DictClass.extend`, `DictClass.isAbstract`, `SysDictClass.isEqualOrSuperclass`, `SysDictClass.isSuperclass`, `ClassFactory.globalObjectCache`, `SysGlobalObjectCache.new`, `SysGlobalObjectCache.insert`, `SysGlobalObjectCache.find`, `SysGlobalObjectCache.remove`, `DialogRunbase.new`, `Dialog.addFieldValue`, `Dialog.addGroup`, `Dialog.addTabPage`, `DialogGroup.caption`, `DialogField.enabled`, `DialogField.helpText`, `Common.reread`, `Common.disableCache`, `Common.selectLocked`, `Common.concurrencyModel`, `Common.getFieldValue`, `Common.setFieldValue`, `DictTable.fieldNext`, `DictTable.indexCnt`, `SysDictTable.fieldNext`, `SysDictTable.indexCnt`, `DictField.isSystem`, `DictField.isSql`, `DictField.arraySize`, `DictField.stringLen`, `DictField.enumId`, `SysDictField.new`, `QueryBuildDataSource.addOrderByField`, `QueryBuildDataSource.addGroupByField`, `QueryBuildDataSource.orderMode`, `QueryBuildDataSource.addSelectionField`, `QueryBuildDataSource.relations`, `QueryBuildDataSource.enabled`, `QueryBuildDataSource.firstOnly`, `QueryBuildDataSource.firstFast`, `QueryBuildDataSource.clearLinks`, `QueryBuildDataSource.sortClear`, `QueryBuildDataSource.parentDataSource`, `QueryBuildRange.status`, `SysQuery.valueNot`, `SysQuery.valueUnlimited`, `SysQuery.valueNotEmptyString`, `SysQuery.findOrCreateDataSource`, `SysQuery.findOrCreateRange`, `SysQuery.countTotal`, `queryRange`, `queryNotValue`, `queryRangeConcat`, `dateStartWk`, `dateEndWk`, `dateStartMth`, `dateEndMth`, `dateStartQtr`, `dateEndQtr`, `dateStartYr`, `dateEndYr`, `dateMthFwd`, `dateMax`, `maxDate`, `date2StrUsr`, `roundUp`, `roundDown`, `minInt`, `strSplit`, `con2List`, `list2Con`, `buf2Buf`, `buf2BufByName`, `exceptionTextFallThrough`, `enum2Symbol`
+- Classes, written in X++ for this project: `RunBase`, `RunBaseBatch`, `SysOperationServiceBase`, `SysOperationValidatable`, `SysOperationInitializable`, `SysOperationController`, `SysOperationServiceController`, `SysInfologEnumerator`, `SysInfologMessageStruct`, `XppPrePostArgs`, `DataEventArgs`, `ValidateEventArgs`, `ValidateFieldEventArgs`, `ModifyFieldEventArgs`, `Error`, `Connection`, `CodeAccessPermission`, `SqlStatementExecutePermission`, `SqlParams`, `StackBase`, `Stack`, `Random`, `RandomGenerate`
+- Attributes: `DataEventHandler`, `PreHandlerFor`, `PostHandlerFor`, `SysOperationLabel`, `SysOperationHelpText`, `SysOperationDisplayOrder`
+
 ## Not supported
 
 Some examples and what the playground says about them:
 
 | What | Code | Message |
 | --- | --- | --- |
-| .NET types | `System.Text.StringBuilder text;` | Not supported yet: .NET types |
-| Generic types of .NET | `var list = new System.Collections.Generic.List<int>();` | Not supported yet: .NET types |
-| The statement `using` | `using (var a = 1) { }` | Not supported yet: using |
+| Other types of .NET, such as XML | `System.Xml.XmlDocument document;` | Not supported yet: the .NET type System.Xml.XmlDocument |
+| Writing a file of the computer | `System.IO.File::WriteAllText("a.txt", "b");` | Not supported yet: System.IO.File: void WriteAllText(str path, str contents) of .NET |
 | `breakpoint` | `breakpoint;` | Not supported yet: breakpoint |
 | Forms and reports | `FormRun form;` | The type FormRun does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
 | Tables that extend another table | `DirPerson person;` | The type DirPerson does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
@@ -133,7 +144,15 @@ Some examples and what the playground says about them:
 
 ## Snippets that are left out, and why
 
-- `pB03_usingDirective`: Path is the .NET class System.IO.Path. The test only looks like X++ because its using line is not part of the snippet.
+- `pB22_nestedType`: The real compiler crashes here, so there is no value to compare. The playground runs it, because other cases use the same type.
+- `pB24_utcFromDateTime`: The real compiler loses the value and gives an empty text. The engine says so and shows how to write it.
+- `pB82_genericDictionary`: The real compiler loses the value that TryGetValue puts into the variable. The engine says so and shows how to write it.
+- `pB93_staticMemberAssign`: The case reads the folder that the server runs in. The playground has none, and the engine says so.
+- `pC03_nullableParam`: The real compiler stops here, so there is no value to compare. The engine says that it does not support System.Nullable.
+- `pC07_implicitOperatorOnAssign`: The real compiler makes the year 1 out of the date. The engine says so and shows how to write it.
+- `pC33_clrPropertyChainThroughInterface`, `pC34_clrPropertyChainNoGet`: EnvironmentFactory tells about the installation of a real environment, which the playground does not have. The engine says so.
+- `pC39_xmlDoc`: The XML classes of .NET are not part of the playground, and the engine says so.
+- `pE11_httpRangeNullableArgs`: Azure.HttpRange belongs to a library of Azure, not to .NET. The engine says that it does not support it.
 - `pF87_changeCompany`: The first value is USMF only because the test session was opened with capital letters. All later ones are usmf.
 - `pG23_mapMethod`, `pG24_mapAssignment`, `pI76_mapToMethod`, `pI78_mapBackToTable`, `pI79_mapInLocalFunction`, `pI80_mapWithArgument`: CustVendTable is a table map of Microsoft. Table maps are not part of the playground, and the engine says so.
 - `pG34_classConst`: IfxAuditHelper is a class of Microsoft whose code does not belong in this project.
@@ -141,9 +160,13 @@ Some examples and what the playground says about them:
 - `pG37_labels`, `pH53_labelSingleQuote`, `pH55_labelVerbatim`, `pH56_labelNewFormat`, `pH57_labelUnknown`, `pH58_labelConcat`, `pH59_labelInSelect`, `pH60_labelInSwitch`: The texts behind @SYS1 are in label files of Microsoft, which do not belong in this project. The engine says so.
 - `pH07_queryRange`: The query Cust is a query file of Microsoft. The playground has no query files, and the engine says so.
 - `pH08_sysDa`: The SysDa classes are not part of the playground, and the engine says so.
-- `pH71_selectGenerateOnly`: The case shows the SQL text that goes to the database server. The playground has no SQL, and the engine says so.
+- `pH71_selectGenerateOnly`, `pM54_sqlDivInWhere`, `pM55_sqlModInWhere`, `pM56_sqlOuterJoinConditionOnJoined`, `pM57_sqlWherePrecedence`, `pM58_sqlJoinWithoutWhere`, `pM59_sqlWhereReferencesLaterJoinedTable`, `pM60_sqlGroupByAcrossJoin`, `pM61_sqlAggregateWithJoin`, `pM62_sqlFieldListOnJoin`, `pM63_sqlOrderByJoinedField`, `pM64_sqlExistsJoin`, `pM65_sqlNotExistsJoin`, `pM66_sqlLikeLiteralCharacters`, `pM67_sqlTruthiness`, `pM68_sqlEnumAndFieldArithmetic`, `pM69_sqlValidTimeState`, `pM70_sqlCrossCompanyFirstOnly10`, `pM71_sqlForUpdateAndIndexHint`, `pM72_sqlProjectionSingleField`, `pM73_sqlOrInJoinCondition`, `pM74_sqlReverseAndFunctionValue`, `pM75_sqlThreeTableJoin`, `pM76_sqlNestedParenthesesAndNot`, `pM77_sqlDateAndUtcCompare`, `pM79_sqlIndexPlain`, `pM80_sqlIndexWithReverseAndJoin`, `pM81_sqlIndexWithJoin`, `pM82_sqlIndexWithReverse`, `pM83_sqlIndexOnJoinedTable`, `pM84_sqlValidTimeStateDateRange`, `pM85_sqlValidTimeStateAsOfDate`, `pM86_sqlValidTimeStateDateTimeRange`, `pN16_sqlSelectFromView`, `pN23_extensibleEnumInWhere`, `pN09_sqlDerivedTable`: The case compares the SQL text that goes to the database server of a real environment. The playground has its own data store and no such text, and the engine says so.
 - `pI19_applCompany`: The case only shows that appl.company() is an object. Which one is not known.
+- `pK13_doubleNegate`: The real compiler ends the whole server here. The engine says so and shows how to write it.
 - `pK31_retryThroughFinallyInCatch`: The real compiler crashes, so there is no value to compare. The engine says that it does not support this.
+- `pL20_eventSubscribe`: Events of .NET objects are not part of the playground, so it says "Not supported yet" where the real compiler refuses the handler.
+- `pL26_jObjectIndexer`: Newtonsoft.Json is a library of its own. The engine says "Not supported yet" where the real compiler refuses the [ ].
+- `pL33_dateToDateTimeKind`: The Kind of a System.DateTime depends on how the utcdatetime was made, which a value does not show. The engine stops when a program asks for it.
 - `pM53_modInWhere`: The real kernel ends with an internal error, so there is no value to compare. The engine says that it does not support this.
 - `pM32_polymorphicBuffer`, `pN01_derivedTableNullAssign`, `pN03_derivedTableFieldsOfBase`, `pN04_derivedTableFieldWrite`, `pN05_derivedTablePassedAsBase`, `pN06_derivedTableAsCommon`, `pN07_derivedTableNullArgument`, `pN08_derivedTableMethods`: DirPerson and its relatives are tables that extend another table. The playground has no table inheritance, and the engine says so.
 - `pM33_validTimeStateEqualsRangeWhere`, `pM87_validTimeStateDateCounts`: The table keeps records with a validity period (validTimeState). The playground has none of these, and the engine says so.

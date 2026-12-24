@@ -1,6 +1,10 @@
-# X++ Playground
+<img src=".github/banner.svg" width="100%" alt="XFORGE++. Write X++ in your browser and see what it does. An anvil, and the two plus signs fly off it as sparks.">
 
-Write X++ in the browser, press Run and see the result. No Dynamics 365 environment, no login, no server.
+# XFORGE++
+
+A playground for X++: write it in the browser, press Run and see the result. No Dynamics 365 environment, no login, no server.
+
+**Open it: https://faizalam70806.github.io/xforge/**
 
 > **This is a learning tool.** It is not Microsoft's compiler, and it is not affiliated with Microsoft. Code that runs here must still be compiled in F&O.
 
@@ -8,19 +12,26 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 
 ## What it can do
 
-- **Editor** with X++ colours, suggestions, red underlines while you type and an error list in plain words.
-- **Run and Stop.** The output appears in an Infolog. An endless loop does not freeze the page.
-- **Projects** with folders, classes, enums and tables. Everything saves itself in the browser. A project can be downloaded and uploaded as a .zip file.
+- **Editor** with X++ colours, suggestions and red underlines while you type. The mouse on a word explains it, F12 goes to its definition, F2 renames it in all files, and Shift+Alt+F puts the code in order.
+- **Errors in plain words.** Many have a button that repairs the line. Habits from Java, C#, Python and JavaScript, such as `System.out.println` or `elif`, are recognised and get the X++ way of writing it.
+- **Build, Run and Stop.** The output appears in an Infolog. An endless loop does not freeze the page.
+- **Projects** with folders, classes, enums, tables and SQL scripts. Everything saves itself in the browser.
+- **Folders on your computer.** In Chrome and Edge, a project can be a real folder: the page reads and writes its `.xpp` and `.sql` files, so that other editors and Git can use them too. Other browsers can import a folder. All of them can download and upload a project as a .zip file.
 - **Tables** with fields, indexes and methods, `select` with joins, groups and transactions, and a panel that shows the rows. Small practice versions of CustTable, SalesLine and eight more tables are there from the start, with made-up rows.
+- **T-SQL.** A `.sql` file runs SELECT, INSERT, UPDATE, DELETE, MERGE, CREATE TABLE, procedures and more on the same rows. X++ can send SQL too, with `Connection` and `Statement`.
 - **Working versions.** Each run without an error keeps that version of the file, the last 20 of them. You can open, compare and restore them.
 - **Unit tests.** A class that extends SysTestCase shows for each test method whether it passed.
-- **20 examples** from easy to hard.
+- **26 examples** from easy to hard.
 
 ## What it cannot do
 
-Forms, reports, data entities, .NET types, label files, batch jobs, security and Microsoft's business logic are not part of it. The program then stops with "Not supported yet" and the line, because a wrong result would be worse.
+Forms, reports, data entities, label files, batch jobs, security and Microsoft's business logic are not part of it. The program then stops with "Not supported yet" and the line, because a wrong result would be worse.
 
-[COMPATIBILITY.md](COMPATIBILITY.md) says for each function whether it was checked against the real compiler or only against the docs.
+So most programs from a real F&O project do not run here as they are, because they call Microsoft's code. Programs that need only the language, the system classes and the practice tables do.
+
+[COMPATIBILITY.md](COMPATIBILITY.md) says for each function whether it was checked against the real compiler, only against the docs, or against no source at all.
+
+Of .NET it knows the types that programs use most: `System.DateTime`, `TimeSpan`, `String`, `StringBuilder`, `Math`, `Convert`, collections, `Regex`, streams in memory and exceptions, with `using` and `byref`. Other types say "Not supported yet".
 
 ## How the results are checked
 
@@ -28,16 +39,19 @@ I have no F&O environment. The most important source is therefore a file with 81
 
 | Snippets | |
 | --- | --: |
-| Same result as the real compiler | 545 |
-| Need .NET, so the playground says "not supported" | 235 |
-| Left out, each with a [written reason](COMPATIBILITY.md#snippets-that-are-left-out-and-why) | 37 |
+| Same result as the real compiler | 732 |
+| Left out, each with a [written reason](COMPATIBILITY.md#snippets-that-are-left-out-and-why) | 85 |
 | Different result | 0 |
 
 Whatever these snippets do not cover follows [Microsoft's reference](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference). Points that no source answers are listed as [unverified](PROGRESS.md#unverified).
 
+The .NET types were also compared with .NET 8, in [588 small pieces of code](tests/dotnet/cases.txt). F&O runs on the older .NET Framework 4. Where the two differ, the playground follows the documentation of the older one, and [the test](tests/dotnet.test.ts) lists these points.
+
+The T-SQL part was not compared with a real SQL Server. It follows [Microsoft's T-SQL reference](https://learn.microsoft.com/en-us/sql/t-sql/language-reference), and each test run compares random queries with SQLite.
+
 ## Your code stays with you
 
-The code runs in your browser and is stored only there. The page sends it nowhere. A browser can clear its storage, so download a project as .zip when it matters to you.
+The code runs in your browser and is stored only there, or in the folder that you choose. The page sends it nowhere. A browser can clear its storage, so use a folder or download a project as .zip when it matters to you.
 
 ## Run it on your computer
 
@@ -57,9 +71,9 @@ npm run dev
 
 ## How it is built
 
-TypeScript and Vite, without a framework. The engine in `src/engine` has no code for the page. It reads the text (lexer and parser), checks names and types, makes bytecode and runs it in a small virtual machine inside a Web Worker. Tables live in the memory of the worker, with joins and groups of its own. [PROGRESS.md](PROGRESS.md) has the details and the decisions.
+TypeScript and Vite, without a framework. The engine in `src/engine` has no code for the page. It reads the text (lexer and parser), checks names and types, makes bytecode and runs it in a small virtual machine inside a Web Worker. Tables live in the memory of the worker, with joins and groups of its own. The T-SQL part has its own parser and works on the same rows. [PROGRESS.md](PROGRESS.md) has the details and the decisions.
 
-The editor is [Monaco](https://github.com/microsoft/monaco-editor) (MIT License). Phones get a plain text field, because Monaco does not support them. The font is [Atkinson Hyperlegible Next](https://fontsource.org/fonts/atkinson-hyperlegible-next) (SIL Open Font License).
+The editor is [Monaco](https://github.com/microsoft/monaco-editor) (MIT License). Phones get a plain text field, because Monaco does not support them. The fonts are [Inter](https://fontsource.org/fonts/inter) for the page and [Atkinson Hyperlegible Mono](https://fontsource.org/fonts/atkinson-hyperlegible-mono) for the code (both SIL Open Font License). The dark and the red theme use the colours of "Rimuru Tempest" and "Rias: Crimson" from [Doki Theme](https://github.com/doki-theme/doki-master-theme) by Alex Simons (MIT License); a few are lighter here, so that every text is easy to read. The artwork of that project is not used.
 
 ## License
 

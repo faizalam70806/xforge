@@ -5,10 +5,10 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BUILTINS } from '../src/engine/builtins.ts';
-import { loadCases, runCase, usesDotNet, type Case } from './conformance/cases.ts';
+import { ALL_SYSTEM_FILES } from '../src/engine/system/files.ts';
+import { loadCases, runCase, type Case } from './conformance/cases.ts';
 import { run } from './helpers.ts';
-import { nameOf, trackUse } from './used.ts';
+import { nameOf, PUBLIC, trackUse } from './used.ts';
 
 const FILE = new URL('../COMPATIBILITY.md', import.meta.url);
 const DOCS = 'https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/';
@@ -51,9 +51,8 @@ const FEATURES: [string, string, RegExp][] = [
 
 /** The playground must refuse each of these snippets. The reason goes into the file. */
 const NOT_SUPPORTED: [string, string][] = [
-  ['.NET types', 'System.Text.StringBuilder text;'],
-  ['Generic types of .NET', 'var list = new System.Collections.Generic.List<int>();'],
-  ['The statement `using`', 'using (var a = 1) { }'],
+  ['Other types of .NET, such as XML', 'System.Xml.XmlDocument document;'],
+  ['Writing a file of the computer', 'System.IO.File::WriteAllText("a.txt", "b");'],
   ['`breakpoint`', 'breakpoint;'],
   ['Forms and reports', 'FormRun form;'],
   ['Tables that extend another table', 'DirPerson person;'],
@@ -65,6 +64,24 @@ const NOT_SUPPORTED: [string, string][] = [
   ['Number sequences', 'NumberSeq number;'],
   ['Business logic of Microsoft', 'SalesFormLetter letter;'],
 ];
+
+/** Many programs use these, but the reference does not describe them. They work as F&O developers know them, and nobody has checked it. */
+const NO_SOURCE = new Set(`
+  Info.line Info.add Info.infologData Info.copy Info.cut Info.view DateTimeUtil.addMonths DateTimeUtil.addYears DateTimeUtil.minValue DateTimeUtil.maxValue
+  DateTimeUtil.getSystemDateTime DateTimeUtil.getSystemDate DateTimeUtil.getTimeNow DateTimeUtil.getCompanyTimeZone DateTimeUtil.applyTimeZoneOffset
+  DateTimeUtil.removeTimeZoneOffset Args.name Args.record Args.dataset Args.menuItemName DictEnum.id DictEnum.value2Symbol DictEnum.value2Label
+  DictEnum.symbol2Value SysDictEnum.new SysDictClass.new DictClass.id DictClass.makeObject DictClass.callObject DictClass.extend DictClass.isAbstract
+  SysDictClass.isEqualOrSuperclass SysDictClass.isSuperclass ClassFactory.globalObjectCache SysGlobalObjectCache.new SysGlobalObjectCache.insert SysGlobalObjectCache.find
+  SysGlobalObjectCache.remove DialogRunbase.new Dialog.addFieldValue Dialog.addGroup Dialog.addTabPage DialogGroup.caption DialogField.enabled DialogField.helpText
+  Common.reread Common.disableCache Common.selectLocked Common.concurrencyModel Common.getFieldValue Common.setFieldValue DictTable.fieldNext DictTable.indexCnt
+  SysDictTable.fieldNext SysDictTable.indexCnt DictField.isSystem DictField.isSql DictField.arraySize DictField.stringLen DictField.enumId SysDictField.new
+  QueryBuildDataSource.addOrderByField QueryBuildDataSource.addGroupByField QueryBuildDataSource.orderMode QueryBuildDataSource.addSelectionField
+  QueryBuildDataSource.relations QueryBuildDataSource.enabled QueryBuildDataSource.firstOnly QueryBuildDataSource.firstFast QueryBuildDataSource.clearLinks
+  QueryBuildDataSource.sortClear QueryBuildDataSource.parentDataSource QueryBuildRange.status SysQuery.valueNot SysQuery.valueUnlimited SysQuery.valueNotEmptyString
+  SysQuery.findOrCreateDataSource SysQuery.findOrCreateRange SysQuery.countTotal queryRange queryNotValue queryRangeConcat dateStartWk dateEndWk dateStartMth dateEndMth
+  dateStartQtr dateEndQtr dateStartYr dateEndYr dateMthFwd dateMax maxDate date2StrUsr roundUp roundDown minInt strSplit con2List list2Con buf2Buf buf2BufByName
+  exceptionTextFallThrough enum2Symbol
+`.trim().split(/\s+/));
 
 const root = new URL('..', import.meta.url).pathname;
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
@@ -85,6 +102,14 @@ function usedByOwnTests(): Set<string> {
   return used;
 }
 
+// This one is quick, so it comes before the tests.
+const refusals = NOT_SUPPORTED.map(([name, snippet]) => {
+  const { errors } = run(snippet);
+  const message = errors.map((e) => e.replace(/^\d+:\d+ /, '')).find((e) => /not supported yet/i.test(e));
+  if (!message) throw new Error(`"${snippet}" should not be supported, but the answer was: ${errors.join(' / ') || 'no error'}`);
+  return `| ${name} | \`${snippet}\` | ${message} |`;
+});
+
 const own = usedByOwnTests();
 const used = trackUse();
 const real = new Set<string>();
@@ -97,7 +122,7 @@ for (const c of cases) {
   used.clear();
   const { status, detail } = runCase(c);
   if (status === 'wrong') throw new Error(`${c.name} gives a wrong result: ${detail}`);
-  if (status === 'open' && !usesDotNet(c)) throw new Error(`${c.name} needs no .NET, but it is open: ${detail}`);
+  if (status === 'open') throw new Error(`${c.name} is open: ${detail}`);
   const row = c.d365 ? rows.tables : rows.free;
   row.all++;
   row[status]++;
@@ -110,7 +135,7 @@ for (const c of cases) {
 
 /** The checker and the VM do these two without their function. The tests are in docs.test.ts. */
 const ELSEWHERE = ['literalStr', 'DictClass.callStatic'];
-const untested = BUILTINS.map(nameOf).filter((n) => !real.has(n) && !own.has(n) && !ELSEWHERE.includes(n));
+const untested = PUBLIC.map(nameOf).filter((n) => !real.has(n) && !own.has(n) && !ELSEWHERE.includes(n));
 if (untested.length) throw new Error(`No test runs ${untested.join(', ')}`);
 
 const features = FEATURES.map(([name, page, pattern]) => {
@@ -118,18 +143,13 @@ const features = FEATURES.map(([name, page, pattern]) => {
   return `| ${name} | ${n ? count(n, 'case') : 'docs only'} | [page](${new URL(page, DOCS)}) |`;
 });
 
-const functions = BUILTINS.filter((b) => !b.cls).map((b) => b.name).sort((a, b) => a.localeCompare(b));
-const classes = [...new Set(BUILTINS.flatMap((b) => b.cls ?? []))].sort((a, b) => a.localeCompare(b));
-const members = (cls: string, isReal: boolean): string => code(BUILTINS.filter((b) => b.cls === cls && real.has(nameOf(b)) === isReal).map((b) => b.name));
+const unknown = [...NO_SOURCE].filter((n) => !PUBLIC.some((b) => nameOf(b) === n) || real.has(n));
+if (unknown.length) throw new Error(`These names do not belong into NO_SOURCE: ${unknown.join(', ')}`);
+const functions = PUBLIC.filter((b) => !b.cls).map((b) => b.name).sort((a, b) => a.localeCompare(b));
+const classes = [...new Set(PUBLIC.filter((b) => !NO_SOURCE.has(nameOf(b))).flatMap((b) => b.cls ?? []))].sort((a, b) => a.localeCompare(b));
+const members = (cls: string, isReal: boolean): string => code(PUBLIC.filter((b) => b.cls === cls && !NO_SOURCE.has(nameOf(b)) && real.has(nameOf(b)) === isReal).map((b) => b.name));
 
-const refusals = NOT_SUPPORTED.map(([name, snippet]) => {
-  const { errors } = run(snippet);
-  const message = errors.map((e) => e.replace(/^\d+:\d+ /, '')).find((e) => /not supported yet/i.test(e));
-  if (!message) throw new Error(`"${snippet}" should not be supported, but the answer was: ${errors.join(' / ') || 'no error'}`);
-  return `| ${name} | \`${snippet}\` | ${message} |`;
-});
-
-const line = (title: string, r: typeof rows.free): string => `| ${title} | ${r.all} | ${r.pass} | ${r.open} | ${r.skip} | 0 |`;
+const line = (title: string, r: typeof rows.free): string => `| ${title} | ${r.all} | ${r.pass} | ${r.skip} | 0 |`;
 const text = `# Compatibility
 
 This file comes out of the test run (\`npm run compatibility\`). Please do not change it by hand.
@@ -138,14 +158,15 @@ The playground is not Microsoft's compiler, and nobody has compared it with a ru
 
 - **Checked against the real compiler**: [817 snippets](tests/conformance/conformance.txt) with the result that the real X++ compiler gave. They are part of [MXTXppInterpreter](https://github.com/milnet92/MXTXppInterpreter) by Oriol Ribes Amenós.
 - **Checked against the docs only**: a test of this project compares the result with [Microsoft's reference](${DOCS}xpp-language-reference). No snippet of the real compiler uses it.
+- **Without a source**: a test of this project runs it, but no source confirms the result.
 - **Not supported**: the playground stops with a message and the line. It does not guess.
 
 A function counts as checked when at least one snippet that uses it gives the right result. That does not cover every combination of values. [PROGRESS.md](PROGRESS.md#unverified) lists the points that no source answers.
 
 ## The snippets of the real compiler
 
-| Snippets | All | Same result | Need .NET, not supported | Left out, see below | Wrong result |
-| --- | --: | --: | --: | --: | --: |
+| Snippets | All | Same result | Left out, see below | Wrong result |
+| --- | --: | --: | --: | --: |
 ${line('Without Dynamics 365', rows.free)}
 ${line('With tables or classes of Dynamics 365', rows.tables)}
 
@@ -165,7 +186,7 @@ The parts with "docs only" cannot be in the snippets, because each snippet is th
 
 Checked against the real compiler: ${code(functions.filter((n) => real.has(n)))}
 
-Checked against the docs only: ${code(functions.filter((n) => !real.has(n)))}
+Checked against the docs only: ${code(functions.filter((n) => !real.has(n) && !NO_SOURCE.has(n)))}
 
 ## Classes of the system
 
@@ -174,6 +195,14 @@ Checked against the docs only: ${code(functions.filter((n) => !real.has(n)))}
 ${classes.map((cls) => `| ${cls} | ${members(cls, true)} | ${members(cls, false)} |`).join('\n')}
 
 A method that is not in this list gives an error. The practice tables have the names and the main fields of tables in F&O, but their rows and most of their methods are made up for this project.
+
+## Without a source
+
+Typical programs for F&O use these names, but no page of the reference describes them. Each one has a test here. Nobody has compared the result with F&O, so check it there.
+
+- Functions and methods: ${code([...NO_SOURCE])}
+- Classes, written in X++ for this project: ${code(ALL_SYSTEM_FILES.map((f) => f.name))}
+- Attributes: ${code(['DataEventHandler', 'PreHandlerFor', 'PostHandlerFor', 'SysOperationLabel', 'SysOperationHelpText', 'SysOperationDisplayOrder'])}
 
 ## Not supported
 
@@ -188,9 +217,9 @@ ${refusals.join('\n')}
 ${[...reasons].map(([reason, names]) => `- ${names.map((n) => `\`${n}\``).join(', ')}: ${reason}`).join('\n')}
 `;
 
-// The README repeats these three numbers.
+// The README repeats these two numbers.
 const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-for (const n of [passed.length, rows.free.open + rows.tables.open, rows.free.skip + rows.tables.skip]) {
+for (const n of [passed.length, rows.free.skip + rows.tables.skip]) {
   if (!readme.includes(`| ${n} |`)) throw new Error(`The table in README.md needs the number ${n}.`);
 }
 
@@ -201,5 +230,5 @@ if (process.argv.includes('check')) {
   } else console.log('COMPATIBILITY.md is up to date.');
 } else {
   writeFileSync(FILE, text);
-  console.log(`${passed.length} of ${cases.length} snippets give the same result. ${real.size} functions and methods are checked against the real compiler, ${BUILTINS.length - real.size} against the docs only.`);
+  console.log(`${passed.length} of ${cases.length} snippets give the same result. ${real.size} functions and methods are checked against the real compiler, ${PUBLIC.length - NO_SOURCE.size - real.size} against the docs only, ${NO_SOURCE.size} have no source.`);
 }

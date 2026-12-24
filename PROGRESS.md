@@ -8,14 +8,30 @@ Read this first in a new session. "Continue" means: go on with the first open st
 2. **Done: the whole language.** 221 of the 229 cases that need neither D365 nor .NET pass, the other 8 are in the skip list with a reason.
 3. **Done: classes**, system classes, SysTestCase. The six rule tests from D365FO-Vendor-Delivery-Management pass (`tests/rules.test.ts`).
 4. **Done: tables and data.** All 545 cases in scope pass, 37 more are in the skip list with a reason.
-5. **Next:** working versions, examples, .zip, README, COMPATIBILITY.md, CI. Look at the page in light, dark and at 375 px.
-6. Show everything. Only after a yes: public repo, push, GitHub Pages, check the live page.
+5. **Done: working versions, examples, .zip, README, COMPATIBILITY.md, CI.** The page was looked at in light, dark and at 375 px.
+6. **Done: better for beginners.** T-SQL, real folders, help in the editor, more system classes, a new design. See "State after step 6".
+7. **Done: the .NET part**, and a calmer red theme. See "State of step 7".
+8. **Done: published.** Repo https://github.com/faizalam70806/xforge, page https://faizalam70806.github.io/xforge/. Each push to main runs all tests and then updates the page.
+
+Ideas after that: breakpoints and stepping. Import and export of F&O XML.
+
+## State of step 7
+
+- Works: the types in `src/engine/clr/library/`, `using`, `byref`, `catch (e)`, CLRInterop, AifUtil. `clr/check.ts` checks, `clr/run.ts` runs.
+- Conformance: 732 pass, 85 skipped, 0 open, 0 wrong. Correction: earlier notes say that 235 snippets need .NET. It was 200. The other 35 compare the SQL text for the database server and are in the skip list now.
+- `tests/dotnet/` holds 588 pieces of code with the results of .NET 8. `node tests/dotnet/cases.ts --write` makes them again and needs the .NET SDK.
+- Help in the editor: `clr/help.ts` gives the suggestions, explanations and parameters of .NET. Members that the playground does not have are explained, but not suggested.
+- Examples 25 and 26 use .NET.
+- Looked at by hand in all three themes and at 375 px: running, Stop, versions after a reload, the Error List, a program that asks for input.
+- Unverified: the messages of .NET exceptions follow the .NET Framework from its documentation, not from a run.
 
 ## Commands
 
-- `npm run dev`: the page at http://localhost:5173/xpp-playground/
+- `npm run dev`: the page at http://localhost:5173/xforge/
 - `npm test`: all tests, in Node without a build
 - `npm run conformance`: counts and wrong results against the real compiler; add `-- open` for the gaps
+- `npm run compatibility`: runs all tests and writes COMPATIBILITY.md; add `-- check` to only compare, as CI does
+- `node tests/examples.test.ts --write`: writes the expected output of the examples again, after a wanted change
 - `npm run build`: type check and the page in `dist`
 
 ## State after step 2
@@ -44,6 +60,27 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - Records, Query, QueryRun, SysQuery, DictTable, DictField, RecordInsertList and RecordSortedList are in `library/records.ts` and `library/query.ts`.
 - Page: a table file has a grid for its fields and indexes, and the code editor for its methods. The Data panel shows up to 500 rows of a table and has a Reset with undo. After a run, the rows of the project are stored in IndexedDB (`src/store/rows.ts`). A stopped program keeps what it committed. Test runs store nothing.
 
+## State after step 5
+
+- Working versions (`src/store/versions.ts`): a run without an error keeps a version of each own file it used, with time and output, the last 20 per file. A run with the same text replaces the newest version. They can be opened, compared and restored.
+- .zip (`src/store/zip.ts`, `archive.ts`): files, folders and the changed rows of a project. The old versions are not in it.
+- `src/examples.ts`: the 20 examples. `tests/examples.txt` holds the expected output. The results with rows were calculated by hand from `practice/rows.ts`. A copy of each example is tested too.
+- `src/fixed.ts`: the examples and the practice tables are projects that nobody can change. They are not stored.
+- COMPATIBILITY.md is made by `tests/compatibility.ts`. It stops when a function has no test, or when a snippet without .NET is open. The numbers of functions that are checked stand at its top.
+- `.github/workflows/tests.yml` runs all tests on each push. It also fetches the public vendor project for the six rule tests.
+- The same workflow puts the page on GitHub Pages after a push to main, but only when all tests pass. The repo needs Pages with the source "GitHub Actions".
+
+## State after step 6
+
+- T-SQL (`src/engine/sql`): lexer, parser, `bind.ts` (names and types), `run.ts`, `stored.ts` (procedures and functions), `session.ts` (variables, transactions, errors). It works on the rows of the practice tables, the tables of the project and those that a script creates. `library/sql.ts` has the classes that X++ uses for it.
+- `tests/sql-compare.ts` makes random queries and compares the results with SQLite, which is part of Node. No SQL Server was used.
+- Folders on the computer: `store/folder.ts` compares three states (file, page, last time) and decides what to write, `folder-links.ts` keeps the handle of the folder in IndexedDB. When both sides changed, the page asks. Only Chrome and Edge can do this, others import a folder.
+- System classes written in X++ (`src/engine/system/files.ts`): RunBase, SysOperation, RandomGenerate, Stack and others. Events of tables, pre and post handlers are in `handlers.ts`.
+- Help in the editor: `insight.ts` says what stands at a place (hover, parameters, definition), `word-help.ts` explains the keywords, `habits.ts` knows words of other languages, `rename.ts` and `format.ts` change the code. A `Diagnostic` can have `fixes`, which the Error List shows as a button.
+- `rename.ts` compiles the result again and refuses it when it would break something.
+- Ctrl+P finds files, F1 finds commands (`ui/palette.ts`), Ctrl+Shift+B checks the whole project.
+- Look: three themes, white, dark and red. Until somebody chooses, the page is light or dark as the computer is. Dark has the colours of "Rimuru Tempest" and red those of "Rias: Crimson" from Doki Theme (MIT); comments, keywords and the accent are lighter than there, because every text needs a contrast of at least 4.5. The keys go down when they are pressed, Run stays down while a program runs. A phone gives a short tap on each key. Without motion when the computer asks for it. All colours are variables at the top of `style.css`; those of the code are in `monaco-editor.ts`.
+
 ## How it is built
 
 - `src/engine`: no UI code. `lexer` → `parser` (syntax tree in `ast`) → `checker` (names and types, writes into the tree) → `codegen` → `vm`. `engine.ts` is the way in, `complete.ts` makes the suggestions.
@@ -60,7 +97,7 @@ Read this first in a new session. "Continue" means: go on with the first open st
 
 - An unknown type, class or function is not called wrong. The message says that it may belong to Dynamics 365. This keeps "your code is wrong" apart from "the playground does not know this".
 - Run is stopped only by errors in the open file and in files it uses, not by a half-written file next to it.
-- Renaming a file also renames its class, because in F&O both always have the same name. Other files that use the class are not changed.
+- Renaming a file also renames its class, because in F&O both always have the same name. When other files use the class, the page offers to change them too.
 - Tests run with Node's own test runner and type stripping, so there is no test library. A method cannot be called `declare`, Node stumbles over it.
 - A real result beats the reference. `num2Date` is one example: the reference is wrong by one day (case pG87).
 - An error of the playground itself, such as "Not supported yet" or a limit, never reaches a catch. Otherwise a program could hide it and go on with a wrong result.
@@ -71,13 +108,21 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - A constructor that takes values is not inherited, and a constructor without super() is refused when the base class has one. The documentation does not say what the real compiler does.
 - curUserId gives Admin and sessionId gives 1. The company is dat, the snippets run in usmf as the real ones did.
 - Limits of the playground: 5,000 open calls, 16 million characters in one text, 10,000 messages in the Infolog.
-- Fonts: Atkinson Hyperlegible Next and Mono (OFL), because 0, O, 1, l and I must look different to somebody who learns to code.
+- The name is XFORGE++. The logo is an anvil, and the ++ flies off it as sparks. An address cannot hold a +, so the repo is `xforge`. The folder on the computer, the storage in the browser (`NAME` in `db.ts`, `KEY` in `view-state.ts`) keep the old name `xpp-playground`, so that nobody loses files.
+- Fonts: Inter for the page and Atkinson Hyperlegible Mono for the code (both OFL). In the code font 0, O, 1, l and I look different, which helps somebody who learns to code.
 - `dompurify` is raised to 3.5.2 in package.json, because npm audit reports the version that Monaco asks for.
-- Monaco 0.58 lost the colours of the open text at the first change of the theme. `setDark` in `monaco-editor.ts` works around it.
-
+- Monaco 0.58 lost the colours of the open text at the first change of the theme. `setTheme` in `monaco-editor.ts` works around it.
+- The page can be open in two browser tabs. Each one remembers its own open files (`view-state.ts`).
 - One database per project. The rows are stored by the name of the field, so a field can move or get a new neighbour without losing them.
 - Joined data sources of a Query need `fetchMode(QueryFetchMode::One2One)`. Without it, the real QueryRun gives the records in a different way, which no source shows exactly, so the playground stops with a message.
+- A `div` in a where calculates with decimals, as the case of the real compiler shows.
+- Examples run on fresh practice rows each time and store nothing, so that they always give the same result.
+- The code for .zip files is part of this project (140 lines), so there is no dependency for it. It uses the browser's own compression.
+- The storage in the browser has version 2 (`items`, `data`, `versions`). Files from version 1 stay.
 - Limits for tables: 100,000 rows in a table, 30 million rows looked at in one search.
+- "Did you mean" needs a close name, at most one wrong letter in four. Otherwise the message hides that a class belongs to Dynamics 365.
+- Methods on a text such as `.length()` are refused, with the X++ function in the message. The real compiler may allow some of them through .NET.
+- The width of the file list and the height of the results are limited by the stylesheet, so that a small window does not change what somebody has chosen.
 
 ## Unverified
 
@@ -97,17 +142,6 @@ No source answers these. The behaviour here is an assumption:
 - Changing a collection while an enumerator goes through it stops with "Not supported yet".
 - The time zone of the user is always UTC.
 - An array as a parameter is shared with the caller. For an assignment this is confirmed (case pH93).
-
-These stop with "Not supported yet" at run time, because the right result is unknown: the smallest int or int64 divided by -1, and a real that is too large for the int or int64 it goes into.
-
-## Known gaps
-
-- Not there yet from the reference: getPrefix, intvMax, intvName, intvNo and intvNorm, the correction flag of a real, systemDateSet, and all functions for tables, fields and classes by number.
-- datetime2Str has no text form, because the reference does not show one. strFmt and DateTimeUtil::toStr work.
-- Undo after a delete brings the files back, but not their open tabs. A reload ends the chance to undo.
-- On phones and tablets there is a plain text area: no colours, suggestions or underlines.
-- The Infolog names the place of a runtime error, not of each info line.
-- Drag and drop in the tree, moving an enum file, the coloured underline of a text in dark and two tabs at the same time were not tried by hand.
 - What the variable of a `while select` holds after the loop ends (here it is empty).
 - update_recordset, delete_from and insert_recordset outside of a transaction work here when the table has no method of its own for it.
 - Reals are stored with all their digits. A real database cuts them at the number of decimals of the field.
@@ -115,3 +149,31 @@ These stop with "Not supported yet" at run time, because the right result is unk
 - `data()` copies the fields of the system too. `fieldCnt` counts only the fields of the table file.
 - Two ranges of a Query on the same field: one of them must hold. Ranges on different fields: all of them.
 - The text of the warning that validateWrite gives, and the texts of all error messages.
+- The names of the enum CustVendorBlocked are from the docs, its numbers are not known.
+
+For the names in "Without a source" of COMPATIBILITY.md, nobody has compared anything. The main points:
+
+- setPrefix and getPrefix, infologData, str2Con, and how relations between the practice tables work in a Query.
+- RunBase and the SysOperation classes: the order of the calls, and what the dialog shows.
+- The order of data events, pre and post handlers, and that typeNew runs in front of the program.
+- The macro `#OCCRetryCount` with RetryNum 5.
+
+For T-SQL:
+
+- The exact texts of the errors. The numbers are those of the reference.
+- Numbers of RAND with a start value, and the names of constraints without a name.
+- Cursors see the rows as they were when they were opened.
+- A transaction that is still open at the end of a script is rolled back.
+- Reals of X++ are decimal(32,6). Enums are their numbers.
+- From X++: getInt and its sisters refuse columns of another type, NULL gives the empty value, and permissions are not checked.
+
+These stop with "Not supported yet" at run time, because the right result is unknown: the smallest int or int64 divided by -1, and a real that is too large for the int or int64 it goes into.
+
+## Known gaps
+
+- Not there yet: most types of .NET, files (TextIo, CommaTextIo), number sequences, the correction flag of a real, systemDateSet, numeralsToTxt, real2Int, Set.toString, Query.toString, DateTimeUtil::toFormattedStr, Common.caption, xUserInfo.
+- datetime2Str has no text form, because the reference does not show one. strFmt and DateTimeUtil::toStr work.
+- Undo after a delete brings the files back, but not their open tabs. A reload ends the chance to undo.
+- On phones and tablets there is a plain text area: no colours, suggestions or underlines.
+- The Infolog names the place of a runtime error, not of each info line.
+- Not tried by hand: the folder window and the question for permission of a real Chrome (a stand-in was used), dropping a folder on the page, drag and drop in the tree, and a real phone.
