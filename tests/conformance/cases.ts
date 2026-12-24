@@ -51,7 +51,7 @@ export function loadCases(): Case[] {
 
 const LIMIT = 5_000_000;
 
-const LABELS = 'The texts behind @SYS1 are in label files of Microsoft, which do not belong into this project. The engine says so.';
+const LABELS = 'The texts behind @SYS1 are in label files of Microsoft, which do not belong in this project. The engine says so.';
 
 const MAPS = 'CustVendTable is a table map of Microsoft. Table maps are not part of the playground, and the engine says so.';
 const INHERITED = 'DirPerson and its relatives are tables that extend another table. The playground has no table inheritance, and the engine says so.';
@@ -62,7 +62,7 @@ const ENTITY = 'CustCustomerGroupEntity is a data entity. The playground has no 
 export const SKIPPED: Record<string, string> = {
   pB03_usingDirective: 'Path is the .NET class System.IO.Path. The test only looks like X++ because its using line is not part of the snippet.',
   pF87_changeCompany: 'The first value is USMF only because the test session was opened with capital letters. All later ones are usmf.',
-  pG34_classConst: 'IfxAuditHelper is a class of Microsoft whose code does not belong into this project.',
+  pG34_classConst: 'IfxAuditHelper is a class of Microsoft whose code does not belong in this project.',
   pG35_globalPrefix: 'The case only shows that Global::strMax is not empty. Which text it gives is not known.',
   pG37_labels: LABELS,
   pH53_labelSingleQuote: LABELS,

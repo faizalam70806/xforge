@@ -1,0 +1,205 @@
+// npm run compatibility            runs all tests and writes COMPATIBILITY.md
+// npm run compatibility -- check   only looks whether the file is up to date. CI does this on every push.
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BUILTINS } from '../src/engine/builtins.ts';
+import { loadCases, runCase, usesDotNet, type Case } from './conformance/cases.ts';
+import { run } from './helpers.ts';
+import { nameOf, trackUse } from './used.ts';
+
+const FILE = new URL('../COMPATIBILITY.md', import.meta.url);
+const DOCS = 'https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/';
+
+/** A part of the language, its page in the reference, and how to find it in a snippet. */
+const FEATURES: [string, string, RegExp][] = [
+  ['Whole numbers that wrap at 32 and 64 bits, `div` and `mod`', 'xpp-operators', /\bdiv\b|\bmod\b|2147483647|int64/i],
+  ['`real` with 28 digits', 'xpp-data-primitive', /\breal\b/i],
+  ['`str`, also with a length', 'xpp-data-primitive', /\bstr\b/i],
+  ['`date`, `timeOfDay` and `utcdatetime`', 'xpp-data-primitive', /\bdate\b|\butcdatetime\b|timeOfDay|\d+\\\d+\\\d+/i],
+  ['`boolean`, `guid` and `anytype`', 'xpp-data-primitive', /\bboolean\b|\bguid\b|\banytype\b/i],
+  ['`var` and constants', 'xpp-variables-data-types', /\bvar\b|\bconst\b/i],
+  ['Enums', 'xpp-data-primitive', /\w::\w+/],
+  ['Arrays', 'xpp-data-collection', /\w\[\d*(, ?\d+)?\]/],
+  ['Containers', 'xpp-data-collection', /\bcontainer\b/i],
+  ['`&&` and `||` with the same precedence, left to right', 'xpp-operators', /&&[^;]*\|\||\|\|[^;]*&&/],
+  ['Shifts and operators for bits', 'xpp-operators', /<<|>>|[^&]&[^&]|[^|]\|[^|]|\^|~/],
+  ['`? :`', 'xpp-operators', /\?[^?;]*:[^:]/],
+  ['`like`', 'xpp-operators', /\blike\b/i],
+  ['`is` and `as`', 'xpp-operators', /\bis\b|\bas\b/],
+  ['`if`, `switch`, `while`, `do while` and `for`', 'xpp-language-reference', /\b(if|switch|while|for)\s*\(/],
+  ['`try`, `catch`, `finally`, `throw` and `retry`', 'xpp-exceptions', /\btry\b/],
+  ['Macros', 'xpp-macros', /^\s*#|#\w/m],
+  ['Functions inside of a function', 'xpp-classes-methods', /^\s*(void|int|str|real|boolean)\s+\w+\([^)]*\)\s*\{/m],
+  ['Default parameters and `prmIsDefault`', 'xpp-classes-methods', /prmIsDefault|\bopt\(/],
+  ['Classes, inheritance, `abstract` and `super`', 'xpp-inheritance', /^$/],
+  ['Interfaces', 'xpp-interfaces', /^$/],
+  ['Attributes', 'xpp-attribute-classes', /^$/],
+  ['Delegates and `eventhandler`', 'xpp-events', /\beventhandler\b/i],
+  ['Extension methods', '../extensibility/class-extensions', /^$/],
+  ['Chain of Command with `next`', '../extensibility/method-wrapping-coc', /^$/],
+  ['`select` and `while select`', 'xpp-data/xpp-select', /\bselect\b/i],
+  ['`join`, `outer join`, `exists join` and `notexists join`', 'xpp-data/xpp-select-statement', /\bjoin\b/i],
+  ['`order by`, `group by`, `sum`, `avg`, `count`, `minof` and `maxof`', 'xpp-data/xpp-select-statement', /\border by\b|\bgroup by\b|\b(sum|avg|count|minof|maxof)\s*\(/i],
+  ['`insert`, `update` and `delete`', 'xpp-data/xpp-insert', /\.(insert|update|delete|write)\(/i],
+  ['`insert_recordset`, `update_recordset` and `delete_from`', 'xpp-data/xpp-update', /insert_recordset|update_recordset|delete_from/i],
+  ['`ttsbegin`, `ttscommit` and `ttsabort`', 'xpp-data/xpp-transaction', /\bttsbegin\b/i],
+  ['`changecompany` and `crosscompany`', 'xpp-data/xpp-select-statement', /\bchangecompany\b|\bcrosscompany\b/i],
+];
+
+/** The playground must refuse each of these snippets. The reason goes into the file. */
+const NOT_SUPPORTED: [string, string][] = [
+  ['.NET types', 'System.Text.StringBuilder text;'],
+  ['Generic types of .NET', 'var list = new System.Collections.Generic.List<int>();'],
+  ['The statement `using`', 'using (var a = 1) { }'],
+  ['`breakpoint`', 'breakpoint;'],
+  ['Forms and reports', 'FormRun form;'],
+  ['Tables that extend another table', 'DirPerson person;'],
+  ['Data entities', 'CustCustomerGroupEntity entity;'],
+  ['Label files', 'info("@SYS1");'],
+  ['`validTimeState`', 'CustGroup g; select validtimestate(today()) g;'],
+  ['Full text search and SysDa', 'SysDaQueryObject query;'],
+  ['Batch jobs', 'BatchHeader header;'],
+  ['Number sequences', 'NumberSeq number;'],
+  ['Business logic of Microsoft', 'SalesFormLetter letter;'],
+];
+
+const root = new URL('..', import.meta.url).pathname;
+const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+const code = (names: string[]): string => (names.length ? names.map((n) => `\`${n}\``).join(', ') : 'none');
+
+/** Runs the other tests in a process of their own, and collects what they used. */
+function usedByOwnTests(): Set<string> {
+  const folder = mkdtempSync(join(tmpdir(), 'xpp-'));
+  const file = join(folder, 'used.txt');
+  const tests = readdirSync(join(root, 'tests')).filter((n) => n.endsWith('.test.ts') && n !== 'conformance.test.ts').map((n) => `tests/${n}`);
+  const result = spawnSync(process.execPath, ['--import', './tests/used.ts', '--test', ...tests], { cwd: root, encoding: 'utf8', env: { ...process.env, XPP_USED: file } });
+  const used = new Set(existsSync(file) ? readFileSync(file, 'utf8').split('\n') : []);
+  rmSync(folder, { recursive: true });
+  if (result.status !== 0) {
+    console.error(result.stdout);
+    throw new Error('Some tests fail, so there is nothing to write about.');
+  }
+  return used;
+}
+
+const own = usedByOwnTests();
+const used = trackUse();
+const real = new Set<string>();
+const passed: Case[] = [];
+const cases = loadCases();
+const rows = { free: { all: 0, pass: 0, open: 0, skip: 0 }, tables: { all: 0, pass: 0, open: 0, skip: 0 } };
+const reasons = new Map<string, string[]>();
+let refused = 0;
+for (const c of cases) {
+  used.clear();
+  const { status, detail } = runCase(c);
+  if (status === 'wrong') throw new Error(`${c.name} gives a wrong result: ${detail}`);
+  if (status === 'open' && !usesDotNet(c)) throw new Error(`${c.name} needs no .NET, but it is open: ${detail}`);
+  const row = c.d365 ? rows.tables : rows.free;
+  row.all++;
+  row[status]++;
+  if (status === 'skip') reasons.set(detail, [...(reasons.get(detail) ?? []), c.name]);
+  if (status !== 'pass') continue;
+  passed.push(c);
+  if (c.expected === undefined) refused++;
+  else for (const name of used) real.add(name);
+}
+
+/** The checker and the VM do these two without their function. The tests are in docs.test.ts. */
+const ELSEWHERE = ['literalStr', 'DictClass.callStatic'];
+const untested = BUILTINS.map(nameOf).filter((n) => !real.has(n) && !own.has(n) && !ELSEWHERE.includes(n));
+if (untested.length) throw new Error(`No test runs ${untested.join(', ')}`);
+
+const features = FEATURES.map(([name, page, pattern]) => {
+  const n = passed.filter((c) => pattern.test(c.source)).length;
+  return `| ${name} | ${n ? count(n, 'case') : 'docs only'} | [page](${new URL(page, DOCS)}) |`;
+});
+
+const functions = BUILTINS.filter((b) => !b.cls).map((b) => b.name).sort((a, b) => a.localeCompare(b));
+const classes = [...new Set(BUILTINS.flatMap((b) => b.cls ?? []))].sort((a, b) => a.localeCompare(b));
+const members = (cls: string, isReal: boolean): string => code(BUILTINS.filter((b) => b.cls === cls && real.has(nameOf(b)) === isReal).map((b) => b.name));
+
+const refusals = NOT_SUPPORTED.map(([name, snippet]) => {
+  const { errors } = run(snippet);
+  const message = errors.map((e) => e.replace(/^\d+:\d+ /, '')).find((e) => /not supported yet/i.test(e));
+  if (!message) throw new Error(`"${snippet}" should not be supported, but the answer was: ${errors.join(' / ') || 'no error'}`);
+  return `| ${name} | \`${snippet}\` | ${message} |`;
+});
+
+const line = (title: string, r: typeof rows.free): string => `| ${title} | ${r.all} | ${r.pass} | ${r.open} | ${r.skip} | 0 |`;
+const text = `# Compatibility
+
+This file comes out of the test run (\`npm run compatibility\`). Please do not change it by hand.
+
+The playground is not Microsoft's compiler, and nobody has compared it with a running Dynamics 365 F&O. What it has instead:
+
+- **Checked against the real compiler**: [817 snippets](tests/conformance/conformance.txt) with the result that the real X++ compiler gave. They are part of [MXTXppInterpreter](https://github.com/milnet92/MXTXppInterpreter) by Oriol Ribes Amenós.
+- **Checked against the docs only**: a test of this project compares the result with [Microsoft's reference](${DOCS}xpp-language-reference). No snippet of the real compiler uses it.
+- **Not supported**: the playground stops with a message and the line. It does not guess.
+
+A function counts as checked when at least one snippet that uses it gives the right result. That does not cover every combination of values. [PROGRESS.md](PROGRESS.md#unverified) lists the points that no source answers.
+
+## The snippets of the real compiler
+
+| Snippets | All | Same result | Need .NET, not supported | Left out, see below | Wrong result |
+| --- | --: | --: | --: | --: | --: |
+${line('Without Dynamics 365', rows.free)}
+${line('With tables or classes of Dynamics 365', rows.tables)}
+
+${refused} of the snippets with the same result are code that the real compiler refuses. The playground refuses it too.
+
+## Language
+
+The number says how many snippets with the same result use this part of the language.
+
+| Part | Real compiler | Reference |
+| --- | --- | --- |
+${features.join('\n')}
+
+The parts with "docs only" cannot be in the snippets, because each snippet is the inside of a method. The project has tests of its own for them.
+
+## Functions
+
+Checked against the real compiler: ${code(functions.filter((n) => real.has(n)))}
+
+Checked against the docs only: ${code(functions.filter((n) => !real.has(n)))}
+
+## Classes of the system
+
+| Class | Checked against the real compiler | Checked against the docs only |
+| --- | --- | --- |
+${classes.map((cls) => `| ${cls} | ${members(cls, true)} | ${members(cls, false)} |`).join('\n')}
+
+A method that is not in this list gives an error. The practice tables have the names and the main fields of tables in F&O, but their rows and most of their methods are made up for this project.
+
+## Not supported
+
+Some examples and what the playground says about them:
+
+| What | Code | Message |
+| --- | --- | --- |
+${refusals.join('\n')}
+
+## Snippets that are left out, and why
+
+${[...reasons].map(([reason, names]) => `- ${names.map((n) => `\`${n}\``).join(', ')}: ${reason}`).join('\n')}
+`;
+
+// The README repeats these three numbers.
+const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+for (const n of [passed.length, rows.free.open + rows.tables.open, rows.free.skip + rows.tables.skip]) {
+  if (!readme.includes(`| ${n} |`)) throw new Error(`The table in README.md needs the number ${n}.`);
+}
+
+if (process.argv.includes('check')) {
+  if (!existsSync(FILE) || readFileSync(FILE, 'utf8') !== text) {
+    console.error('COMPATIBILITY.md is out of date. Run "npm run compatibility" and commit the file.');
+    process.exitCode = 1;
+  } else console.log('COMPATIBILITY.md is up to date.');
+} else {
+  writeFileSync(FILE, text);
+  console.log(`${passed.length} of ${cases.length} snippets give the same result. ${real.size} functions and methods are checked against the real compiler, ${BUILTINS.length - real.size} against the docs only.`);
+}
