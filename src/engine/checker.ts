@@ -1,35 +1,22 @@
 // Checks names and types, and writes what it finds into the syntax tree for the code generator.
 
 import { BUILTINS, builtinIndex, memberIndex, SYSTEM_CLASSES, SYSTEM_OBJECTS, type Builtin } from './builtins.ts';
-import type { BinaryOp, CatchBlock, ClassDecl, Expr, FieldDecl, FileAst, MethodDecl, Stmt, TypeRef, Variable } from './ast.ts';
+import type { Attribute, BinaryOp, CatchBlock, ClassDecl, Expr, FileAst, MethodDecl, Stmt, TypeRef, Variable } from './ast.ts';
+import {
+  derivesFrom, EXTENDABLE, findAttribute, findField, findMethod, initializers, layout, nextMethod, originalMethod, systemMember, type ClassSymbol,
+  type FieldSymbol, type Found,
+} from './classes.ts';
+import { linkClasses, checkMembers } from './hierarchy.ts';
 import { findElement, SYSTEM_ENUMS, type EnumInfo } from './enums.ts';
+import { classId, enumId } from './ids.ts';
 import type { DiagnosticBag } from './source.ts';
 import {
-  ANYTYPE, aType, BOOLEAN, CONTAINER, DATE, ERROR, EXTENDED_TYPES, GUID, INT, INT64, isNumber, isWhole, NULL, REAL, sameType, STR,
-  typeName, UTCDATETIME, VOID, type Type,
+  ANYTYPE, aType, BOOLEAN, CONTAINER, DATE, ERROR, EXTENDED, EXTENDED_TYPES, GUID, INT, INT64, isNumber, isWhole, NULL, REAL, sameType, STR,
+  typeKey, typeName, UTCDATETIME, VOID, type Type,
 } from './types.ts';
 import { runtimeFunctionName } from './words.ts';
 
-export interface FieldSymbol {
-  name: string;
-  owner: string;
-  decl: FieldDecl;
-  type: Type;
-  isStatic: boolean;
-  isConst: boolean;
-  /** Position in the object, or in the static fields of the program. */
-  index: number;
-}
-
-export interface ClassSymbol {
-  name: string;
-  file: string;
-  decl: ClassDecl;
-  /** Position in the class table of the program. */
-  index: number;
-  methods: Map<string, MethodDecl>;
-  fields: Map<string, FieldSymbol>;
-}
+export type { ClassSymbol, FieldSymbol } from './classes.ts';
 
 /** A variable and the part of the text where it can be used. The editor suggests from this. */
 export interface LocalInfo {
@@ -64,6 +51,12 @@ export interface ProjectSymbols {
   statics: FieldSymbol[];
   /** All methods. The position is the number the VM calls them by. */
   methods: MethodEntry[];
+  /** Static methods that work like methods of their first parameter, by name (reference, original static extension syntax). */
+  staticExtensions: Map<string, Found[]>;
+  /** Methods that calculate the start values of static variables. They run before the program. */
+  staticInits: MethodDecl[];
+  /** Extensions of classes of the system, by the name of that class in lower case. */
+  systemExtensions: Map<string, ClassSymbol[]>;
 }
 
 export function checkProject(units: FileUnit[]): ProjectSymbols {
@@ -73,6 +66,9 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
     enums: new Map(SYSTEM_ENUMS.map((e) => [e.name.toLowerCase(), e])),
     statics: [],
     methods: [],
+    staticExtensions: new Map(),
+    staticInits: [],
+    systemExtensions: new Map(),
   };
   const taken = (key: string, unit: FileUnit): string | undefined => {
     const file = symbols.classes.get(key)?.file ?? symbols.enums.get(key)?.file;
@@ -106,13 +102,18 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
           methods.set(name, method);
         }
       }
-      symbols.classes.set(key, { name: decl.name, file: unit.id, decl, index: symbols.classes.size, methods, fields: new Map() });
+      symbols.classes.set(key, {
+        name: decl.name, file: unit.id, decl, index: symbols.classes.size, methods, fields: new Map(), system: 'Object', interfaces: [], extensions: [], size: 0, starters: [],
+      });
     }
   }
 
   // Signatures first: a method can call one that comes later or is in another file.
+  linkClasses(symbols);
   const checkers = units.map((unit) => new FileChecker(unit, symbols));
   for (const checker of checkers) checker.signatures();
+  layout(symbols.classes.values());
+  checkMembers(symbols);
   for (const checker of checkers) checker.bodies();
   return symbols;
 }
@@ -186,6 +187,24 @@ function isConstant(e: Expr): boolean {
   }
 }
 
+/** A value without a calculation. Everything else runs with the program. */
+function isLiteral(e: Expr): boolean {
+  if (e.k === 'unary' || e.k === 'binary') return e.k === 'unary' ? isLiteral(e.x) : isLiteral(e.left) && isLiteral(e.right);
+  return ['int', 'int64', 'real', 'str', 'bool', 'date', 'datetime', 'name', 'staticMember', 'null'].includes(e.k);
+}
+
+/** Inside of an extension, this is an object of the class that it extends. */
+export function thisType(cls: ClassSymbol): Type {
+  return { k: 'class', name: cls.target?.name ?? cls.systemTarget ?? cls.name };
+}
+
+export function sameParameters(a: MethodDecl, b: MethodDecl): boolean {
+  const [x, y] = [a.info!.params, b.info!.params];
+  return x.length === y.length && x.every((t, i) => sameType(t, y[i]) || t.k === 'error' || y[i].k === 'error');
+}
+
+export const delegateKey = (name: string): string => `delegate ${name.toLowerCase()}`;
+
 class FileChecker {
   private readonly unit: FileUnit;
   private readonly bag: DiagnosticBag;
@@ -197,6 +216,8 @@ class FileChecker {
   private cls: ClassSymbol | undefined;
   private scopes: Scope[] = [];
   private context = newContext();
+  /** The constructors in which super() was found. */
+  private readonly callsSuper = new Set<MethodDecl>();
 
   constructor(unit: FileUnit, symbols: ProjectSymbols) {
     this.unit = unit;
@@ -213,13 +234,16 @@ class FileChecker {
     for (const decl of this.unit.ast.classes) {
       const symbol = this.symbolOf(decl);
       if (symbol) this.fields(symbol);
-      for (const method of decl.methods) this.signature(method, decl);
+      for (const method of decl.methods) {
+        this.signature(method, symbol, decl);
+        if (method.isDelegate && symbol) this.delegate(symbol, method);
+      }
+      if (symbol) this.startMethods(symbol);
     }
     if (this.unit.ast.loose) this.signature(this.unit.ast.loose);
   }
 
   private fields(cls: ClassSymbol): void {
-    let position = 0;
     for (const decl of cls.decl.fields) {
       const { variable, modifiers } = decl;
       const isConst = modifiers.includes('const');
@@ -230,16 +254,18 @@ class FileChecker {
       }
       const type = this.variableType(this.resolve(decl.type), variable);
       variable.type = type;
+      if (cls.base && findField(cls.base, variable.name)) {
+        this.bag.unsupported(`a second variable ${variable.name} in a class whose base class has one`, variable.start, variable.end);
+      }
       const field: FieldSymbol = {
-        name: variable.name, owner: cls.name, decl, type, isStatic, isConst, index: isStatic ? this.symbols.statics.length : position,
+        name: variable.name, owner: cls, decl, type, isStatic, isConst, index: isStatic ? this.symbols.statics.length : -1,
       };
       if (isStatic) this.symbols.statics.push(field);
-      else position++;
       cls.fields.set(variable.name.toLowerCase(), field);
     }
   }
 
-  private signature(method: MethodDecl, owner?: ClassDecl): void {
+  private signature(method: MethodDecl, cls?: ClassSymbol, owner?: ClassDecl): void {
     const returns = method.returns.name.toLowerCase() === 'void' ? VOID : this.resolve(method.returns);
     const self = owner && !method.modifiers.includes('static') ? 1 : 0;
     method.info = {
@@ -247,16 +273,55 @@ class FileChecker {
       returns,
       params: method.params.map((p) => (p.isArray ? { k: 'array', of: this.resolve(p.type) } : this.resolve(p.type))),
       self,
-      slots: self ? [{ name: 'this', type: { k: 'class', name: owner!.name } }] : [],
+      slots: self ? [{ name: 'this', type: cls ? thisType(cls) : ERROR }] : [],
     };
     this.symbols.methods.push({ method, unit: this.unit, owner });
+  }
+
+  /** A delegate keeps its subscribers in a variable of its own, whose name nobody can write. */
+  private delegate(cls: ClassSymbol, method: MethodDecl): void {
+    const isStatic = method.info!.self === 0;
+    const { start, end } = method;
+    const variable: Variable = { name: method.name, isArray: false, type: ANYTYPE, start, end };
+    const field: FieldSymbol = {
+      name: method.name, owner: cls, decl: { modifiers: method.modifiers, attributes: [], type: method.returns, variable, start, end }, type: ANYTYPE,
+      isStatic, isConst: false, index: isStatic ? this.symbols.statics.length : -1,
+    };
+    if (isStatic) this.symbols.statics.push(field);
+    cls.fields.set(delegateKey(method.name), field);
+    method.params.forEach((p, i) => this.slotOf(method, p.name, method.info!.params[i]));
+    method.info!.handlers ??= [];
+    method.info!.subscribers = field as { index: number; isStatic: boolean };
+  }
+
+  /** The start values that only a running program can calculate, such as new List(Types::String). */
+  private startMethods(cls: ClassSymbol): void {
+    for (const isStatic of [false, true]) {
+      const fields = [...cls.fields.values()].filter((f) => f.isStatic === isStatic && !f.isConst && f.decl.variable.init && !isLiteral(f.decl.variable.init));
+      if (!fields.length) continue;
+      const { start } = fields[0].decl;
+      const { end } = fields.at(-1)!.decl;
+      const method: MethodDecl = {
+        name: 'start values', nameStart: start, nameEnd: end, modifiers: isStatic ? ['static'] : [], attributes: [],
+        returns: { name: 'void', start, end }, params: [], start, end,
+        body: fields.map(({ decl: { variable: v } }) => {
+          const init = v.init!;
+          v.init = undefined;
+          return { k: 'assign', op: '=', target: { k: 'name', name: v.name, start: v.start, end: v.end }, value: init, start: v.start, end: init.end };
+        }),
+      };
+      this.signature(method, cls, cls.decl);
+      if (isStatic) this.symbols.staticInits.push(method);
+      else cls.init = method;
+      cls.starters.push(method);
+    }
   }
 
   bodies(): void {
     for (const decl of this.unit.ast.classes) {
       this.cls = this.symbolOf(decl);
       this.fieldValues(decl);
-      for (const method of decl.methods) this.body(method);
+      for (const method of [...decl.methods, ...(this.cls?.starters ?? [])]) if (!method.isDelegate) this.body(method);
     }
     this.cls = undefined;
     if (this.unit.ast.loose) this.body(this.unit.ast.loose);
@@ -277,9 +342,9 @@ class FileChecker {
         continue;
       }
       v.init = this.assignable(this.value(v.init), v.type ?? ERROR, `The variable ${v.name} is`);
-      if (v.init.type!.k !== 'error' && !isConstant(v.init)) {
+      if (v.init.type!.k !== 'error' && v.init.type!.k !== 'null' && !isConstant(v.init)) {
         if (isConst) this.bag.add('type', `The value of the const ${v.name} must be known before the program runs.`, v.init.start, v.init.end);
-        else this.bag.unsupported('a start value that is not a plain value for a variable of a class', v.init.start, v.init.end);
+        else this.bag.unsupported('a start value that uses another variable', v.init.start, v.init.end);
       }
     }
   }
@@ -303,6 +368,9 @@ class FileChecker {
     this.scopes.pop();
     this.method = before.method;
     this.context = before.context;
+    if (!info.isLocal && method.name.toLowerCase() === 'new' && this.cls?.base && !this.callsSuper.has(method)) {
+      if (findMethod(this.cls.base, 'new')) this.bag.unsupported('a constructor that does not call super(), although the base class has a constructor', method.nameStart, method.nameEnd);
+    }
   }
 
   private refuse(feature: string, e: Expr): Expr {
@@ -395,7 +463,11 @@ class FileChecker {
   }
 
   private slot(name: string, type: Type): number {
-    const { slots } = this.method.info!;
+    return this.slotOf(this.method, name, type);
+  }
+
+  private slotOf(method: MethodDecl, name: string, type: Type): number {
+    const { slots } = method.info!;
     slots.push({ name, type });
     return slots.length - 1;
   }
@@ -638,6 +710,7 @@ class FileChecker {
   }
 
   private assignment(s: Extract<Stmt, { k: 'assign' }>): void {
+    if (s.value.k === 'handler') return this.subscribe(s, s.value);
     s.target = this.target(s.target);
     const type = s.target.type!;
     s.value = this.value(s.value);
@@ -716,6 +789,7 @@ class FileChecker {
     if (type.k === 'anytype') return from.k === 'null' || (from.k === 'enum' && !from.name) ? refuse() : this.convert(x, type);
     if (from.k === 'anytype') return this.convert(x, type);
     if (from.k === 'null' && type.k === 'class') return x;
+    if (from.k === 'class' && type.k === 'class') return this.castTo(x, from.name, type.name, what);
     if (from.k === 'enum' && type.k === 'enum') return from.name === '' || type.name === '' ? this.convert(x, type) : refuse();
     if (isNumber(from) && (isNumber(type) || type.k === 'boolean' || type.k === 'enum')) return this.convert(x, type);
     if (from.k === 'enum' && (isNumber(type) || type.k === 'boolean')) return this.convert(x, type);
@@ -733,6 +807,31 @@ class FileChecker {
       return x;
     }
     return refuse();
+  }
+
+  /** The symbol of a class of the project. */
+  private classOf(name: string): ClassSymbol | undefined {
+    return this.symbols.classes.get(name.toLowerCase());
+  }
+
+  /** Is each object of the class "name" also one of "other"? */
+  private isKind(name: string, other: string): boolean {
+    if (other.toLowerCase() === 'object' || name.toLowerCase() === other.toLowerCase()) return true;
+    const [cls, above] = [this.classOf(name), this.classOf(other)];
+    if (!cls) return false;
+    return above ? derivesFrom(cls, above) : cls.system.toLowerCase() === other.toLowerCase();
+  }
+
+  private castTo(x: Expr, from: string, to: string, what: string): Expr {
+    if (this.isKind(from, to)) return x;
+    const type: Type = { k: 'class', name: to };
+    // The reference: this compiles when one class comes from the other one, and the program checks the object.
+    if (this.isKind(to, from)) return { k: 'asA', x, key: typeKey(type), strict: true, type, start: x.start, end: x.end };
+    if (this.classOf(from)?.decl.isInterface || this.classOf(to)?.decl.isInterface) {
+      return this.refuse(`${aType({ k: 'class', name: from })} as the value of ${aType(type)}. Use as`, { ...x });
+    }
+    this.bag.add('type', `${what} ${aType(type)}, but this value is ${aType({ k: 'class', name: from })}.`, x.start, x.end);
+    return x;
   }
 
   private condition(e: Expr): Expr {
@@ -783,6 +882,7 @@ class FileChecker {
       if (counts(a) && counts(b) && !(a.k === 'enum' && b.k === 'enum')) {
         return a.k === 'real' || b.k === 'real' ? REAL : a.k === 'int64' || b.k === 'int64' ? INT64 : INT;
       }
+      if (equality && a.k === 'class' && b.k === 'class' && (this.isKind(a.name, b.name) || this.isKind(b.name, a.name))) return a;
       if (equality && ((a.k === 'class' && b.k === 'null') || (a.k === 'null' && b.k === 'class'))) return a.k === 'class' ? a : b;
       if ((a.k === 'str' && counts(b)) || (b.k === 'str' && counts(a))) {
         this.bag.add('type', `This compares ${aType(a)} with ${aType(b)}. That does not work.`, at.start, at.end);
@@ -827,6 +927,7 @@ class FileChecker {
       case 'unary':
         return this.unary(e);
       case 'binary':
+        if (e.op === 'is' || e.op === 'as') return this.kindTest(e);
         e.left = this.value(e.left);
         e.right = this.value(e.right);
         return this.binary(e);
@@ -864,6 +965,12 @@ class FileChecker {
         return this.methodCall(e);
       case 'new':
         return this.new(e);
+      case 'super':
+        return this.super(e);
+      case 'next':
+        return this.next(e);
+      case 'handler':
+        return this.refuse('eventhandler outside of += and -=', e);
       default:
         // Something the checker made itself.
         return e;
@@ -875,7 +982,7 @@ class FileChecker {
       this.bag.add('name', 'this belongs inside a method of a class that is not static.', start, end);
       return { k: 'null', type: ERROR, start, end };
     }
-    const type: Type = { k: 'class', name: this.cls.name };
+    const type = thisType(this.cls);
     return { k: 'name', name: 'this', slot: 0, outer: this.host !== this.method, constant: true, type, start, end };
   }
 
@@ -889,8 +996,10 @@ class FileChecker {
       return e;
     }
     const key = e.name.toLowerCase();
-    const field = this.cls?.fields.get(key);
+    const field = this.ownField(key);
     if (field) {
+      if (field.owner !== this.cls) this.access(field.decl.modifiers, field.owner, field.name, e.start, e.end);
+      this.obsolete(field.decl.attributes, field.name, e);
       if (field.isStatic) return this.staticField(field, e.start, e.end);
       if (this.host?.info!.self) return { k: 'field', x: this.self(e.start, e.end), index: field.index, type: field.type, start: e.start, end: e.end };
       this.bag.add('name', `${field.name} belongs to an object of ${this.cls!.name}, but this method is static.`, e.start, e.end);
@@ -902,6 +1011,22 @@ class FileChecker {
     e.type = ERROR;
     this.bag.add('name', `There is no variable ${e.name} here. Declare it first, such as int ${e.name};`, e.start, e.end);
     return e;
+  }
+
+  /** A variable of this class, of its base classes, or of the class that it extends. */
+  private ownField(key: string): FieldSymbol | undefined {
+    const { cls } = this;
+    if (!cls) return undefined;
+    return cls.fields.get(key) ?? findField(cls.target ?? cls, key);
+  }
+
+  /** [SysObsolete('...', true)]: using it is an error (reference, attribute classes). */
+  private obsolete(attributes: Attribute[], name: string, at: { start: number; end: number }): void {
+    const found = findAttribute(attributes, 'SysObsolete');
+    const [text, isError] = found?.args ?? [];
+    if (isError?.k === 'bool' && isError.value) {
+      this.bag.add('name', `${name} is obsolete, so it cannot be used.${text?.k === 'str' && text.value ? ` ${text.value}` : ''}`, at.start, at.end);
+    }
   }
 
   private staticField(field: FieldSymbol, start: number, end: number): Expr {
@@ -924,9 +1049,12 @@ class FileChecker {
     const cls = this.symbols.classes.get(key);
     if (cls) {
       this.unit.uses.add(cls.file);
-      const field = cls.fields.get(e.name.toLowerCase());
+      const field = findField(cls, e.name);
       if (field?.isStatic) {
-        this.access(field.decl.modifiers, cls, field.name, e.nameStart, e.end);
+        if (field.owner !== cls && field.owner.target !== cls) {
+          return this.refuse(`${cls.name}::${field.name}, which belongs to ${field.owner.name}. Write ${field.owner.name}::${field.name}`, e);
+        }
+        this.access(field.decl.modifiers, field.owner, field.name, e.nameStart, e.end);
         return this.staticField(field, e.start, e.end);
       }
       const problem = field ? `${cls.name}.${field.name} is not static, so it needs an object.` : `The class ${cls.name} has no static variable ${e.name}.`;
@@ -937,10 +1065,17 @@ class FileChecker {
     return e;
   }
 
-  /** Private members belong to their class. Without inheritance, so do protected ones. */
-  private access(modifiers: string[], cls: ClassSymbol, name: string, start: number, end: number): void {
-    const word = modifiers.find((m) => m === 'private' || m === 'protected');
-    if (word && this.cls !== cls) this.bag.add('name', `${cls.name}.${name} is ${word}, so only ${cls.name} can use it.`, start, end);
+  /**
+   * Private members belong to their class. Protected ones also work in classes that extend it.
+   * internal means the model, which is the whole project here.
+   */
+  private access(modifiers: string[], owner: ClassSymbol, name: string, start: number, end: number): void {
+    const word = modifiers.includes('internal') ? undefined : modifiers.find((m) => m === 'private' || m === 'protected');
+    if (!word || this.cls === owner) return;
+    const inside = this.cls?.target ?? this.cls;
+    if (word === 'protected' && inside && derivesFrom(inside, owner.target ?? owner)) return;
+    const who = word === 'private' ? `only ${owner.name}` : `only ${owner.name} and the classes that extend it`;
+    this.bag.add('name', `${owner.name}.${name} is ${word}, so ${who} can use it.`, start, end);
   }
 
   private member(e: Extract<Expr, { k: 'member' }>): Expr {
@@ -957,7 +1092,7 @@ class FileChecker {
       this.unknown(`variable ${e.name} of ${type.name}`, e.nameStart, e.end);
       return e;
     }
-    const field = cls.fields.get(e.name.toLowerCase());
+    const field = this.cls && (this.cls === cls || this.cls.target === cls) ? this.ownField(e.name.toLowerCase()) : findField(cls, e.name);
     if (!field || field.isStatic) {
       const problem = field ? `${field.name} is static. Write ${cls.name}::${field.name}.` : `The class ${cls.name} has no variable ${e.name}.`;
       this.bag.add('name', problem, e.nameStart, e.end);
@@ -965,7 +1100,8 @@ class FileChecker {
     }
     // Without a modifier, a variable of a class is protected (reference, classes).
     const { modifiers } = field.decl;
-    this.access(modifiers.includes('public') ? modifiers : [...modifiers, 'protected'], cls, field.name, e.nameStart, e.end);
+    this.access(modifiers.includes('public') ? modifiers : [...modifiers, 'protected'], field.owner, field.name, e.nameStart, e.end);
+    this.obsolete(field.decl.attributes, field.name, { start: e.nameStart, end: e.end });
     return { k: 'field', x: e.x, index: field.index, type: field.type, start: e.start, end: e.end };
   }
 
@@ -985,6 +1121,8 @@ class FileChecker {
       e.type = STR;
     } else if (sameType(a, b) && a.k !== 'array') {
       e.type = a;
+    } else if (a.k === 'class' && b.k === 'class' && (this.isKind(a.name, b.name) || this.isKind(b.name, a.name))) {
+      e.type = this.isKind(a.name, b.name) ? b : a;
     } else if (a.k === 'class' && b.k === 'null') {
       e.type = a;
     } else if (a.k === 'null' && b.k === 'class') {
@@ -1013,6 +1151,30 @@ class FileChecker {
     return e;
   }
 
+  /** object is Name, object as Name */
+  private kindTest(e: Extract<Expr, { k: 'binary' }>): Expr {
+    const { start, end, right, op } = e;
+    const x = this.value(e.left);
+    e.type = ERROR;
+    if (right.k !== 'name') {
+      this.bag.add('syntax', `The name of a class belongs behind ${op}.`, right.start, right.end);
+      return e;
+    }
+    const type = this.resolve({ name: right.name, start: right.start, end: right.end });
+    if (type.k === 'error' || x.type!.k === 'error') return e;
+    if (type.k !== 'class') {
+      this.bag.add('type', `${op} needs the name of a class, but ${right.name} is ${aType(type)}.`, right.start, right.end);
+      return e;
+    }
+    if (x.type!.k !== 'class') return this.refuse(`${op} with ${aType(x.type!)}`, e);
+    const [a, b] = [this.classOf(x.type!.name), this.classOf(type.name)];
+    if (!this.isKind(x.type!.name, type.name) && !this.isKind(type.name, x.type!.name) && !a?.decl.isInterface && !b?.decl.isInterface) {
+      return this.refuse(`${op} between ${typeName(x.type!)} and ${type.name}, which have nothing to do with each other`, e);
+    }
+    const key = typeKey(type);
+    return op === 'is' ? { k: 'isA', x, key, type: BOOLEAN, start, end } : { k: 'asA', x, key, type, start, end };
+  }
+
   /** The operands are checked already. */
   private binary(e: Extract<Expr, { k: 'binary' }>): Expr {
     const { op } = e;
@@ -1025,7 +1187,6 @@ class FileChecker {
       e.type = BOOLEAN;
       return e;
     }
-    if (op === 'as' || op === 'is') return this.refuse(op, e);
     e.type = ERROR;
     if (a.k === 'error' || b.k === 'error') {
       if (ORDER.has(op) || EQUALITY.has(op) || op === 'like') e.type = BOOLEAN;
@@ -1118,7 +1279,14 @@ class FileChecker {
     if (index !== undefined) return this.builtin(index, e.args, e);
     e.type = ERROR;
     const known = runtimeFunctionName(e.name);
-    const method = this.cls?.methods.get(e.name.toLowerCase());
+    const owner = this.symbols.systemExtensions.get('global')?.find((c) => c.methods.get(e.name.toLowerCase())?.info!.self === 0);
+    if (owner) {
+      const global = owner.methods.get(e.name.toLowerCase())!;
+      this.use(owner);
+      const args = this.passed(global, global.name, e);
+      return args ? { k: 'invoke', method: global, args, type: global.info!.returns, start: e.start, end: e.end } : e;
+    }
+    const method = this.cls && (this.cls.methods.get(e.name.toLowerCase()) ?? findMethod(this.cls.target ?? this.cls, e.name)?.method);
     if (known) this.bag.unsupported(`the function ${known}`, e.start, e.nameEnd);
     else if (method) {
       const how = method.info!.self ? `this.${method.name}(...) to call this method` : `${this.cls!.name}::${method.name}(...) to call this static method`;
@@ -1175,6 +1343,11 @@ class FileChecker {
         if (word === 'enumstr') return text(info.name);
         return { k: 'int', value: info.elements.length, type: INT, start, end };
       }
+      case 'extendedtypestr': {
+        const known = first?.k === 'name' && e.args.length === 1 ? EXTENDED.find((t) => t.name.toLowerCase() === first.name.toLowerCase()) : undefined;
+        if (known) return text(known.name);
+        return first?.k === 'name' ? (this.unknown(`extended data type ${first.name}`, first.start, first.end), { ...e, type: ERROR }) : wrong('the name of an extended data type');
+      }
       case 'symbol2enum': {
         // The number of an enum is known only in a real environment, so it works only as part of this call.
         const [id, symbol] = e.args;
@@ -1185,18 +1358,46 @@ class FileChecker {
         const sample: Expr = { k: 'int', value: info.elements[0]?.value ?? 0, type: { k: 'enum', name: info.name }, start, end };
         return this.builtin(builtinIndex('symbol2Enum')!, [sample, this.value(symbol)], e);
       }
-      case 'classstr': {
-        const cls = first?.k === 'name' && e.args.length === 1 ? this.symbols.classes.get(first.name.toLowerCase()) : undefined;
-        if (!cls) return first?.k === 'name' ? (this.unknown(`class ${first.name}`, first.start, first.end), { ...e, type: ERROR }) : wrong('the name of a class');
-        this.unit.uses.add(cls.file);
-        return text(cls.name);
+      case 'classstr':
+      case 'classnum': {
+        const name = first?.k === 'name' && e.args.length === 1 ? (this.classOf(first.name)?.name ?? SYSTEM_CLASSES.get(first.name.toLowerCase())) : undefined;
+        if (!name) return first?.k === 'name' ? (this.unknown(`class ${first.name}`, first.start, first.end), { ...e, type: ERROR }) : wrong('the name of a class');
+        const cls = this.classOf(name);
+        if (cls) this.use(cls);
+        return word === 'classstr' ? text(name) : { k: 'int', value: classId(name, this.symbols.classes), type: INT, start, end };
+      }
+      case 'methodstr':
+      case 'staticmethodstr':
+      case 'delegatestr': {
+        const [, member] = e.args;
+        if (first?.k !== 'name' || member?.k !== 'name' || e.args.length !== 2) return wrong('the names of a class and a method');
+        const cls = this.classOf(first.name);
+        const isStatic = word === 'staticmethodstr';
+        const method = cls && originalMethod(cls, member.name)?.method;
+        const index = systemMember(cls?.system ?? first.name, member.name);
+        if (cls) this.use(cls);
+        if (!cls && !SYSTEM_CLASSES.has(first.name.toLowerCase())) return (this.unknown(`class ${first.name}`, first.start, first.end), { ...e, type: ERROR });
+        const fits = word === 'delegatestr' ? method?.isDelegate : method ? method.info!.self === (isStatic ? 0 : 1) : index !== undefined && (BUILTINS[index].instance ?? false) !== isStatic;
+        if (fits) return text(member.name);
+        if (!cls) return (this.unknown(`method ${first.name}.${member.name}`, member.start, member.end), { ...e, type: ERROR });
+        return wrong(`a ${isStatic ? 'static method' : word === 'delegatestr' ? 'delegate' : 'method'} of ${cls.name}, but there is no ${member.name}`);
       }
       case 'varstr': {
         if (first?.k !== 'name' || e.args.length !== 1) return wrong('the name of a variable');
         const checked = this.value(first);
         return checked.type!.k === 'error' ? { ...e, type: ERROR } : text(first.name);
       }
+      case 'enumnum': {
+        const info = first?.k === 'name' && e.args.length === 1 ? this.symbols.enums.get(first.name.toLowerCase()) : undefined;
+        if (!info) return first?.k === 'name' ? (this.unknown(`enum ${first.name}`, first.start, first.end), { ...e, type: ERROR }) : wrong('the name of an enum');
+        if (info.file) this.unit.uses.add(info.file);
+        return { k: 'int', value: enumId(info.name, this.symbols.enums), type: INT, start, end };
+      }
       case 'identifierstr':
+      case 'literalstr':
+      case 'formstr':
+      case 'menuitemdisplaystr':
+        if (word === 'literalstr' && first?.k === 'str') return text(first.value);
         return first?.k === 'name' && e.args.length === 1 ? text(first.name) : wrong('a name');
       case 'funcname':
         if (e.args.length) return undefined;
@@ -1276,53 +1477,121 @@ class FileChecker {
       } else this.unknown(`method ${system}::${e.name}`, e.nameStart, e.nameEnd);
       return e;
     }
-    this.unit.uses.add(cls.file);
-    const method = cls.methods.get(e.name.toLowerCase());
-    if (!method || method.info!.self) {
-      const problem = method ? `${cls.name}.${method.name} is not static, so it needs an object.` : `The class ${cls.name} has no static method ${e.name}.`;
+    this.use(cls);
+    const found = this.findStatic(cls, e.name);
+    if (!found) {
+      const other = findMethod(cls, e.name);
+      if (other && !other.method.info!.self) {
+        return this.refuse(`${cls.name}::${other.method.name}, which belongs to ${other.owner.name}. Write ${other.owner.name}::${other.method.name}`, e);
+      }
+      const problem = other ? `${cls.name}.${other.method.name} is not static, so it needs an object.` : `The class ${cls.name} has no static method ${e.name}.`;
       this.bag.add('name', problem, e.nameStart, e.nameEnd);
       return e;
     }
-    this.access(method.modifiers, cls, method.name, e.nameStart, e.nameEnd);
+    const { method, original } = found;
+    this.access(original.method.modifiers, original.owner, method.name, e.nameStart, e.nameEnd);
+    this.obsolete(original.method.attributes, method.name, { start: e.nameStart, end: e.nameEnd });
     e.type = method.info!.returns;
-    const args = this.passed(method, `${cls.name}::${method.name}`, e);
+    const args = this.passed(original.method, `${cls.name}::${method.name}`, e);
     return args ? { k: 'invoke', method, args, type: e.type, start: e.start, end: e.end } : e;
+  }
+
+  /** The files of a class and of everything that belongs to it have to run together. */
+  private use(cls: ClassSymbol): void {
+    this.unit.uses.add(cls.file);
+  }
+
+  /** A static method of this class or of an extension of it. "original" is the one behind all wrappers. */
+  private findStatic(cls: ClassSymbol, name: string): { method: MethodDecl; original: Found } | undefined {
+    const key = name.toLowerCase();
+    const inside = this.cls?.target === cls && this.cls.methods.get(key);
+    if (inside && inside.info!.self === 0 && inside.modifiers.includes('private')) return { method: inside, original: { method: inside, owner: this.cls! } };
+    const method = [...cls.extensions, cls].map((c) => c.methods.get(key)).find((m) => m?.info!.self === 0);
+    const original = originalMethod(cls, name);
+    return method && original && (original.owner === cls || cls.extensions.includes(original.owner)) ? { method, original } : undefined;
   }
 
   private methodCall(e: Extract<Expr, { k: 'methodCall' }>): Expr {
     e.x = this.value(e.x);
     e.args = e.args.map((a) => this.value(a));
     const type = e.x.type!;
+    const { start, end, nameStart, nameEnd } = e;
     e.type = ERROR;
     if (type.k === 'error') return e;
     if (type.k === 'anytype') return this.refuse('a method of an anytype', e);
     if (type.k !== 'class') {
-      this.bag.add('type', `${aType(type)} has no methods, so .${e.name}() does not work.`.replace(/^a/, 'A'), e.nameStart, e.nameEnd);
+      const extended = this.extensionCall(e, type);
+      if (extended) return extended;
+      this.bag.add('type', `${aType(type)} has no methods, so .${e.name}() does not work.`.replace(/^a/, 'A'), nameStart, nameEnd);
       return e;
     }
-    const cls = this.symbols.classes.get(type.name.toLowerCase());
-    if (!cls) {
-      const index = memberIndex(type.name.toLowerCase(), e.name);
-      if (index !== undefined && BUILTINS[index].instance) return this.builtin(index, [e.x, ...e.args], e);
-      this.unknown(`method ${type.name}.${e.name}`, e.nameStart, e.nameEnd);
-      return e;
+    const cls = this.classOf(type.name);
+    const inside = this.cls && (!cls || this.cls === cls || this.cls.target === cls) && thisType(this.cls);
+    const mine = inside && sameType(inside, type) ? this.cls!.methods.get(e.name.toLowerCase()) : undefined;
+    if (cls || mine) {
+      const found = mine && (mine.modifiers.includes('private') || !cls) ? { method: mine, owner: this.cls! } : cls && originalMethod(cls, e.name);
+      if (found?.method.info!.self) {
+        const { method, owner } = found;
+        this.access(method.modifiers, owner, method.name, nameStart, nameEnd);
+        this.obsolete(method.attributes, method.name, { start: nameStart, end: nameEnd });
+        e.type = method.info!.returns;
+        const args = this.passed(method, `${typeName(type)}.${method.name}`, e);
+        if (!args) return e;
+        // A private method cannot be replaced by another class, and the table of the object does not know it.
+        if (!cls || method.modifiers.includes('private')) return { k: 'invoke', method, x: e.x, args, type: e.type, start, end };
+        return { k: 'send', x: e.x, name: method.name, args, type: e.type, start, end };
+      }
+      const extended = this.extensionCall(e, type);
+      if (extended) return extended;
+      if (found) {
+        this.bag.add('name', `${found.method.name} is static. Write ${found.owner.name}::${found.method.name}(...).`, nameStart, nameEnd);
+        return e;
+      }
     }
-    const method = cls.methods.get(e.name.toLowerCase());
-    if (!method || !method.info!.self) {
-      const problem = method ? `${method.name} is static. Write ${cls.name}::${method.name}(...).` : `The class ${cls.name} has no method ${e.name}.`;
-      this.bag.add('name', problem, e.nameStart, e.nameEnd);
-      return e;
+    const system = cls?.system ?? type.name;
+    const index = systemMember(system, e.name);
+    if (index !== undefined && BUILTINS[index].instance) {
+      const call = this.builtin(index, [e.x, ...e.args], e);
+      // A class of the project can have its own version of the method.
+      if (call.k !== 'builtin' || !EXTENDABLE.has(system.toLowerCase())) return call;
+      return { k: 'send', x: call.args[0], name: BUILTINS[index].name, args: call.args.slice(1), type: call.type, start, end };
     }
-    this.access(method.modifiers, cls, method.name, e.nameStart, e.nameEnd);
-    e.type = method.info!.returns;
-    const args = this.passed(method, `${cls.name}.${method.name}`, e);
-    return args ? { k: 'send', x: e.x, name: method.name, args, type: e.type, start: e.start, end: e.end } : e;
+    if (!cls && type.name === 'Object') {
+      // The reference calls this late binding: the program looks for the method when it runs.
+      return { k: 'sendLate', x: e.x, name: e.name, args: e.args.map((a) => this.assignable(a, ANYTYPE, 'This value is')), type: ANYTYPE, start, end };
+    }
+    const extended = this.extensionCall(e, type);
+    if (extended) return extended;
+    if (cls && system === 'Object') this.bag.add('name', `The class ${cls.name} has no method ${e.name}.`, nameStart, nameEnd);
+    else this.unknown(`method ${system}.${e.name}`, nameStart, nameEnd);
+    return e;
+  }
+
+  /** A method that an extension adds to a class of the system, or a static one whose first parameter fits the value. */
+  private extensionCall(e: Extract<Expr, { k: 'methodCall' }>, type: Type): Expr | undefined {
+    const key = e.name.toLowerCase();
+    const added = type.k === 'class' ? this.symbols.systemExtensions.get(type.name.toLowerCase())?.find((c) => c.methods.get(key)?.info!.self) : undefined;
+    if (added) {
+      const method = added.methods.get(key)!;
+      this.use(added);
+      this.access(method.modifiers, added, method.name, e.nameStart, e.nameEnd);
+      const args = this.passed(method, method.name, e);
+      return args ? { k: 'invoke', method, x: e.x, args, type: method.info!.returns, start: e.start, end: e.end } : e;
+    }
+    const found = this.symbols.staticExtensions.get(key)?.find(({ method }) => {
+      const [first] = method.info!.params;
+      return first && (sameType(first, type) || (first.k === 'class' && type.k === 'class' && this.isKind(type.name, first.name)));
+    });
+    if (!found) return undefined;
+    this.use(found.owner);
+    const args = this.passed(found.method, found.method.name, { ...e, args: [e.x, ...e.args] });
+    return args ? { k: 'invoke', method: found.method, args, type: found.method.info!.returns, start: e.start, end: e.end } : e;
   }
 
   private new(e: Extract<Expr, { k: 'new' }>): Expr {
     e.args = e.args.map((a) => this.value(a));
     e.type = ERROR;
-    const cls = this.symbols.classes.get(e.cls.toLowerCase());
+    const cls = this.classOf(e.cls);
     if (!cls) {
       const system = SYSTEM_CLASSES.get(e.cls.toLowerCase());
       const index = memberIndex(e.cls.toLowerCase(), 'new');
@@ -1331,19 +1600,157 @@ class FileChecker {
       else this.unknown(`class ${e.cls}`, e.start, e.end);
       return e;
     }
-    this.unit.uses.add(cls.file);
+    this.use(cls);
+    this.obsolete(cls.decl.attributes, cls.name, e);
+    const problem = cls.decl.isInterface ? 'an interface' : cls.decl.modifiers.includes('abstract') ? 'abstract' : cls.target || cls.systemTarget ? 'an extension' : '';
+    if (problem) {
+      const hint = problem === 'an extension' ? '' : ` Use a class that ${problem === 'abstract' ? 'extends' : 'implements'} it.`;
+      this.bag.add('name', `${cls.name} is ${problem}, so new does not work.${hint}`, e.start, e.end);
+      return e;
+    }
     e.type = { k: 'class', name: cls.name };
     e.index = cls.index;
-    const creator = cls.methods.get('new');
+    const creator = this.creator(cls, e);
     if (creator) {
-      this.access(creator.modifiers, cls, 'new', e.start, e.end);
-      const args = this.passed(creator, `new ${cls.name}`, e);
+      this.access(creator.method.modifiers, creator.owner, 'new', e.start, e.end);
+      const args = this.passed(creator.method, `new ${cls.name}`, e);
       if (args) e.args = args;
-      e.creator = creator;
+      e.creator = creator.method;
     } else if (e.args.length) {
       this.wrongCount(`new ${cls.name}`, 0, 0, e.args.length, e);
     }
+    e.inits = initializers(cls);
     return e;
+  }
+
+  /** The constructor of a class. Without its own one, that of the base class runs when it needs no values. */
+  private creator(cls: ClassSymbol, at: { args: Expr[]; start: number; end: number }): Found | undefined {
+    const found = findMethod(cls, 'new');
+    if (found && found.owner !== cls && (at.args.length || found.method.params.some((p) => !p.init))) {
+      // The reference only says that such a class gets a constructor without parameters.
+      this.bag.unsupported(`the constructor of ${found.owner.name} with values for ${cls.name}, which has no method new of its own`, at.start, at.end);
+      return undefined;
+    }
+    return found;
+  }
+
+  /** super(...): the same method of the base class. */
+  private super(e: Extract<Expr, { k: 'super' }>): Expr {
+    e.args = e.args.map((a) => this.value(a));
+    e.type = ERROR;
+    const { cls, host: method } = this;
+    const { start, end } = e;
+    if (!cls || !method) {
+      this.bag.add('syntax', 'super belongs inside a method of a class.', start, end);
+      return e;
+    }
+    if (cls.target || cls.systemTarget) {
+      this.bag.add('syntax', `super does not work in an extension. Use next ${method.name}(...).`, start, end);
+      return e;
+    }
+    if (!method.info!.self) {
+      this.bag.add('syntax', 'super does not work in a static method.', start, end);
+      return e;
+    }
+    const isNew = method.name.toLowerCase() === 'new';
+    const nothing: Expr = { k: 'null', type: VOID, start, end };
+    if (isNew) {
+      const found = cls.base && this.creator(cls.base, e);
+      this.callsSuper.add(method);
+      if (!found) {
+        if (e.args.length) this.wrongCount('super', 0, 0, e.args.length, e);
+        return nothing;
+      }
+      this.use(found.owner);
+      const args = this.passed(found.method, 'super', e);
+      return args ? { k: 'invoke', method: found.method, x: this.self(start, end), args, type: VOID, start, end } : e;
+    }
+    const found = cls.base && findMethod(cls.base, method.name);
+    if (found && !found.method.modifiers.includes('private')) {
+      if (found.method.modifiers.includes('abstract')) {
+        this.bag.add('name', `${found.owner.name}.${method.name} is abstract, so super has no code to run.`, start, end);
+        return e;
+      }
+      e.type = found.method.info!.returns;
+      const args = this.passed(originalMethod(cls.base!, method.name)!.method, 'super', e);
+      return args ? { k: 'invoke', method: found.method, x: this.self(start, end), args, type: e.type, start, end } : e;
+    }
+    const index = systemMember(cls.system, method.name);
+    if (index !== undefined) return this.builtin(index, [this.self(start, end), ...e.args], e);
+    this.bag.add('name', `super has nothing to call: no base class of ${cls.name} has a method ${method.name}.`, start, end);
+    return e;
+  }
+
+  /** next method(...): the method behind this wrapper (Chain of Command). */
+  private next(e: Extract<Expr, { k: 'next' }>): Expr {
+    e.args = e.args.map((a) => this.value(a));
+    e.type = ERROR;
+    const { cls, host: method } = this;
+    const { start, end } = e;
+    if (!cls?.target || !method) {
+      this.bag.add('syntax', 'next belongs inside a method of a class with [ExtensionOf(...)].', start, end);
+      return e;
+    }
+    if (e.name.toLowerCase() !== method.name.toLowerCase()) {
+      this.bag.add('name', `next must call the same method: next ${method.name}(...).`, start, end);
+      return e;
+    }
+    const found = nextMethod(cls, method.name);
+    if (found) {
+      e.type = found.method.info!.returns;
+      const args = this.passed(originalMethod(cls.target, method.name)!.method, `next ${method.name}`, e);
+      if (!args) return e;
+      const x = method.info!.self ? this.self(start, end) : undefined;
+      return { k: 'invoke', method: found.method, x, args, type: e.type, start, end };
+    }
+    const index = systemMember(cls.target.system, method.name);
+    if (index !== undefined) return this.builtin(index, [this.self(start, end), ...e.args], e);
+    this.bag.add('name', `${cls.target.name} has no method ${method.name}, so there is nothing for next to call.`, start, end);
+    return e;
+  }
+
+  /** object.event += eventhandler(...) */
+  private subscribe(s: Extract<Stmt, { k: 'assign' }>, handler: Extract<Expr, { k: 'handler' }>): void {
+    const { target } = s;
+    const wrong = (message: string, at: { start: number; end: number }): void => this.bag.add('type', message, at.start, at.end);
+    if (s.op !== '+=' && s.op !== '-=') return wrong('A handler is added with += and removed with -=.', s);
+    let delegate: Found | undefined;
+    let field: Expr | undefined;
+    if (target.k === 'member') {
+      const x = this.value(target.x);
+      if (x.type!.k === 'error') return;
+      const cls = x.type!.k === 'class' ? this.classOf(x.type!.name) : undefined;
+      delegate = cls && originalMethod(cls, target.name);
+      const symbol = delegate?.owner.fields.get(delegateKey(target.name));
+      if (symbol && !symbol.isStatic) field = { k: 'field', x, index: symbol.index, type: ANYTYPE, start: target.start, end: target.end };
+    } else if (target.k === 'staticMember') {
+      const cls = this.classOf(target.cls);
+      if (cls) this.use(cls);
+      delegate = cls && originalMethod(cls, target.name);
+      const symbol = delegate?.owner.fields.get(delegateKey(target.name));
+      if (symbol?.isStatic) field = { k: 'static', index: symbol.index, type: ANYTYPE, start: target.start, end: target.end };
+    }
+    if (!delegate || !field) return wrong('Only a delegate gets handlers, such as shop.sold += eventhandler(this.count).', target);
+
+    let method: Found | undefined;
+    if (handler.x) {
+      handler.x = this.value(handler.x);
+      if (handler.x.type!.k === 'error') return;
+      const cls = handler.x.type!.k === 'class' ? this.classOf(handler.x.type!.name) : undefined;
+      method = cls && originalMethod(cls, handler.name);
+      if (method && !method.method.info!.self) method = undefined;
+    } else {
+      const cls = this.classOf(handler.cls!);
+      if (cls) this.use(cls);
+      method = cls && this.findStatic(cls, handler.name)?.original;
+    }
+    if (!method) return wrong(`There is no ${handler.x ? '' : 'static '}method ${handler.name} here.`, handler);
+    this.access(method.method.modifiers, method.owner, method.method.name, handler.nameStart, handler.end);
+    if (!sameParameters(delegate.method, method.method)) {
+      return wrong(`${method.method.name} needs the same parameters as the delegate ${delegate.method.name}.`, handler);
+    }
+    handler.method = method.method;
+    Object.assign(s, { k: 'subscribe', target: field, handler, add: s.op === '+=' });
   }
 
   private wrongCount(name: string, least: number, most: number, got: number, at: Expr): void {

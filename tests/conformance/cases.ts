@@ -56,12 +56,16 @@ const LABELS = 'The texts behind @SYS1 are in label files of Microsoft, which do
 export const SKIPPED: Record<string, string> = {
   pB03_usingDirective: 'Path is the .NET class System.IO.Path. The test only looks like X++ because its using line is not part of the snippet.',
   pF87_changeCompany: 'The first value is USMF only because the test session was opened with capital letters. All later ones are usmf.',
+  pG34_classConst: 'IfxAuditHelper is a class of Microsoft whose code does not belong into this project.',
+  pG35_globalPrefix: 'The case only shows that Global::strMax is not empty. Which text it gives is not known.',
+  pG37_labels: LABELS,
   pH53_labelSingleQuote: LABELS,
   pH55_labelVerbatim: LABELS,
   pH56_labelNewFormat: LABELS,
   pH57_labelUnknown: LABELS,
   pH58_labelConcat: LABELS,
   pH60_labelInSwitch: LABELS,
+  pI19_applCompany: 'The case only shows that appl.company() is an object. Which one is not known.',
   pK31_retryThroughFinallyInCatch: 'The real compiler crashes, so there is no value to compare. The engine says that it does not support this.',
 };
 

@@ -2,12 +2,14 @@
 
 import type { FunctionCode, Program } from './bytecode.ts';
 import { checkProject, type FieldSymbol, type FileUnit, type ProjectSymbols } from './checker.ts';
-import { arrayStart, calculation, constantValue, defaultValue, generate, starter, staticsOf } from './codegen.ts';
+import { ancestors, dispatchTable, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
+import { arrayStart, calculation, constantValue, defaultValue, generate, starter, staticsOf, testStarter } from './codegen.ts';
 import { parseEnum } from './enums.ts';
+import type { Answer, Question } from './library/dialogs.ts';
 import { parseFile } from './parser.ts';
 import { formatValue, type Host, type Value } from './runtime.ts';
 import { DiagnosticBag, positionAt, type Diagnostic, type SourceFile } from './source.ts';
-import { runSlice, startState, type StartOptions, type VmState } from './vm.ts';
+import { answer, runSlice, startState, type StartOptions, type VmState } from './vm.ts';
 
 export interface Compilation {
   symbols: ProjectSymbols;
@@ -66,9 +68,11 @@ export function start(compilation: Compilation, file: string, host: Host, entry?
   const unit = used[0];
   if (!unit) return { ok: false, reason: 'This file does not exist any more.' };
   if (unit.enum) return { ok: false, reason: 'An enum cannot run. Open a class to start it.' };
+  const candidates = unit.ast.classes.map((c) => symbols.classes.get(c.name.toLowerCase())!);
+  const tested = candidates.find((c) => isTestClass(c) && !c.methods.has('main'));
   let index = unit.ast.loose?.info!.index;
+  if (tested && index === undefined && !entry) return startTests(symbols, used, tested, host, options);
   if (index === undefined || entry) {
-    const candidates = unit.ast.classes.map((c) => symbols.classes.get(c.name.toLowerCase())!);
     const wanted = entry?.method.toLowerCase() ?? 'main';
     const method = candidates
       .filter((c) => !entry || c.name.toLowerCase() === entry.cls.toLowerCase())
@@ -91,8 +95,22 @@ export function start(compilation: Compilation, file: string, host: Host, entry?
   const wrong = fillStartValues(program, symbols, new Set(used));
   if (wrong) return { ok: false, diagnostics: [wrong] };
   const entryPoint = symbols.methods[index];
-  program.functions.push(starter(entryPoint.method, entryPoint.unit.id));
+  program.functions.push(starter(entryPoint.method, entryPoint.unit.id, symbols.staticInits.filter((m) => used.includes(symbols.methods[m.info!.index].unit))));
   return { ok: true, execution: new Execution(symbols, program, host, options) };
+}
+
+/** Run on a class that extends SysTestCase runs its test methods, one after the other. */
+function startTests(symbols: ProjectSymbols, used: FileUnit[], cls: ClassSymbol, host: Host, options?: StartOptions): StartResult {
+  const tests = testMethods(cls);
+  if (!tests.length) return { ok: false, reason: `The class ${cls.name} has no test methods. Add a public method whose name starts with test.` };
+  if (findMethod(cls, 'new')?.method.params.some((p) => !p.init)) return { ok: false, reason: `The constructor of ${cls.name} needs values, so the tests cannot start.` };
+  const program = link(symbols, new Set(used));
+  const wrong = fillStartValues(program, symbols, new Set(used));
+  if (wrong) return { ok: false, diagnostics: [wrong] };
+  const inits = symbols.staticInits.filter((m) => used.includes(symbols.methods[m.info!.index].unit));
+  const first = program.functions.length;
+  for (const test of tests) program.functions.push(testStarter(cls, test, cls.file, inits));
+  return { ok: true, execution: new Execution(symbols, program, host, options, { first, names: tests.map((t) => t.name) }) };
 }
 
 /** Puts the bytecode of the files together. Files with errors that nobody uses stay empty. */
@@ -103,12 +121,15 @@ function link(symbols: ProjectSymbols, used: Set<FileUnit>): Program {
   const files = new Set([...used].map((u) => u.id));
   const classes = [...symbols.classes.values()].map((cls) => {
     const usable = files.has(cls.file);
-    const fields = usable ? [...cls.fields.values()].filter((f) => !f.isStatic) : [];
+    const fields = usable ? objectFields(cls) : [];
     return {
       name: cls.name,
       fields: fields.map((f) => startValue(f)),
       arrays: fields.flatMap((f) => arrayStart(f.decl.variable, f.index) ?? []),
-      methods: Object.fromEntries([...cls.methods].filter(([, m]) => m.info!.self).map(([name, m]) => [name, m.info!.index])),
+      methods: usable ? dispatchTable(cls) : {},
+      statics: Object.fromEntries([...cls.methods].flatMap(([name, m]) => (m.info!.self || m.modifiers.some((w) => w === 'private' || w === 'protected') ? [] : [[name, m.info!.index]]))),
+      kinds: ancestors(cls).map((c) => c.name.toLowerCase()),
+      system: cls.system,
     };
   });
   return {
@@ -132,7 +153,7 @@ function fillStartValues(program: Program, symbols: ProjectSymbols, used: Set<Fi
   const calculate = (field: FieldSymbol): Diagnostic | undefined => {
     const { init } = field.decl.variable;
     if (!init || constantValue(init) !== undefined || done.has(field)) return undefined;
-    const cls = symbols.classes.get(field.owner.toLowerCase())!;
+    const cls = field.owner;
     const refuse = (message: string): Diagnostic => {
       const bag = new DiagnosticBag(symbols.units.find((u) => u.id === cls.file)!.bag.file);
       bag.add('type', message, init.start, init.end);
@@ -149,7 +170,11 @@ function fillStartValues(program: Program, symbols: ProjectSymbols, used: Set<Fi
     execution.run(10_000);
     program.functions.pop();
     if (execution.failure) return refuse(execution.failure.message);
-    (field.isStatic ? program.statics : program.classes[cls.index].fields)[field.index] = execution.result;
+    if (field.isStatic) program.statics[field.index] = execution.result;
+    // The objects of classes that extend this one have the variable at the same place.
+    for (const c of field.isStatic ? [] : symbols.classes.values()) {
+      if (objectFields(c).includes(field)) program.classes[c.index].fields[field.index] = execution.result;
+    }
     done.add(field);
     return undefined;
   };
@@ -164,7 +189,7 @@ function fillStartValues(program: Program, symbols: ProjectSymbols, used: Set<Fi
 }
 
 const EMPTY: FunctionCode = {
-  name: '', file: '', code: new Int32Array(), constants: [], initial: [], variables: [], params: 0, tries: [], positions: new Int32Array(),
+  name: '', file: '', code: new Int32Array(), constants: [], initial: [], variables: [], params: 0, types: [], returns: 'void', tries: [], positions: new Int32Array(),
 };
 
 export interface RunFailure {
@@ -176,20 +201,69 @@ export interface RunFailure {
 }
 
 export class Execution {
-  readonly state: VmState;
+  state: VmState;
   private readonly symbols: ProjectSymbols;
   private readonly program: Program;
   private readonly host: Host;
+  private readonly options?: StartOptions;
+  private readonly tests?: { first: number; names: string[]; at: number; passed: number; steps: number };
+  /** Messages of all tests so far, and those of the tests that are done. */
+  private shown = 0;
+  private before = 0;
 
-  constructor(symbols: ProjectSymbols, program: Program, host: Host, options?: StartOptions) {
+  constructor(symbols: ProjectSymbols, program: Program, host: Host, options?: StartOptions, tests?: { first: number; names: string[] }) {
     this.symbols = symbols;
     this.program = program;
+    this.options = options;
     this.host = host;
-    this.state = startState(program, program.functions.length - 1, options);
+    if (tests) {
+      this.tests = { ...tests, at: 0, passed: 0, steps: 0 };
+      this.host = {
+        ...host,
+        log: (...message) => (this.shown++, host.log(...message)),
+        cutLog: (count) => host.cutLog?.((this.shown = this.before + count)),
+      };
+    }
+    this.state = startState(program, tests?.first ?? program.functions.length - 1, options);
   }
 
   run(instructions: number): VmState['status'] {
-    return runSlice(this.program, this.state, this.host, instructions);
+    const status = runSlice(this.program, this.state, this.host, instructions);
+    return this.tests && (status === 'done' || status === 'failed') ? this.nextTest(this.tests) : status;
+  }
+
+  /** Says how a test ended and starts the next one in a fresh state. */
+  private nextTest(tests: NonNullable<Execution['tests']>): VmState['status'] {
+    const name = tests.names[tests.at];
+    const { failure } = this;
+    if (failure) this.host.log('error', `${name} failed: ${failure.message}`, failure);
+    else {
+      tests.passed++;
+      this.host.log('info', `${name} passed`);
+    }
+    tests.at++;
+    const { steps } = this.state;
+    tests.steps += steps;
+    const count = tests.names.length;
+    if (tests.at < count) {
+      this.before = this.shown;
+      this.state = startState(this.program, tests.first + tests.at, this.options);
+      return 'running';
+    }
+    const all = `${tests.passed} of ${count} ${count === 1 ? 'test' : 'tests'} passed`;
+    this.host.log(tests.passed === count ? 'info' : 'error', all);
+    this.state.failure = undefined;
+    this.state.steps = tests.steps;
+    return (this.state.status = 'done');
+  }
+
+  /** What the program wants to know while its status is "waiting". */
+  get question(): Question | undefined {
+    return this.state.question?.question;
+  }
+
+  answer(given: Answer): void {
+    answer(this.state, given);
   }
 
   get result(): Value {

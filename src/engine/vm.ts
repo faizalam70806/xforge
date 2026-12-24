@@ -3,14 +3,17 @@
 
 import type { BinaryOp } from './ast.ts';
 import { anyBinary, divisionByZero } from './anytype.ts';
-import { BUILTINS } from './builtins.ts';
+import { BUILTINS, type Builtin } from './builtins.ts';
 import { ANY_OPERATORS, GOES_ON_THROWING, sourceOffset, type ArrayStart, type FunctionCode, type Program } from './bytecode.ts';
+import { systemMember } from './classes.ts';
+import { answerValue, type Answer, type Question } from './library/dialogs.ts';
 import { decAdd, decCompare, decDiv, decFromInt, DecimalOverflow, decMul, decNeg, decSub, decTruncate, type Dec } from './decimal.ts';
 import { SYSTEM_ENUM } from './enums.ts';
 import {
-  checkLength, compareText, cutMessages, EMPTY_GUID, enumNumber, fromAny, isLike, numberToEnum, RunError, sameContainer, truthOf, UNKNOWN_EXCEPTION,
+  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, EMPTY_GUID, enumNumber, fromAny, Invoke, isInstance, isLike, numberToEnum, RunError, there, sameContainer, truthOf, UNKNOWN_EXCEPTION,
   unsupported, type Arr, type Box, type Con, type Context, type Host, type Obj, type RunErrorKind, type Thrown, type Value,
 } from './runtime.ts';
+import { typeKey } from './types.ts';
 
 export interface Frame {
   fn: number;
@@ -21,6 +24,8 @@ export interface Frame {
   passed: number;
   /** For a function inside of a method: where the variables of the method start. */
   outer: number;
+  /** The caller found the method while the program runs and wants the result as an anytype. */
+  late?: boolean;
 }
 
 /** A try that is still open. */
@@ -47,7 +52,8 @@ export interface Failure {
 }
 
 export interface VmState {
-  status: 'running' | 'done' | 'failed';
+  /** A program that waits goes on after answer(). */
+  status: 'running' | 'waiting' | 'done' | 'failed';
   frames: Frame[];
   stack: Value[];
   /** Instructions so far. */
@@ -62,6 +68,10 @@ export interface VmState {
   company: string;
   /** The messages of this run: how many, and the texts of the latest ones. */
   messages: { count: number; texts: string[] };
+  /** Objects that belong to the session, such as the global cache. */
+  shared: { cache?: Obj; prefix?: boolean };
+  /** What the program wants to know while it waits, and the object for the answer. */
+  question?: { question: Question; target: Value };
 }
 
 export interface StartOptions {
@@ -79,7 +89,7 @@ export function startState(program: Program, fn: number, options: StartOptions =
   for (const array of program.staticArrays) statics[array.index] = newArray(array);
   return {
     status: 'running', frames: [{ fn, ip: 0, base: 0, passed: 0, outer: 0 }], stack: program.functions[fn].initial.slice(), steps: 0,
-    result: null, handlers: [], statics, tts: 0, company: options.company ?? 'dat', messages: { count: 0, texts: [] },
+    result: null, handlers: [], statics, tts: 0, company: options.company ?? 'dat', messages: { count: 0, texts: [] }, shared: {},
   };
 }
 
@@ -110,7 +120,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
   let base = frame.base;
   let sp = stack.length;
   let left = budget;
-  const context: Context = { host, state, program };
+  const context: Context = { host, state, program, convert: (value, key) => fromAny(value, key, program) };
 
   // Each round of this loop ends with the slice, the program or an exception.
   for (;;) try {
@@ -204,7 +214,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         }
         case 20 /* RETURN */: {
           const result = stack[--sp];
-          frames.pop();
+          const { late } = frames.pop()!;
           if (frames.length === 0) {
             if (state.tts > 0) {
               state.steps += budget - left;
@@ -217,12 +227,13 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
             return 'done';
           }
           sp = base;
+          const { returns } = fn;
           frame = frames[frames.length - 1];
           fn = program.functions[frame.fn];
           code = fn.code;
           ip = frame.ip;
           base = frame.base;
-          stack[sp++] = result;
+          stack[sp++] = late ? toAny(result, returns) : result;
           break;
         }
         case 21 /* NOT */:
@@ -442,11 +453,11 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           state.statics[code[ip++]] = stack[--sp];
           break;
         case 72 /* LOAD_FIELD */:
-          stack[sp - 1] = object(stack[sp - 1]).f[code[ip++]];
+          stack[sp - 1] = there(stack[sp - 1]).f[code[ip++]];
           break;
         case 73 /* STORE_FIELD */:
           sp -= 2;
-          object(stack[sp]).f[code[ip++]] = stack[sp + 1];
+          there(stack[sp]).f[code[ip++]] = stack[sp + 1];
           break;
         case 74 /* LOAD_INDEX */:
           sp--;
@@ -518,9 +529,19 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         }
         case 87 /* SEND */: {
           const passed = code[ip + 1] + 1;
-          const { cls } = object(stack[sp - passed]);
+          const { cls } = there(stack[sp - passed]);
+          const name = fn.constants[code[ip]] as string;
+          const target = typeof cls === 'number' ? program.classes[cls].methods[name] : undefined;
+          if (target === undefined) {
+            // A method of the class of the system that this class comes from.
+            ip += 2;
+            sp -= passed;
+            stack[sp] = systemMethod(program, cls, name).run(stack.slice(sp, sp + passed), context);
+            sp++;
+            break;
+          }
           frame.ip = ip + 2;
-          frame = open(program, frames, stack, sp, program.classes[cls as number].methods[fn.constants[code[ip]] as string], passed, 0);
+          frame = open(program, frames, stack, sp, target, passed, 0);
           fn = program.functions[frame.fn];
           code = fn.code;
           base = frame.base;
@@ -585,6 +606,99 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           state.company = stack[base + code[ip++]] as string;
           break;
 
+        case 99 /* SEND_LATE */: {
+          const passed = code[ip + 1] + 1;
+          const { cls } = there(stack[sp - passed]);
+          const name = fn.constants[code[ip]] as string;
+          const target = typeof cls === 'number' ? program.classes[cls].methods[name.toLowerCase()] : undefined;
+          if (target === undefined) {
+            const method = systemMethod(program, cls, name);
+            const { params, variadic, returns } = method;
+            const values = stack.slice(sp - passed, sp);
+            if (passed - 1 < params.filter((p) => !p.optional).length || (!variadic && passed - 1 > params.length)) wrongValues(name, passed - 1);
+            for (let i = 1; i < passed; i++) {
+              const { type } = params[i - 1] ?? {};
+              if (type) values[i] = fromAny(values[i], typeKey(type), program);
+            }
+            ip += 2;
+            sp -= passed;
+            stack[sp++] = toAny(method.run(values, context), typeof returns === 'function' ? 'anytype' : typeKey(returns));
+            break;
+          }
+          const { types } = program.functions[target];
+          if (passed - 1 > types.length) wrongValues(name, passed - 1);
+          for (let i = 0; i < passed - 1; i++) stack[sp - passed + 1 + i] = fromAny(stack[sp - passed + 1 + i], types[i], program);
+          frame.ip = ip + 2;
+          frame = open(program, frames, stack, sp, target, passed, 0);
+          frame.late = true;
+          fn = program.functions[frame.fn];
+          code = fn.code;
+          base = frame.base;
+          sp = base + fn.initial.length;
+          ip = 0;
+          break;
+        }
+        case 100 /* IS_A */: {
+          const o = stack[sp - 1] as Obj | null;
+          stack[sp - 1] = o !== null && isInstance(o, (fn.constants[code[ip++]] as string).slice(6).toLowerCase(), program);
+          break;
+        }
+        case 101 /* AS_A */: {
+          const o = stack[sp - 1] as Obj | null;
+          const name = (fn.constants[code[ip]] as string).slice(6);
+          if (o !== null && !isInstance(o, name.toLowerCase(), program)) {
+            // The reference: without as, the program ends with an InvalidCastException of .NET.
+            if (code[ip + 1]) throw new RunError(`This object is of the class ${className(o, program)}, so it does not fit a variable of the class ${name}.`, 'error', CLR_ERROR);
+            stack[sp - 1] = null;
+          }
+          ip += 2;
+          break;
+        }
+        case 102 /* MAKE_HANDLER */: {
+          const kind = code[ip];
+          const self = kind === 0 ? null : there(stack[--sp]);
+          const target = kind === 2 ? program.classes[self!.cls as number].methods[fn.constants[code[ip + 1]] as string] : code[ip + 1];
+          stack[sp++] = { cls: 'handler', f: [self, target] };
+          ip += 2;
+          break;
+        }
+        case 103 /* SUBSCRIBE */: {
+          const handler = stack[--sp] as Obj;
+          const list = (stack[sp - 1] as Obj | null)?.f ?? [];
+          if (code[ip++]) {
+            stack[sp - 1] = { cls: 'handlers', f: [...list, handler] };
+          } else {
+            const at = list.findLastIndex((h) => (h as Obj).f[0] === handler.f[0] && (h as Obj).f[1] === handler.f[1]);
+            stack[sp - 1] = { cls: 'handlers', f: list.filter((_, i) => i !== at) };
+          }
+          break;
+        }
+        case 104 /* NEXT_HANDLER */: {
+          const list = (stack[--sp] as Obj | null)?.f ?? [];
+          const at = stack[base + code[ip]] as number;
+          if (at >= list.length) {
+            ip = code[ip + 2];
+            break;
+          }
+          stack[base + code[ip]] = at + 1;
+          const [self, target] = (list[at] as Obj).f;
+          const count = code[ip + 1];
+          const from = base + fn.params - count;
+          if (self !== null) stack[sp++] = self;
+          for (let i = 0; i < count; i++) stack[sp++] = stack[from + i];
+          frame.ip = ip + 3;
+          frame = open(program, frames, stack, sp, target as number, count + (self === null ? 0 : 1), 0);
+          fn = program.functions[frame.fn];
+          code = fn.code;
+          base = frame.base;
+          sp = base + fn.initial.length;
+          ip = 0;
+          break;
+        }
+        case 105 /* NOT_NULL */:
+          there(stack[sp - 1]);
+          break;
+
         default:
           throw new Error(`Unknown instruction ${code[ip - 1]} in ${fn.name}`);
       }
@@ -596,6 +710,32 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
     state.steps += budget;
     return 'running';
   } catch (e) {
+    if (e instanceof Ask) {
+      frame.ip = ip;
+      stack.length = sp;
+      state.steps += budget - left;
+      state.question = { question: e.question, target: e.target };
+      state.status = 'waiting';
+      return 'waiting';
+    }
+    if (e instanceof Invoke) {
+      e.values.forEach((v, i) => (stack[sp + i] = v));
+      const target = program.functions[e.fn];
+      sp += e.values.length;
+      if (e.values.length === target.params) {
+        for (let i = 1; i <= target.types.length; i++) stack[sp - i] = fromAny(stack[sp - i], target.types.at(-i)!, program);
+        frame.ip = ip;
+        frame = open(program, frames, stack, sp, e.fn, e.values.length, 0);
+        frame.late = true;
+        fn = target;
+        code = fn.code;
+        base = frame.base;
+        sp = base + fn.initial.length;
+        ip = 0;
+        continue;
+      }
+      e = new RunError(`${target.name} needs ${target.params} values, but the call has ${e.values.length}.`);
+    }
     const failure = e instanceof DecimalOverflow ? new RunError('This result is too large for a real.') : e;
     if (!(failure instanceof RunError)) throw e;
     const place = { file: fn.file, offset: sourceOffset(fn, ip - 1) };
@@ -623,6 +763,14 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
     ip = frame.ip;
     base = frame.base;
   }
+}
+
+/** Lets a waiting program go on. */
+export function answer(state: VmState, given: Answer): void {
+  const { question, target } = state.question!;
+  state.stack.push(answerValue(question, target, given));
+  state.question = undefined;
+  state.status = 'running';
 }
 
 /** An exception that is on its way already. */
@@ -689,9 +837,25 @@ function raise(program: Program, state: VmState, thrown: Thrown): number | undef
   return undefined;
 }
 
-function object(value: Value): Obj {
-  if (value === null) throw new RunError('This object is null. It needs new before its members can be used.');
-  return value as Obj;
+/** A method that no class of the project has. */
+function systemMethod(program: Program, cls: number | string, name: string): Builtin {
+  const system = typeof cls === 'number' ? program.classes[cls].system : cls;
+  const index = systemMember(system, name);
+  if (index !== undefined && BUILTINS[index].instance) return BUILTINS[index];
+  const title = typeof cls === 'number' ? program.classes[cls].name : cls;
+  if (system !== 'Object') unsupported(`the method ${title}.${name}`);
+  throw new RunError(`The class ${title} has no method ${name}.`);
+}
+
+function wrongValues(name: string, count: number): never {
+  throw new RunError(`The method ${name} does not take ${count} ${count === 1 ? 'value' : 'values'}.`);
+}
+
+/** The form a value has in an anytype. */
+function toAny(value: Value, key: string): Value {
+  const [t, e] = key.split(':');
+  if (t !== 'date' && t !== 'utcdatetime' && t !== 'guid' && t !== 'enum') return value;
+  return e ? { t, v: value as number, e } : { t, v: value as number | string };
 }
 
 function outside(array: Arr, position: number): never {

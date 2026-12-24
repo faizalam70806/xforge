@@ -51,7 +51,8 @@ export const SYSTEM_ENUMS: EnumInfo[] = [
       'UpdateConflict', 'UpdateConflictNotRecovered', 'DuplicateKeyException', 'DuplicateKeyExceptionNotRecovered', 'Timeout'],
     { Error: 3 },
   ),
-  names('Types', ['String', 'Integer', 'Int64', 'Real', 'Date', 'UtcDateTime', 'Enum', 'Guid', 'Container', 'Class', 'AnyType']),
+  names('Types', ['String', 'Integer', 'Int64', 'Real', 'Date', 'UtcDateTime', 'Enum', 'Guid', 'Container', 'Class', 'Record', 'AnyType', 'UserType']),
+  names('DialogButton', ['Ok', 'Cancel', 'Yes', 'No']),
   names('ABC', ['A', 'B', 'C']),
   // Conformance pC24 confirms one number of each of the next four.
   names('DateDay', ['None', 'Digits1or2', 'Digits2'], { Digits2: 2 }),
@@ -66,6 +67,9 @@ export const SYSTEM_ENUMS: EnumInfo[] = [
   known('ThousandSeparator', { None: 0, Dot: 1, Comma: 2, Apostrophe: 3, Space: 4, Auto: 99 }),
   // Conformance pN20 to pN24.
   known('SalesStatus', { Backorder: 1, Delivered: 2, Invoiced: 3, Canceled: 4 }, { labels: { Backorder: 'Open order' }, extensible: true }),
+  // The playground knows only this zone. All dates with time are in it.
+  names('Timezone', ['GMTCOORDINATEDUNIVERSALTIME']),
+  names('PurchStatus', ['Backorder', 'Received', 'Invoiced', 'Canceled']),
   names('Uncheck', ['XDS', 'TableSecurityPermission']),
 ];
 

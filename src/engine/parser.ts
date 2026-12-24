@@ -2,7 +2,7 @@
 // so that the Error List shows more than the first mistake.
 
 import type {
-  AssignOp, BinaryOp, CatchBlock, ClassDecl, Expr, FieldDecl, FileAst, MethodDecl, Parameter, Stmt, SwitchCase, TypeRef, Variable,
+  AssignOp, Attribute, BinaryOp, CatchBlock, ClassDecl, Expr, FieldDecl, FileAst, MethodDecl, Parameter, Stmt, SwitchCase, TypeRef, Variable,
 } from './ast.ts';
 import type { Dec } from './decimal.ts';
 import { tokenize, type Token } from './lexer.ts';
@@ -169,7 +169,7 @@ class Parser {
     return {
       classes,
       loose: {
-        name: '', nameStart: looseStart, nameEnd: looseStart, modifiers: ['static'], params: [], body: statements,
+        name: '', nameStart: looseStart, nameEnd: looseStart, modifiers: ['static'], attributes: [], params: [], body: statements,
         returns: { name: 'void', start: looseStart, end: looseStart }, start: looseStart, end,
       },
     };
@@ -177,55 +177,104 @@ class Parser {
 
   private startsClass(): boolean {
     let i = 0;
+    while (this.peek(i).word === '[') {
+      let depth = 0;
+      do {
+        const { kind, word } = this.peek(i++);
+        if (kind === 'eof') return false;
+        if (word === '[') depth++;
+        else if (word === ']') depth--;
+      } while (depth > 0);
+    }
     while (MODIFIERS.has(this.peek(i).word)) i++;
     const word = this.peek(i).word;
     return word === 'class' || word === 'interface';
   }
 
+  /** [Name, Other('value')] */
+  private attributes(): Attribute[] {
+    const list: Attribute[] = [];
+    while (this.accept('[')) {
+      do {
+        const name = this.name('an attribute');
+        this.noDotNet(name);
+        const args = this.is('(') ? this.args() : [];
+        list.push({ name: name.text, args, start: name.start, end: this.previousEnd });
+      } while (this.accept(','));
+      this.expect(']', 'after the attribute');
+    }
+    return list;
+  }
+
+  private noDotNet(name: Token): void {
+    if (this.is('.') || this.is('<')) this.unsupported('.NET types', name.start, this.token.end);
+  }
+
+  private classRef(what: string): TypeRef {
+    const name = this.name(what);
+    this.noDotNet(name);
+    return { name: name.text, start: name.start, end: name.end };
+  }
+
+  private modifiers(allowed: (word: string) => boolean): string[] {
+    const list: string[] = [];
+    while (allowed(this.token.word)) {
+      if (list.includes(this.token.word)) this.fail(`${this.token.text} stands here twice.`);
+      list.push(this.next().word);
+    }
+    return list;
+  }
+
   private classDecl(): ClassDecl {
     const start = this.token.start;
-    while (MODIFIERS.has(this.token.word)) {
-      if (this.is('abstract')) this.unsupported('abstract classes');
-      this.next();
+    const attributes = this.attributes();
+    const modifiers = this.modifiers((w) => MODIFIERS.has(w));
+    const isInterface = this.next().word === 'interface';
+    const what = isInterface ? 'interface' : 'class';
+    const name = this.name(isInterface ? 'an interface' : 'a class');
+    const base = this.accept('extends') ? this.classRef(isInterface ? 'an interface' : 'a class') : undefined;
+    if (base && this.is(',')) this.fail(`${isInterface ? 'An interface' : 'A class'} can extend only one other ${what}.`);
+    const interfaces: TypeRef[] = [];
+    if (this.accept('implements')) {
+      if (isInterface) this.fail('An interface cannot implement another one. Use extends.');
+      do interfaces.push(this.classRef('an interface'));
+      while (this.accept(','));
     }
-    if (this.is('interface')) this.unsupported('interfaces');
-    this.next();
-    const name = this.name('a class');
-    if (this.is('extends')) this.unsupported('extends');
-    if (this.is('implements')) this.unsupported('implements');
-    this.expect('{', `after the name of the class`);
+    if (this.is('extends')) this.fail('extends belongs in front of implements.');
+    this.expect('{', `after the name of the ${what}`);
     const methods: MethodDecl[] = [];
     const fields: FieldDecl[] = [];
     while (!this.is('}')) {
       if (this.token.kind === 'eof') {
-        this.bag.add('syntax', `The class ${name.text} has no closing }.`, name.start, name.end);
+        this.bag.add('syntax', `The ${what} ${name.text} has no closing }.`, name.start, name.end);
         break;
       }
       const from = this.at;
       try {
-        this.member(methods, fields);
+        this.member(methods, fields, isInterface);
       } catch (e) {
         if (!(e instanceof Abandon)) throw e;
         this.skipStatement(from);
       }
     }
     this.accept('}');
-    return { name: name.text, nameStart: name.start, nameEnd: name.end, fields, methods, start, end: this.previousEnd };
+    return {
+      name: name.text, nameStart: name.start, nameEnd: name.end, isInterface, modifiers, attributes, base, interfaces, fields, methods,
+      start, end: this.previousEnd,
+    };
   }
 
-  private member(methods: MethodDecl[], fields: FieldDecl[]): void {
+  private member(methods: MethodDecl[], fields: FieldDecl[], inInterface: boolean): void {
     if (this.accept(';')) return;
     if (this.token.kind === 'broken') {
       this.next();
       return;
     }
     const start = this.token.start;
-    if (this.is('[')) this.unsupported('attributes');
-    const modifiers: string[] = [];
-    while (MODIFIERS.has(this.token.word) || this.is('const') || this.is('readonly')) modifiers.push(this.next().word);
-    if (this.is('delegate')) this.unsupported('delegates');
+    const attributes = this.attributes();
+    const modifiers = this.modifiers((w) => MODIFIERS.has(w) || w === 'const' || w === 'readonly' || w === 'delegate');
+    const isDelegate = modifiers.includes('delegate');
     if (this.is('class') || this.is('interface')) this.fail('A class cannot be inside another class.');
-    if (modifiers.includes('abstract')) this.unsupported('abstract methods');
 
     // The return type can be left out: void new() and new() are the same.
     let returns: TypeRef = { name: 'void', start, end: start };
@@ -235,23 +284,38 @@ class Parser {
     }
     const name = this.is('new') ? this.next() : this.name('a method or variable');
     if (!this.is('(')) {
+      if (isDelegate) this.fail('A delegate needs parameters in ( ), even if it has none.', name.start, name.end);
+      if (inInterface) this.fail('An interface has only methods.', name.start, name.end);
       for (const variable of this.variables(name)) {
-        fields.push({ modifiers, type: returns, variable, start, end: this.previousEnd });
+        fields.push({ modifiers, attributes, type: returns, variable, start, end: this.previousEnd });
       }
       this.expect(';', 'after this declaration');
       return;
     }
     if (modifiers.includes('const') || modifiers.includes('readonly')) this.fail('A method cannot be const or readonly.', name.start, name.end);
-    methods.push(this.methodRest(name, returns, modifiers, start));
+    const empty = isDelegate ? 'delegate' : inInterface ? 'method of an interface' : modifiers.includes('abstract') ? 'abstract method' : '';
+    const method = this.methodRest(name, returns, modifiers, start, empty);
+    method.attributes = attributes;
+    if (isDelegate) {
+      method.isDelegate = true;
+      if (returns.name.toLowerCase() !== 'void') this.bag.add('type', 'A delegate returns nothing. Write void.', returns.start, returns.end);
+    }
+    methods.push(method);
   }
 
   /** From the ( on: the parameters and the code. */
-  private methodRest(name: Token, returns: TypeRef, modifiers: string[], start: number): MethodDecl {
+  private methodRest(name: Token, returns: TypeRef, modifiers: string[], start: number, withoutCode = ''): MethodDecl {
     const params = this.parameters();
-    this.expect('{', 'before the code of the method');
-    const body = this.statementsUntilBrace(`The method ${name.text}`, name);
+    let body: Stmt[] = [];
+    if (!withoutCode || !this.accept(';')) {
+      this.expect('{', 'before the code of the method');
+      body = this.statementsUntilBrace(`The method ${name.text}`, name);
+      if (withoutCode && body.length) {
+        this.bag.add('syntax', `${/^[aeiou]/.test(withoutCode) ? 'An' : 'A'} ${withoutCode} has no code. Leave the { } empty.`, body[0].start, body[0].end);
+      }
+    }
     return {
-      name: name.text, nameStart: name.start, nameEnd: name.end, modifiers, returns, params, body, start, end: this.previousEnd,
+      name: name.text, nameStart: name.start, nameEnd: name.end, modifiers, attributes: [], returns, params, body, start, end: this.previousEnd,
     };
   }
 
@@ -476,13 +540,14 @@ class Parser {
       }
     }
 
-    if (t.word in UNSUPPORTED_STATEMENTS && Object.hasOwn(UNSUPPORTED_STATEMENTS, t.word)) {
+    const wraps = t.word === 'next' && this.peek(2).word === '(';
+    if (!wraps && Object.hasOwn(UNSUPPORTED_STATEMENTS, t.word)) {
       const variable = this.peek().word === '=' || this.peek().word === '.';
       if (!variable || RESERVED.has(t.word)) this.unsupported(UNSUPPORTED_STATEMENTS[t.word]);
     }
 
     this.refuseDotNet();
-    if (this.startsDeclaration()) {
+    if (!wraps && this.startsDeclaration()) {
       if (this.startsFunction()) return done(this.localFunction());
       const declaration = this.declaration();
       this.expect(';', 'after this declaration');
@@ -599,7 +664,7 @@ class Parser {
     if (/^(\||&|\^|%|<<|>>)=$/.test(op)) {
       this.fail(`X++ has no ${op}. Only +=, -=, *= and /= exist.`);
     }
-    if (target.k === 'call' || target.k === 'staticCall' || target.k === 'methodCall' || target.k === 'new') {
+    if (['call', 'staticCall', 'methodCall', 'new', 'super', 'next'].includes(target.k)) {
       return { k: 'call', call: target, start, end: this.previousEnd };
     }
     if (this.is(';') || target.k !== 'name') {
@@ -792,6 +857,17 @@ class Parser {
     return this.fail(`${this.describe()}, but a value belongs here.`);
   }
 
+  private eventHandler(): Expr {
+    const { start } = this.next();
+    this.next();
+    const x = this.postfix();
+    this.expect(')', 'after the name of the method');
+    const end = this.previousEnd;
+    if (x.k === 'member') return { k: 'handler', x: x.x, name: x.name, nameStart: x.nameStart, start, end };
+    if (x.k === 'staticMember') return { k: 'handler', cls: x.cls, name: x.name, nameStart: x.nameStart, start, end };
+    return this.fail('eventhandler needs the name of a method without ( ), such as this.changed or Shop::changed.', x.start, x.end);
+  }
+
   private nameExpression(t: Token): Expr {
     const { start } = t;
     if (t.word === 'true' || t.word === 'false') {
@@ -813,9 +889,20 @@ class Parser {
       this.next();
       return { k: 'this', start, end: t.end };
     }
-    if (t.word === 'super') this.unsupported('super');
+    if (t.word === 'super') {
+      this.next();
+      if (!this.is('(')) this.fail('super needs ( ), such as super();');
+      const args = this.args();
+      return { k: 'super', args, start, end: this.previousEnd };
+    }
     if (t.word === 'select') this.unsupported('select');
-    if (t.word === 'next') this.unsupported('next');
+    if (t.word === 'next' && this.peek().kind === 'id' && this.peek(2).word === '(') {
+      this.next();
+      const name = this.next();
+      const args = this.args();
+      return { k: 'next', name: name.text, nameStart: name.start, args, start, end: this.previousEnd };
+    }
+    if (t.word === 'eventhandler' && this.peek().word === '(') return this.eventHandler();
     if (RESERVED.has(t.word) && !(PRIMITIVE_TYPES.includes(t.word) && this.peek().word === '::')) {
       this.fail(`${this.describe()}, but a value belongs here.`);
     }

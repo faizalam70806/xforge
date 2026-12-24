@@ -38,9 +38,15 @@ export type Expr = ExprNode &
     | { k: 'staticMember'; cls: string; name: string; nameStart: number }
     | { k: 'member'; x: Expr; name: string; nameStart: number }
     | { k: 'methodCall'; x: Expr; name: string; nameStart: number; nameEnd: number; args: Expr[] }
-    | { k: 'new'; cls: string; args: Expr[]; /** checker */ index?: number; /** checker */ creator?: MethodDecl }
+    | { k: 'new'; cls: string; args: Expr[]; /** checker */ index?: number; /** checker: the constructor, and the methods that calculate start values */ creator?: MethodDecl; inits?: MethodDecl[] }
     | { k: 'container'; items: Expr[] }
     | { k: 'index'; x: Expr; index: Expr }
+    /** super(...) */
+    | { k: 'super'; args: Expr[] }
+    /** next name(...) in a method that wraps another one */
+    | { k: 'next'; name: string; nameStart: number; args: Expr[] }
+    /** eventhandler(this.method) or eventhandler(Class::method) */
+    | { k: 'handler'; x?: Expr; cls?: string; name: string; nameStart: number; /** checker */ method?: MethodDecl }
     // The checker puts the following ones into the tree.
     /** A value that changes its type. */
     | { k: 'convert'; x: Expr }
@@ -52,9 +58,15 @@ export type Expr = ExprNode &
     /** A function or method of the system. For a method, the object is the first value. */
     | { k: 'builtin'; index: number; args: Expr[] }
     /** A static method, a constructor or a function inside of a method. */
-    | { k: 'invoke'; method: MethodDecl; args: Expr[]; /** How a local function finds the variables around it. */ link?: 'here' | 'outer' }
+    | { k: 'invoke'; method: MethodDecl; /** The object, for a method that is known already. */ x?: Expr; args: Expr[]; /** How a local function finds the variables around it. */ link?: 'here' | 'outer' }
     /** A method of an object. The class of the object decides which one runs. */
     | { k: 'send'; x: Expr; name: string; args: Expr[] }
+    /** A method of an Object. Only the running program knows which one, so its values are anytypes. */
+    | { k: 'sendLate'; x: Expr; name: string; args: Expr[] }
+    /** x is Name. The key is that of the type, see typeKey. */
+    | { k: 'isA'; x: Expr; key: string }
+    /** x as Name: null when the object is something else. */
+    | { k: 'asA'; x: Expr; key: string; /** Another object is an error: a value that goes into a variable of a class further down. */ strict?: boolean }
     /** prmIsDefault */
     | { k: 'isDefault'; slot: number }
     /** Both values are anytypes. Their types are known only when the program runs. */
@@ -110,6 +122,8 @@ export type Stmt = Node &
     | { k: 'for'; init?: Stmt; test?: Expr; update?: Stmt; body: Stmt }
     | { k: 'switch'; value: Expr; cases: SwitchCase[]; /** checker */ slot?: number }
     | { k: 'try'; body: Stmt; catches: CatchBlock[]; last?: Stmt; /** checker: two slots for what waits until finally is done */ slot?: number }
+    /** object.event += eventhandler(...) */
+    | { k: 'subscribe'; target: Expr; handler: Expr; add: boolean }
     /** Without a value it throws the caught exception again. */
     | { k: 'throw'; value?: Expr }
     | { k: 'retry' }
@@ -130,11 +144,19 @@ export interface Parameter extends Node {
   init?: Expr;
 }
 
+/** [Name(1, 'a')] in front of a class or a member. */
+export interface Attribute extends Node {
+  name: string;
+  args: Expr[];
+}
+
 export interface MethodDecl extends Node {
   name: string;
   nameStart: number;
   nameEnd: number;
   modifiers: string[];
+  attributes: Attribute[];
+  isDelegate?: boolean;
   returns: TypeRef;
   params: Parameter[];
   body: Stmt[];
@@ -152,12 +174,18 @@ export interface MethodInfo {
   self: 0 | 1;
   /** A function inside of a method. */
   isLocal?: boolean;
+  /** For a delegate: the list of its subscribers, and the methods that subscribe with an attribute. */
+  subscribers?: { index: number; isStatic: boolean };
+  handlers?: MethodDecl[];
+  /** For a method of an extension: the method that it wraps. */
+  wraps?: MethodDecl;
   /** One entry per variable: the object, the parameters, then the others. */
   slots: { name: string; type: Type }[];
 }
 
 export interface FieldDecl extends Node {
   modifiers: string[];
+  attributes: Attribute[];
   type: TypeRef;
   variable: Variable;
 }
@@ -166,6 +194,11 @@ export interface ClassDecl extends Node {
   name: string;
   nameStart: number;
   nameEnd: number;
+  isInterface: boolean;
+  modifiers: string[];
+  attributes: Attribute[];
+  base?: TypeRef;
+  interfaces: TypeRef[];
   fields: FieldDecl[];
   methods: MethodDecl[];
 }

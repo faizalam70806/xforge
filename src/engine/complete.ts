@@ -2,7 +2,8 @@
 
 import type { MethodDecl } from './ast.ts';
 import { BUILTINS, builtinSignature, SYSTEM_CLASSES, SYSTEM_OBJECTS, type Builtin } from './builtins.ts';
-import type { ClassSymbol, ProjectSymbols } from './checker.ts';
+import type { ProjectSymbols } from './checker.ts';
+import { findField, type ClassSymbol } from './classes.ts';
 import type { Compilation } from './engine.ts';
 import { EXTENDED, typeName, type Type } from './types.ts';
 import { SUPPORTED_KEYWORDS } from './words.ts';
@@ -26,10 +27,22 @@ function ofBuiltin(b: Builtin): Suggestion {
   return { label: b.name, kind: b.cls ? 'method' : 'function', detail: builtinSignature(b), help: b.help };
 }
 
-/** The static members of a class, or those that an object has. */
+/** The static members of a class, or those that an object has, also from base classes and extensions. */
 function members(cls: ClassSymbol, isStatic: boolean, inside: boolean): Suggestion[] {
+  const found = new Map<string, Suggestion>();
+  const start = cls.target ?? cls;
+  for (let c: ClassSymbol | undefined = start; c; c = isStatic ? undefined : c.base) {
+    for (const part of new Set([...(c === start ? [cls] : []), c, ...c.extensions])) {
+      for (const s of ownMembers(part, isStatic, inside)) if (!found.has(s.label.toLowerCase())) found.set(s.label.toLowerCase(), s);
+    }
+  }
+  const system = isStatic ? [] : BUILTINS.filter((b) => b.instance && b.cls === start.system).map(ofBuiltin);
+  return [...found.values(), ...system.filter((s) => !found.has(s.label.toLowerCase()))];
+}
+
+function ownMembers(cls: ClassSymbol, isStatic: boolean, inside: boolean): Suggestion[] {
   const isPrivate = (modifiers: string[]): boolean => modifiers.some((w) => w === 'private' || w === 'protected');
-  const fields = [...cls.fields.values()].filter((f) => f.isStatic === isStatic && (inside || f.decl.modifiers.includes('public')));
+  const fields = [...cls.fields.entries()].filter(([key]) => !key.includes(' ')).map(([, f]) => f).filter((f) => f.isStatic === isStatic && (inside || f.decl.modifiers.includes('public')));
   const methods = [...cls.methods.values()].filter(
     (m) => m.modifiers.includes('static') === isStatic && m.name.toLowerCase() !== 'new' && (inside || !isPrivate(m.modifiers)),
   );
@@ -81,7 +94,7 @@ export function suggest(compilation: Compilation, file: string, text: string, of
   if (object === 'this') return own ? members(own, false, true) : [];
   if (object) {
     const system = SYSTEM_OBJECTS.get(object);
-    const type = locals.get(object)?.type ?? own?.fields.get(object)?.type ?? (system ? { k: 'class', name: system } as const : undefined);
+    const type = locals.get(object)?.type ?? (own && findField(own.target ?? own, object)?.type) ?? (system ? { k: 'class', name: system } as const : undefined);
     return afterPoint(symbols, type, file);
   }
   if (/\.\s*\w*$/.test(before) || /(^|[^\w])\d\w*$/.test(before)) return [];

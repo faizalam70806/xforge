@@ -86,6 +86,7 @@ export const EXTENDED: { name: string; type: Type }[] = [
   { name: 'CustAccount', type: { k: 'str', length: 20 } },
   { name: 'AmountMST', type: REAL },
   { name: 'TransDate', type: DATE },
+  { name: 'PurchQty', type: REAL },
   { name: 'RecId', type: INT64 },
 ];
 export const EXTENDED_TYPES: Record<string, Type> = Object.fromEntries(EXTENDED.map((t) => [t.name.toLowerCase(), t.type]));

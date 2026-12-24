@@ -16,7 +16,7 @@ const { Types } = SYSTEM_ENUM;
 
 const TYPE_OF: Record<Kind, number> = {
   null: Types.AnyType, int: Types.Integer, int64: Types.Int64, real: Types.Real, str: Types.String, boolean: Types.Enum, date: Types.Date,
-  utcdatetime: Types.UtcDateTime, guid: Types.Guid, enum: Types.Enum, container: Types.Container, object: Types.Class,
+  utcdatetime: Types.UtcDateTime, guid: Types.Guid, enum: Types.Enum, container: Types.Container, object: Types.Class, record: Types.Record,
 };
 
 const SEPARATORS = ['', '.', ',', "'", ' '];

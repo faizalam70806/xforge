@@ -87,7 +87,8 @@ export const SYSTEM: Builtin[] = [
     params: params(['_line', INT]),
     returns: STR,
     help: 'Gives the text of a message in the Infolog. The first one is 1.',
-    run: ([, line], { state: { messages } }) => {
+    run: ([, line], { state: { messages, shared } }) => {
+      if (shared.prefix) unsupported('infolog.text after setPrefix');
       const at = messages.texts.length - (messages.count - (line as number)) - 1;
       return messages.texts[at] ?? unsupported(`infolog.text for the message ${line}`);
     },

@@ -114,6 +114,13 @@ export const Op = {
   TTS: 96, // 0 begin, 1 commit, 2 abort
   ENTER_COMPANY: 97, // slot that keeps the company before
   LEAVE_COMPANY: 98, // slot
+  SEND_LATE: 99, // name of the method (a constant), number of values without the object. All values are anytypes.
+  IS_A: 100, // class, a constant
+  AS_A: 101, // class, a constant; 1 when another object is an error
+  MAKE_HANDLER: 102, // 0 and the function of a static method, 1 and that of a method of the object on the stack, 2 and its name (a constant)
+  SUBSCRIBE: 103, // 1 adds the handler, 0 removes it
+  NEXT_HANDLER: 104, // slot of the counter, number of values, target when no handler is left
+  NOT_NULL: 105,
 } as const;
 
 /** The operators of ANY_BINARY. The position is the number in the bytecode. */
@@ -143,6 +150,9 @@ export interface FunctionCode {
   initial: Value[];
   variables: string[];
   params: number;
+  /** The types of the parameters without the object, and of the result. A call that is found at run time needs them. */
+  types: string[];
+  returns: string;
   tries: TryCode[];
   /** Pairs of (instruction, offset in the source text), in ascending order. */
   positions: Int32Array;
@@ -162,6 +172,12 @@ export interface ClassCode {
   arrays: ArrayStart[];
   /** The function of each method. The names are in lower case. */
   methods: Record<string, number>;
+  /** The same for static methods that everybody can call. */
+  statics: Record<string, number>;
+  /** The names of the class itself, its base classes and its interfaces, in lower case. */
+  kinds: string[];
+  /** The class of the system that it comes from. */
+  system: string;
 }
 
 export interface Program {

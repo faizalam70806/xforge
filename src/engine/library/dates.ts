@@ -9,6 +9,8 @@ import { DATE, INT, INT64, STR, UTCDATETIME, type Type } from '../types.ts';
 import { params, type Builtin } from './builtin.ts';
 
 const int = (v: Value): number => v as number;
+/** The day on which the clock of a computer starts. */
+const UNIX_DAY = dayNumber(1970, 1, 1)!;
 const enumType = (name: string): Type => ({ k: 'enum', name });
 const { DateDay, DateMonth, DateYear, DateSeparator, DateFlags, TimeSeparator, TimeFormat } = SYSTEM_ENUM;
 
@@ -229,6 +231,22 @@ export const DATES: Builtin[] = [
     returns: UTCDATETIME,
     help: 'Puts a date and the seconds since midnight together.',
     run: ([d, t]) => (int(t) < 0 || int(t) >= DAY_SECONDS ? unsupported(`DateTimeUtil::newDateTime with the time ${int(t)}`) : int(d) * DAY_SECONDS + int(t)),
+  },
+  {
+    name: 'getToday',
+    cls: 'DateTimeUtil',
+    params: params(['_timezone', enumType('Timezone')]),
+    returns: DATE,
+    help: 'Gives the date of today in a time zone.',
+    run: (_, context) => Math.floor(clock(context).getTime() / 86_400_000) + UNIX_DAY,
+  },
+  {
+    name: 'getUserPreferredTimeZone',
+    cls: 'DateTimeUtil',
+    params: [],
+    returns: enumType('Timezone'),
+    help: 'Gives the time zone of the user. In the playground this is always UTC.',
+    run: () => 0,
   },
   ofDateTime('toStr', STR, 'Turns a date with time into text: 2020-01-02T03:04:05', isoText),
   ofDateTime('year', INT, 'Gives the year.', (u) => ymd(Math.floor(u / DAY_SECONDS)).year),

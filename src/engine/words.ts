@@ -15,9 +15,9 @@ export const RESERVED = new Set([
 
 /** Keywords the engine can run today. The editor suggests only these. */
 export const SUPPORTED_KEYWORDS = [
-  'anytype', 'boolean', 'break', 'case', 'catch', 'changecompany', 'class', 'const', 'container', 'continue', 'date', 'default',
-  'div', 'do', 'else', 'false', 'finally', 'for', 'guid', 'if', 'int', 'int64', 'like', 'mod', 'new', 'null', 'public', 'private',
-  'protected', 'readonly', 'real', 'retry', 'return', 'static', 'str', 'switch', 'this', 'throw', 'timeofday', 'true', 'try',
+  'abstract', 'anytype', 'as', 'boolean', 'break', 'case', 'catch', 'changecompany', 'class', 'const', 'container', 'continue', 'date', 'default',
+  'delegate', 'div', 'do', 'else', 'eventhandler', 'extends', 'false', 'final', 'finally', 'for', 'guid', 'if', 'implements', 'int', 'int64', 'interface', 'internal', 'is', 'like', 'mod', 'new', 'next', 'null', 'public', 'private',
+  'protected', 'readonly', 'real', 'retry', 'return', 'static', 'str', 'super', 'switch', 'this', 'throw', 'timeofday', 'true', 'try',
   'ttsabort', 'ttsbegin', 'ttscommit', 'utcdatetime', 'var', 'void', 'while',
 ];
 
@@ -32,7 +32,7 @@ export const ALL_KEYWORDS = [
 /** Statements that start with one of these words come in a later step. */
 export const UNSUPPORTED_STATEMENTS: Record<string, string> = {
   select: 'select', next: 'next', insert_recordset: 'insert_recordset', update_recordset: 'update_recordset',
-  delete_from: 'delete_from', using: 'using', breakpoint: 'breakpoint', super: 'super', flush: 'flush', delegate: 'delegates',
+  delete_from: 'delete_from', using: 'using', breakpoint: 'breakpoint', flush: 'flush',
 };
 
 /** The runtime functions of the X++ reference, so that a missing one is named as such. */

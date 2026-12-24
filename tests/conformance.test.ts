@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { loadCases, runCase, SKIPPED, usesDotNet } from './conformance/cases.ts';
 
 // How many cases pass today. The number only goes up: raise it when a step adds features.
-const PASSING = 324;
+const PASSING = 352;
 
 const cases = loadCases();
 const outcomes = cases.map((c) => ({ name: c.name, case: c, ...runCase(c) }));

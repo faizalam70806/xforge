@@ -4,6 +4,7 @@ import type { Program } from './bytecode.ts';
 import { dateText, dateTimeText } from './dates.ts';
 import { decCompare, decFromInt, decIsWhole, decParse, decToFixed, decToText, decTruncate, type Dec } from './decimal.ts';
 import { SYSTEM_ENUM, type EnumInfo } from './enums.ts';
+import type { Question } from './library/dialogs.ts';
 import type { VmState } from './vm.ts';
 
 /** A value of an anytype whose form alone does not tell its type: a date is a plain number, for example. */
@@ -16,6 +17,8 @@ export interface Box {
 
 export interface Con {
   items: Value[];
+  /** The class whose method pack made it. Only create of this class can read it. */
+  packed?: string;
 }
 
 export interface Arr {
@@ -77,11 +80,41 @@ export function unsupported(what: string): never {
   throw new RunError(what, 'unsupported');
 }
 
+/** A function of the system wants to know something from the user. The program waits for the answer. */
+export class Ask {
+  readonly question: Question;
+  /** The object that keeps the answer. */
+  readonly target: Value;
+
+  constructor(question: Question, target: Value) {
+    this.question = question;
+    this.target = target;
+  }
+}
+
+/** A function of the system wants a function of the program to run in its place. */
+export class Invoke {
+  readonly fn: number;
+  readonly values: Value[];
+
+  constructor(fn: number, values: Value[]) {
+    this.fn = fn;
+    this.values = values;
+  }
+}
+
 export type LogLevel = 'info' | 'warning' | 'error';
+
+/** A place in the code that belongs to a message. */
+export interface Place {
+  file: string;
+  line: number;
+  col: number;
+}
 
 /** What a program can reach outside of itself. */
 export interface Host {
-  log(level: LogLevel, text: string): void;
+  log(level: LogLevel, text: string, at?: Place): void;
   /** Keeps only the first messages of this run. infolog.clear and retry need it. */
   cutLog?(count: number): void;
   /** The clock of the computer, in milliseconds. */
@@ -93,6 +126,8 @@ export interface Context {
   host: Host;
   state: VmState;
   program: Program;
+  /** Turns the value of an anytype into a type. */
+  convert(value: Value, key: string): Value;
 }
 
 /** Writes a message and remembers it for infolog.text. */
@@ -129,7 +164,7 @@ export const isObj = (v: Value): v is Obj => typeof v === 'object' && v !== null
 export const EMPTY_CON: Con = { items: [] };
 export const EMPTY_GUID = '00000000-0000-0000-0000-000000000000';
 
-export type Kind = 'null' | 'int' | 'int64' | 'real' | 'str' | 'boolean' | 'container' | 'object' | Box['t'];
+export type Kind = 'null' | 'int' | 'int64' | 'real' | 'str' | 'boolean' | 'container' | 'object' | 'record' | Box['t'];
 
 /** The type a value of an anytype has. */
 export function kindOf(v: Value): Kind {
@@ -155,6 +190,12 @@ const KIND_NAMES: Partial<Record<Kind, string>> = { null: 'an empty anytype', ob
 export function aKind(v: Value): string {
   const kind = kindOf(v);
   return KIND_NAMES[kind] ?? `${/^([aeio]|un)/.test(kind) ? 'an' : 'a'} ${kind}`;
+}
+
+/** The object that a method works on. */
+export function there(o: Value): Obj {
+  if (o === null) throw new RunError('This object is null. It needs new before its members can be used.');
+  return o as Obj;
 }
 
 // ---- text
@@ -392,10 +433,18 @@ export function fromAny(v: Value, key: string, program: Program): Value {
       break;
     case 'class':
       if (v === null) return null;
-      if (isObj(v) && className(v, program).toLowerCase() === detail.toLowerCase()) return v;
+      if (isObj(v) && isInstance(v, detail.toLowerCase(), program)) return v;
       break;
   }
   return unsupported(`${aKind(v)} as the value of ${detail || `a ${kind}`}`);
+}
+
+/** Is this object of the class with this name, or of one that comes from it? The name is in lower case. */
+export function isInstance(o: Obj, name: string, program: Program): boolean {
+  if (name === 'object') return true;
+  if (typeof o.cls === 'string') return o.cls.toLowerCase() === name;
+  const { kinds, system } = program.classes[o.cls];
+  return kinds.includes(name) || system.toLowerCase() === name;
 }
 
 export function className(o: Obj, program: Program): string {

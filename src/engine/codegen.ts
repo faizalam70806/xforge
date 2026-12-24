@@ -2,6 +2,8 @@
 
 import type { BinaryOp, Expr, MethodDecl, Stmt, Variable } from './ast.ts';
 import { ANY_OPERATORS, GOES_ON_THROWING, Op, type ArrayStart, type FunctionCode, type TryCode } from './bytecode.ts';
+import { memberIndex } from './builtins.ts';
+import { findMethod, initializers, type ClassSymbol } from './classes.ts';
 import { DEC_ZERO } from './decimal.ts';
 import { SYSTEM_ENUMS } from './enums.ts';
 import { EMPTY_CON, EMPTY_GUID, type Value } from './runtime.ts';
@@ -118,12 +120,36 @@ export function generate(method: MethodDecl, name: string, file: string): Functi
 }
 
 /** The first function of a program. It calls the method that the user starts. */
-export function starter(method: MethodDecl, file: string): FunctionCode {
+export function starter(method: MethodDecl, file: string, inits: MethodDecl[] = []): FunctionCode {
   const info = method.info!;
   const code: number[] = [];
-  for (let i = 0; i < info.params.length; i++) code.push(Op.CONST, 0);
+  for (const init of inits) code.push(Op.CALL, init.info!.index, 0, Op.POP);
+  // The only parameter that a started method can have is the Args of main.
+  for (let i = 0; i < info.params.length; i++) code.push(Op.CALL_BUILTIN, memberIndex('args', 'new')!, 0);
   code.push(Op.CALL, info.index, info.params.length, Op.RETURN);
-  return { name: '', file, code: Int32Array.from(code), constants: [{ cls: 'Args', f: [] }], initial: [], variables: [], params: 0, tries: [], positions: Int32Array.of(0, method.start) };
+  return { name: '', file, code: Int32Array.from(code), constants: [], initial: [], variables: [], params: 0, types: [], returns: 'anytype', tries: [], positions: Int32Array.of(0, method.start) };
+}
+
+/** Runs one test method with an object of its own: new, setUp, the test and tearDown, even after an error. */
+export function testStarter(cls: ClassSymbol, test: MethodDecl, file: string, inits: MethodDecl[]): FunctionCode {
+  const { nameStart: start, nameEnd: end } = test;
+  const at = { start, end };
+  const type: Type = { k: 'class', name: cls.name };
+  const none = { name: 'void', ...at };
+  const object: Expr = { k: 'name', name: 'object', slot: 0, type, ...at };
+  const send = (name: string): Stmt => ({ k: 'call', call: { k: 'send', x: object, name, args: [], type: { k: 'void' }, ...at }, ...at });
+  const creator = findMethod(cls, 'new')?.method;
+  const method: MethodDecl = {
+    ...none, nameStart: start, nameEnd: end, modifiers: [], attributes: [], returns: none, params: [],
+    body: [
+      ...inits.map((init): Stmt => ({ k: 'call', call: { k: 'invoke', method: init, args: [], type: { k: 'void' }, ...at }, ...at })),
+      { k: 'assign', op: '=', target: object, value: { k: 'new', cls: cls.name, index: cls.index, creator, inits: initializers(cls), args: [], type, ...at }, ...at },
+      send('setUp'),
+      { k: 'try', slot: 1, catches: [], body: send(test.name), last: send('tearDown'), ...at },
+    ],
+    info: { index: -1, returns: { k: 'void' }, params: [], self: 0, slots: [{ name: '', type }, { name: '', type: { k: 'int' } }, { name: '', type: { k: 'anytype' } }] },
+  };
+  return generate(method, '', file);
 }
 
 /** A function that only calculates the start value of a field. */
@@ -131,7 +157,7 @@ export function calculation(init: Expr, file: string): FunctionCode {
   const { start, end } = init;
   const none = { name: '', start, end };
   const method: MethodDecl = {
-    ...none, nameStart: start, nameEnd: end, modifiers: [], returns: none, params: [], body: [{ k: 'return', value: init, start, end }],
+    ...none, nameStart: start, nameEnd: end, modifiers: [], attributes: [], returns: none, params: [], body: [{ k: 'return', value: init, start, end }],
     info: { index: -1, returns: init.type!, params: [], self: 0, slots: [] },
   };
   return generate(method, '', file);
@@ -168,15 +194,18 @@ class Generator {
   run(name: string, file: string): FunctionCode {
     const { method } = this;
     const info = method.info!;
+    if (info.subscribers) return this.delegate(name, file, info.subscribers, info.handlers!);
     method.params.forEach((p, i) => {
       const slot = i + info.self;
       const type = info.params[i];
-      if (p.init) {
+      // A wrapper has the default values of the method that it wraps.
+      const init = p.init ?? info.wraps?.params[i].init;
+      if (init) {
         // The default value belongs to the called method: it can use the parameters before it (conformance pD24).
         this.at(p.start);
         this.emit(Op.SKIP_PASSED, slot, -1);
         const skip = this.code.length - 1;
-        this.expr(p.init);
+        this.expr(init);
         this.emit(Op.STORE, slot);
         this.land(skip);
       }
@@ -187,6 +216,34 @@ class Generator {
     this.at(Math.max(method.start, method.end - 1));
     this.constant(defaultValue(info.returns));
     this.emit(Op.RETURN);
+    return this.finish(name, file);
+  }
+
+  /** A delegate calls its handlers one after the other: first those with an attribute, then the added ones. */
+  private delegate(name: string, file: string, list: { index: number; isStatic: boolean }, handlers: MethodDecl[]): FunctionCode {
+    const info = this.method.info!;
+    const count = info.params.length;
+    const counter = info.slots.length;
+    info.slots.push({ name: '', type: { k: 'int' } });
+    this.at(this.method.start);
+    for (const handler of handlers) {
+      for (let i = 0; i < count; i++) this.emit(Op.LOAD, i + info.self);
+      this.emit(Op.CALL, handler.info!.index, count, Op.POP);
+    }
+    const top = this.code.length;
+    if (list.isStatic) this.emit(Op.LOAD_STATIC, list.index);
+    else this.emit(Op.LOAD, 0, Op.LOAD_FIELD, list.index);
+    this.emit(Op.NEXT_HANDLER, counter, count, -1);
+    const out = this.code.length - 1;
+    this.emit(Op.POP, Op.JUMP, top);
+    this.land(out);
+    this.constant(null);
+    this.emit(Op.RETURN);
+    return this.finish(name, file);
+  }
+
+  private finish(name: string, file: string): FunctionCode {
+    const info = this.method.info!;
     return {
       name,
       file,
@@ -195,6 +252,8 @@ class Generator {
       initial: info.slots.map((s) => defaultValue(s.type)),
       variables: info.slots.map((s) => s.name),
       params: info.self + info.params.length,
+      types: info.params.map(typeKey),
+      returns: typeKey(info.returns),
       tries: this.tries,
       positions: Int32Array.from(this.positions),
     };
@@ -341,6 +400,19 @@ class Generator {
         return this.switch(s);
       case 'try':
         return this.try(s);
+      case 'subscribe': {
+        const { target, handler } = s;
+        this.address(target);
+        this.current(target);
+        if (handler.k === 'handler' && handler.x) {
+          this.expr(handler.x);
+          const isPrivate = handler.method!.modifiers.includes('private');
+          this.emit(Op.MAKE_HANDLER, isPrivate ? 1 : 2, isPrivate ? handler.method!.info!.index : this.pool(handler.name.toLowerCase()));
+        } else if (handler.k === 'handler') this.emit(Op.MAKE_HANDLER, 0, handler.method!.info!.index);
+        this.emit(Op.SUBSCRIBE, s.add ? 1 : 0);
+        this.store(target);
+        return;
+      }
       case 'throw':
         if (s.value) {
           this.expr(s.value);
@@ -637,13 +709,35 @@ class Generator {
         this.emit(Op.CALL_BUILTIN, e.index, e.args.length);
         return;
       case 'invoke': {
+        if (e.x) {
+          this.expr(e.x);
+          if (e.x.k !== 'name' || e.x.name !== 'this') {
+            this.at(e.start);
+            this.emit(Op.NOT_NULL);
+          }
+        }
         this.values(e.args);
         this.at(e.start);
         const index = e.method.info!.index;
         if (e.link) this.emit(Op.CALL_LOCAL, index, e.args.length, e.link === 'outer' ? 1 : 0);
-        else this.emit(Op.CALL, index, e.args.length);
+        else this.emit(Op.CALL, index, e.args.length + (e.x ? 1 : 0));
         return;
       }
+      case 'sendLate':
+        this.expr(e.x);
+        this.values(e.args);
+        this.at(e.start);
+        this.emit(Op.SEND_LATE, this.pool(e.name), e.args.length);
+        return;
+      case 'isA':
+        this.expr(e.x);
+        this.emit(Op.IS_A, this.pool(e.key));
+        return;
+      case 'asA':
+        this.expr(e.x);
+        this.at(e.start);
+        this.emit(Op.AS_A, this.pool(e.key), e.strict ? 1 : 0);
+        return;
       case 'send':
         this.expr(e.x);
         this.values(e.args);
@@ -652,6 +746,7 @@ class Generator {
         return;
       case 'new':
         this.emit(Op.NEW_OBJECT, e.index!);
+        for (const init of e.inits ?? []) this.emit(Op.DUP, Op.CALL, init.info!.index, 1, Op.POP);
         if (e.creator) {
           this.emit(Op.DUP);
           this.values(e.args);

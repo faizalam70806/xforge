@@ -1,0 +1,291 @@
+// Finds out which classes belong together and checks the rules between them.
+
+import type { Expr, MethodDecl, Stmt } from './ast.ts';
+import { memberIndex, SYSTEM_CLASSES } from './builtins.ts';
+import { sameParameters, type FileUnit, type ProjectSymbols } from './checker.ts';
+import {
+  ancestors, attributeFlag, EXTENDABLE, findAttribute, findMethod, nameArgument, originalMethod, systemAttribute, type ClassSymbol, type Found,
+} from './classes.ts';
+import { sameType, typeName } from './types.ts';
+
+interface Entry {
+  cls: ClassSymbol;
+  unit: FileUnit;
+}
+
+function entries(symbols: ProjectSymbols): Entry[] {
+  return [...symbols.classes.values()].map((cls) => ({ cls, unit: symbols.units.find((u) => u.id === cls.file)! }));
+}
+
+const missing = (what: string): string => `The ${what} does not exist in this project. If it belongs to Dynamics 365, it is not supported yet.`;
+
+/** Reads extends, implements and [ExtensionOf]. */
+export function linkClasses(symbols: ProjectSymbols): void {
+  const all = entries(symbols);
+  for (const { cls, unit } of all) {
+    const { decl } = cls;
+    const { bag } = unit;
+    const { base, interfaces } = decl;
+    if (base) {
+      const found = symbols.classes.get(base.name.toLowerCase());
+      const system = SYSTEM_CLASSES.get(base.name.toLowerCase());
+      const report = (message: string): void => bag.add('name', message, base.start, base.end);
+      if (!found) {
+        if (!system) bag.add('unknown', missing(`class ${base.name}`), base.start, base.end);
+        else if (!EXTENDABLE.has(system.toLowerCase()) || decl.isInterface) bag.unsupported(`extends ${system}`, base.start, base.end);
+        else cls.system = system;
+      } else {
+        unit.uses.add(found.file);
+        if (found.decl.isInterface !== decl.isInterface) {
+          report(decl.isInterface ? `${found.name} is a class. An interface extends another interface.` : `${found.name} is an interface. Use implements.`);
+        } else if (found.decl.modifiers.includes('final')) report(`${found.name} is final, so no class can extend it.`);
+        else if (decl.isInterface) cls.interfaces.push(found);
+        else cls.base = found;
+      }
+    }
+    for (const ref of interfaces) {
+      const found = symbols.classes.get(ref.name.toLowerCase());
+      if (!found) bag.add('unknown', missing(`interface ${ref.name}`), ref.start, ref.end);
+      else if (!found.decl.isInterface) bag.add('name', `${found.name} is a class, not an interface. Use extends.`, ref.start, ref.end);
+      else {
+        unit.uses.add(found.file);
+        cls.interfaces.push(found);
+      }
+    }
+    extension(symbols, cls, unit);
+  }
+  for (const { cls, unit } of all) breakCircle(cls, unit);
+  for (const { cls } of all) {
+    let top = cls;
+    while (top.base) top = top.base;
+    cls.system = top.system;
+  }
+  for (const { cls, unit } of all) {
+    const { decl } = cls;
+    // Without this, a program could use an object whose extensions it does not know.
+    for (const other of cls.extensions) unit.uses.add(other.file);
+    const isStatic = decl.modifiers.includes('static');
+    if (isStatic && /_Extension$/i.test(decl.name)) {
+      for (const [name, method] of cls.methods) {
+        const open = method.modifiers.includes('static') && !method.modifiers.some((w) => w === 'private' || w === 'protected');
+        if (open && method.params.length) symbols.staticExtensions.set(name, [...(symbols.staticExtensions.get(name) ?? []), { method, owner: cls }]);
+      }
+    }
+  }
+}
+
+function breakCircle(cls: ClassSymbol, unit: FileUnit): void {
+  const seen = new Set<ClassSymbol>([cls]);
+  const ref = cls.decl.base;
+  const visit = (c: ClassSymbol): boolean => [c.base, ...c.interfaces].some((above) => above !== undefined && (above === cls || (!seen.has(above) && (seen.add(above), visit(above)))));
+  if (!visit(cls)) return;
+  if (ref) unit.bag.add('name', `${cls.name} extends itself in a circle.`, ref.start, ref.end);
+  cls.base = undefined;
+  cls.interfaces = [];
+}
+
+/** [ExtensionOf(classStr(Name))] */
+function extension(symbols: ProjectSymbols, cls: ClassSymbol, { bag, uses }: FileUnit): void {
+  const { decl } = cls;
+  const attribute = findAttribute(decl.attributes, 'ExtensionOf');
+  if (!attribute) return;
+  const target = nameArgument(attribute.args[0]);
+  const at = attribute.args[0] ?? attribute;
+  if (!target) return bag.add('syntax', 'ExtensionOf needs the name of a class, such as ExtensionOf(classStr(Shop)).', at.start, at.end);
+  if (target.by !== 'classstr') return bag.unsupported(`ExtensionOf(${target.by}(...))`, at.start, at.end);
+  if (!decl.modifiers.includes('final')) bag.add('name', 'A class with ExtensionOf must be final.', decl.nameStart, decl.nameEnd);
+  if (!/_Extension$/i.test(decl.name)) bag.add('name', 'The name of a class with ExtensionOf must end with _Extension.', decl.nameStart, decl.nameEnd);
+  if (decl.base) bag.add('name', 'A class with ExtensionOf cannot extend another class.', decl.base.start, decl.base.end);
+  const found = symbols.classes.get(target.name.toLowerCase());
+  if (found) {
+    uses.add(found.file);
+    if (found === cls || found.decl.attributes.some((a) => systemAttribute(a.name) === 'ExtensionOf')) {
+      return bag.add('name', `${found.name} is an extension itself.`, at.start, at.end);
+    }
+    if (found.decl.isInterface) return bag.unsupported('an extension of an interface', at.start, at.end);
+    cls.target = found;
+    found.extensions.push(cls);
+    return;
+  }
+  const system = SYSTEM_CLASSES.get(target.name.toLowerCase());
+  if (!system) return bag.add('unknown', missing(`class ${target.name}`), at.start, at.end);
+  if (decl.fields.length) return bag.unsupported(`variables in an extension of ${system}`, decl.fields[0].start, decl.fields[0].end);
+  cls.systemTarget = system;
+  const key = system.toLowerCase();
+  symbols.systemExtensions.set(key, [...(symbols.systemExtensions.get(key) ?? []), cls]);
+}
+
+const LEVEL = ['private', 'protected', 'public'];
+
+/** How far a method can be seen. Without a word it is public. */
+function level(m: MethodDecl): number {
+  return m.modifiers.includes('internal') ? 2 : LEVEL.indexOf(m.modifiers.find((w) => LEVEL.includes(w)) ?? 'public');
+}
+
+/** The rules between a class and the ones it belongs to. The signatures are known here, the code is not checked yet. */
+export function checkMembers(symbols: ProjectSymbols): void {
+  for (const { cls, unit } of entries(symbols)) {
+    const { decl, name } = cls;
+    const { bag } = unit;
+    const isAbstract = decl.modifiers.includes('abstract');
+    if (isAbstract && decl.modifiers.includes('final')) bag.add('name', `${name} cannot be abstract and final.`, decl.nameStart, decl.nameEnd);
+    attributes(symbols, unit, decl.attributes);
+    for (const field of decl.fields) attributes(symbols, unit, field.attributes);
+
+    for (const method of decl.methods) {
+      const report = (message: string): void => bag.add('name', message, method.nameStart, method.nameEnd);
+      const key = method.name.toLowerCase();
+      attributes(symbols, unit, method.attributes);
+      subscribe(symbols, unit, cls, method);
+      if (method.modifiers.includes('abstract')) {
+        if (!isAbstract) report(`${method.name} is abstract, so the class ${name} must be abstract too.`);
+        if (method.modifiers.some((w) => w === 'static' || w === 'final' || w === 'private')) report(`An abstract method cannot be static, final or private.`);
+      }
+      if (key === 'typenew' && method.body.length) bag.unsupported('typeNew', method.nameStart, method.nameEnd);
+      if (key === 'new') {
+        if (method.modifiers.includes('static')) report('new cannot be static.');
+        if ((cls.target || cls.systemTarget) && (method.params.length || method.body.length)) {
+          bag.unsupported('code or parameters in the method new of an extension', method.nameStart, method.nameEnd);
+        }
+        continue;
+      }
+      if (cls.target) wrapper(cls, method, unit);
+      else if (cls.systemTarget) {
+        if (memberIndex(cls.systemTarget.toLowerCase(), key) !== undefined) bag.unsupported(`wrapping a method of ${cls.systemTarget}`, method.nameStart, method.nameEnd);
+      } else override(cls, method, unit);
+    }
+    if (!decl.isInterface && !isAbstract && !cls.target) complete(cls, unit);
+  }
+}
+
+function differences(method: MethodDecl, other: Found): string | undefined {
+  const [mine, theirs] = [method.info!, other.method.info!];
+  const title = `${other.owner.name}.${other.method.name}`;
+  if (mine.self !== theirs.self) return `${title} is ${theirs.self ? 'not static' : 'static'}, so this method must be the same.`;
+  if (!sameParameters(method, other.method)) return `${method.name} needs the same parameters as ${title}.`;
+  if (!sameType(mine.returns, theirs.returns) && mine.returns.k !== 'error' && theirs.returns.k !== 'error') return `${method.name} must return the same type as ${title}: ${typeName(theirs.returns)}.`;
+  return undefined;
+}
+
+function override(cls: ClassSymbol, method: MethodDecl, { bag }: FileUnit): void {
+  const report = (message: string): void => bag.add('name', message, method.nameStart, method.nameEnd);
+  const other = cls.base && originalMethod(cls.base, method.name);
+  if (!other) return;
+  const { method: above, owner } = other;
+  if (above.modifiers.includes('private')) return bag.unsupported(`a method with the name of a private method of ${owner.name}`, method.nameStart, method.nameEnd);
+  // Each class has its own static methods.
+  if (!method.info!.self && !above.info!.self) return;
+  if (above.modifiers.includes('final')) return report(`${owner.name}.${above.name} is final, so ${cls.name} cannot replace it.`);
+  const problem = differences(method, other);
+  if (problem) return report(problem);
+  if (level(method) < level(above)) report(`${method.name} must be ${LEVEL[level(above)]}, as in ${owner.name}.`);
+}
+
+/** Every method of an interface and every abstract method needs code. */
+function complete(cls: ClassSymbol, { bag }: FileUnit): void {
+  const { decl } = cls;
+  const lacks = (what: string): void => bag.add('name', `${cls.name} needs the method ${what}.`, decl.nameStart, decl.nameEnd);
+  for (const above of ancestors(cls).slice(1)) {
+    for (const [key, method] of above.methods) {
+      if (above.decl.isInterface) {
+        const found = originalMethod(cls, key);
+        if (!found) return lacks(`${method.name} of the interface ${above.name}`);
+        const problem = differences(found.method, { method, owner: above });
+        const { nameStart, nameEnd } = found.owner === cls ? found.method : decl;
+        if (problem) bag.add('name', problem, nameStart, nameEnd);
+        else if (level(found.method) < 2) bag.add('name', `${method.name} must be public, because it belongs to the interface ${above.name}.`, nameStart, nameEnd);
+      } else if (method.modifiers.includes('abstract') && findMethod(cls, key)?.method.modifiers.includes('abstract')) {
+        return lacks(`${method.name}, which is abstract in ${above.name}`);
+      }
+    }
+  }
+}
+
+/** A method of an extension that has the name of one of the extended class. */
+function wrapper(cls: ClassSymbol, method: MethodDecl, { bag }: FileUnit): void {
+  const report = (message: string): void => bag.add('name', message, method.nameStart, method.nameEnd);
+  const other = originalMethod(cls.target!, method.name);
+  if (!other || other.owner.target) {
+    const twin = other && other.owner !== cls && other.method.info!.self === method.info!.self;
+    if (twin && level(method) > 0) bag.unsupported(`the same new method in two extensions of ${cls.target!.name}`, method.nameStart, method.nameEnd);
+    return;
+  }
+  const { method: above, owner } = other;
+  const title = `${owner.name}.${above.name}`;
+  if (level(above) === 0) return report(`${title} is private, so an extension cannot wrap it.`);
+  const wrappable = attributeFlag(above.attributes, 'Wrappable');
+  if (wrappable === false || attributeFlag(above.attributes, 'Hookable') === false) return report(`${title} does not allow to be wrapped.`);
+  if (above.modifiers.includes('final') && wrappable !== true) return report(`${title} is final, so an extension cannot wrap it.`);
+  const problem = differences(method, other);
+  if (problem) return report(problem);
+  const value = method.params.find((p) => p.init);
+  // The reference: the wrapper must not repeat the default value.
+  if (value) return bag.add('name', `Leave out the default value of ${value.name}. ${title} has it already.`, value.start, value.end);
+  method.info!.wraps = above;
+  if (!findAttribute(above.attributes, 'Replaceable')) callsNext(method, bag);
+}
+
+/** The reference: a wrapper always calls next, and not inside of an if, a loop or a logical expression. */
+function callsNext(method: MethodDecl, bag: FileUnit['bag']): void {
+  let found = 0;
+  let left = false;
+  const misplaced = (e: { start: number; end: number }, where: string): void => bag.add('syntax', `next must always run, so it cannot stand ${where}.`, e.start, e.end);
+  const look = (node: unknown, where: string): void => {
+    if (Array.isArray(node)) return node.forEach((n) => look(n, where));
+    if (typeof node !== 'object' || node === null || !('k' in node)) {
+      if (typeof node === 'object' && node !== null) for (const value of Object.values(node)) look(value, where);
+      return;
+    }
+    const e = node as Expr | Stmt;
+    if (e.k === 'next') {
+      found++;
+      if (where) misplaced(e, where);
+      else if (left) misplaced(e, 'behind a return');
+    }
+    let inner = where;
+    if (e.k === 'if' || e.k === 'switch') inner = 'inside of an if or a switch';
+    else if (e.k === 'while' || e.k === 'doWhile' || e.k === 'for') inner = 'inside of a loop';
+    else if (e.k === 'conditional' || (e.k === 'binary' && (e.op === '&&' || e.op === '||'))) inner = 'inside of a logical expression';
+    for (const [key, value] of Object.entries(e)) if (key !== 'type' && key !== 'info') look(value, inner);
+    if (e.k === 'return') left = true;
+  };
+  look(method.body, '');
+  if (!found) bag.add('name', `This method wraps ${method.name}, so it must call next ${method.name}(...).`, method.nameStart, method.nameEnd);
+}
+
+function attributes(symbols: ProjectSymbols, { bag, uses }: FileUnit, list: MethodDecl['attributes']): void {
+  for (const a of list) {
+    if (systemAttribute(a.name)) continue;
+    const key = a.name.toLowerCase();
+    const cls = symbols.classes.get(key) ?? symbols.classes.get(`${key}attribute`);
+    if (!cls) {
+      const known = /^(pre|post)handlerfor$/.test(key);
+      if (known) bag.unsupported(`${a.name}. Use next in an extension instead`, a.start, a.end);
+      else bag.add('unknown', missing(`attribute ${a.name}`), a.start, a.end);
+    } else {
+      uses.add(cls.file);
+      if (cls.system !== 'SysAttribute') bag.add('type', `${cls.name} is not an attribute, because it does not extend SysAttribute.`, a.start, a.end);
+    }
+  }
+}
+
+/** [SubscribesTo(classStr(Shop), delegateStr(Shop, sold))] */
+function subscribe(symbols: ProjectSymbols, unit: FileUnit, cls: ClassSymbol, method: MethodDecl): void {
+  const attribute = findAttribute(method.attributes, 'SubscribesTo');
+  if (!attribute) return;
+  const { bag } = unit;
+  const report = (message: string): void => bag.add('name', message, attribute.start, attribute.end);
+  const [where, what] = attribute.args;
+  const target = nameArgument(where);
+  const event = nameArgument(what, 1);
+  if (target?.by !== 'classstr' || event?.by !== 'delegatestr') return report('SubscribesTo needs classStr(Shop) and delegateStr(Shop, sold).');
+  const owner = symbols.classes.get(target.name.toLowerCase());
+  if (!owner) return bag.add('unknown', missing(`class ${target.name}`), where.start, where.end);
+  const delegate = originalMethod(owner, event.name)?.method;
+  if (!delegate?.isDelegate) return report(`The class ${owner.name} has no delegate ${event.name}.`);
+  if (method.info!.self) return report('A method with SubscribesTo must be static.');
+  if (!sameParameters(delegate, method)) return report(`${method.name} needs the same parameters as the delegate ${delegate.name}.`);
+  delegate.info!.handlers!.push(method);
+  // Whoever uses the class with the delegate also runs this file.
+  symbols.units.find((u) => u.id === owner.file)!.uses.add(cls.file);
+}

@@ -1,20 +1,26 @@
 // All functions, methods, classes and objects of the system.
 
 import type { Builtin } from './library/builtin.ts';
+import { COLLECTIONS } from './library/collections.ts';
 import { DATES } from './library/dates.ts';
+import { DIALOGS } from './library/dialogs.ts';
 import { NUMBERS } from './library/numbers.ts';
+import { OBJECTS } from './library/objects.ts';
 import { SYSTEM } from './library/system.ts';
+import { TESTS } from './library/tests.ts';
 import { TEXT } from './library/text.ts';
 import { VALUES } from './library/values.ts';
 import { typeName } from './types.ts';
 
 export type { Builtin, BuiltinParameter } from './library/builtin.ts';
 
-export const BUILTINS: Builtin[] = [...SYSTEM, ...TEXT, ...VALUES, ...NUMBERS, ...DATES];
+export const BUILTINS: Builtin[] = [
+  ...SYSTEM, ...TEXT, ...VALUES, ...NUMBERS, ...DATES, ...COLLECTIONS, ...OBJECTS, ...DIALOGS, ...TESTS,
+];
 
 /** By their name in lower case. A type can be in the list before its methods are. */
 export const SYSTEM_CLASSES = new Map(
-  ['Application', 'Args', 'ClassFactory', 'DateTimeUtil', 'Global', 'Info', 'Object', 'xSession'].map((name) => [name.toLowerCase(), name]),
+  [...new Set(['Global', 'Object', 'SysAttribute', ...BUILTINS.flatMap((b) => b.cls ?? [])])].sort().map((name) => [name.toLowerCase(), name]),
 );
 
 /** The objects that exist without a declaration, and their classes. */
