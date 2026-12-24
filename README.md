@@ -24,6 +24,7 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 - **Unit tests.** A class that extends SysTestCase shows for each test method whether it passed.
 - **Files from Visual Studio.** Choose the folder of an F&O model, and its classes, enums and tables become a project here. The page lists what it had to leave out, such as forms and security. A project can go back as the XML files of F&O. Nobody has built such files in F&O yet, so check them there.
 - **Share a program as a link.** The code is packed into the address itself, behind the `#`, which a browser does not send to any server. Whoever opens it gets the files as a new project. Nothing starts by itself.
+- **Works without internet.** After the first visit, the page is on your computer and opens offline. Chrome and Edge can install it like an app, with the button under the files. On an iPhone or iPad, use Share and then Add to Home Screen.
 - **26 exercises that check themselves**, from the first `info` to joins and transactions. Run calls your code with more values, says in plain words what is still wrong, and there are hints and a solution.
 - **26 examples** from easy to hard.
 

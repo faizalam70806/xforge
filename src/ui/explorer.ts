@@ -79,6 +79,12 @@ export class Explorer {
     );
   }
 
+  /** Shows a button under the files while the browser can install the page. */
+  offerInstall(install: (() => void) | undefined): void {
+    this.element.querySelector('.install')?.remove();
+    if (install) this.element.lastElementChild!.before(h('button', { type: 'button', class: 'key install', onclick: install }, icon('download'), h('span', {}, 'Install as an app')));
+  }
+
   private clearSearch(): void {
     this.searchBox.value = '';
     this.render();

@@ -833,6 +833,11 @@ h1 {
   line-height: 1.4;
 }
 
+.install {
+  justify-content: center;
+  margin: 10px 8px 0 16px;
+}
+
 /* ---- tabs and editor */
 
 main {

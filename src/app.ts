@@ -19,7 +19,8 @@ import { MAX_OUTPUT, shortened, Versions, type Version } from './store/versions.
 import { hasClass, isFile, renameClass, Workspace, type FileKind, type Item, type ItemKind } from './store/workspace.ts';
 import { DataView } from './ui/data-view.ts';
 import { addTaps, h, icon, iconButton, press, slidePlate, splitter, tap } from './ui/dom.ts';
-import { createEditor, type CodeEditor } from './ui/editor.ts';
+import { onInstallable, startOffline } from './offline/page.ts';
+import { createEditor, isMobileBrowser, type CodeEditor } from './ui/editor.ts';
 import { EnumEditor } from './ui/enum-editor.ts';
 import { Explorer } from './ui/explorer.ts';
 import { Links } from './ui/links.ts';
@@ -82,6 +83,7 @@ export class App {
   private readonly verdicts = new Map<string, Verdict>();
   private readonly task = new TaskView({ open: (step) => this.nextExercise(step), restart: () => this.restartExercise() });
   private readonly debug: Debugger;
+  private install: (() => void) | undefined;
   private cursorLine = 1;
   private readonly explorer: Explorer;
   private readonly panel: Panel;
@@ -123,6 +125,10 @@ export class App {
       console.error(e);
     }
     const app = new App(root, new Workspace(items, fixedItems()), db);
+    onInstallable((install) => {
+      app.install = install;
+      app.explorer.offerInstall(install);
+    });
     if (!items.length) app.firstVisit();
     app.restore();
     await app.loadEditor();
@@ -130,6 +136,9 @@ export class App {
     // Versions, rows and folders of projects that are gone for good only take space.
     await db?.cleanUp().catch(console.error);
     await app.transfer.load().catch(console.error);
+    await startOffline(!isMobileBrowser(), (use) =>
+      showToast('A new version of XFORGE++ is ready', { label: 'Use it now', run: () => void (app.saver?.flush() ?? Promise.resolve()).then(use) }),
+    ).catch(console.error);
   }
 
   private constructor(root: HTMLElement, workspace: Workspace, db: Database | undefined) {
@@ -1086,6 +1095,7 @@ export class App {
       ...(project ? this.transfer.menu(project.id).map(({ label, icon: sign, run }): PaletteItem => ({ label, icon: sign, run })) : []),
       ...(this.activeItem ? [{ label: 'Copy a link to the open file', icon: 'link', run: () => void this.links.shareFile(this.view.active!) } as const] : []),
       ...(project ? [{ label: `Copy a link to the project ${project.name}`, icon: 'link', run: () => void this.links.shareProject(project.id) } as const] : []),
+      ...(this.install ? [{ label: 'Install XFORGE++ as an app', icon: 'download', run: this.install } as const] : []),
       { label: 'Save now', icon: 'check', keys: `${ctrl}S`, run: () => void this.saveNow() },
       ...views.map(([view, name]): PaletteItem => ({ label: `Show ${name}`, icon: 'table', run: () => this.panel.show(view) })),
       ...THEMES.filter(({ theme }) => theme !== this.theme).map(({ theme, name, sign }): PaletteItem => ({ label: `Use the ${name.toLowerCase()} theme`, icon: sign, run: () => this.useTheme(theme) })),

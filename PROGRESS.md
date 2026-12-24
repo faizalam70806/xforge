@@ -14,8 +14,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 8. **Done: published.** Repo https://github.com/faizalam70806/xforge, page https://faizalam70806.github.io/xforge/. Each push to main runs all tests and then updates the page.
 
 9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
-   - Done: the debugger, exercises that check themselves, share links, F&O files in and out.
-   - Next: offline use, a better editor for phones, more of X++, simple forms.
+   - Done: the debugger, exercises that check themselves, share links, F&O files in and out, offline use.
+   - Next: a better editor for phones, more of X++, simple forms.
    - Not started, needs a decision: accounts and cloud storage. They need a server.
 
 ## State of step 9
@@ -32,6 +32,9 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - F&O files: `src/store/fo-files.ts` reads and writes the XML of classes, enums and tables, `store/xml.ts` is a small XML reader without DTD. Ways in: a folder, a .zip, single files, dropping them. `readModel` lists what stays out. Extended data types of a model become the plain type of the field, labels in en-US become text.
 - Export cuts a class only at its braces, so code goes along that the playground cannot run. Statements without a class become a class with `main`.
 - `tests/rules.test.ts` and `tests/fo-files.test.ts` use the files of a real project: 14 objects go in and out without a change.
+- Offline: `src/offline/service-worker.js` keeps the files of a version, `offline/build.ts` puts the list and `index.html` into it (`dist/sw.js`), `offline/page.ts` registers it, only in a build. A new version waits: a message offers it, or the next visit with a single tab brings it in. The files of the version before stay for other tabs. Phones do not load the big editor.
+- Looked at in a real browser with the server's files taken away: opening, running a program, changing to a new version. The browser says that the page can be installed. Not tried: a real installation, Safari and Firefox.
+- The icons in `public` are the logo as PNG, made once with ImageMagick. In `icon-maskable.png` it is smaller, because phones cut the edges off.
 - Unverified: no F&O environment has read an exported file. `.axpp` packages are not supported.
 
 ## State of step 7
