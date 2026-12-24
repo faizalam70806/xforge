@@ -34,7 +34,7 @@ export class Grid<T> {
 
   constructor(options: GridOptions<T>) {
     this.options = options;
-    this.addButton = h('button', { type: 'button', class: 'grid-add', onclick: () => this.add() }, icon('plus'), `Add ${options.what}`);
+    this.addButton = h('button', { type: 'button', class: 'key small grid-add', onclick: () => this.add() }, icon('plus'), `Add ${options.what}`);
     this.element = h(
       'div',
       { class: 'grid' },

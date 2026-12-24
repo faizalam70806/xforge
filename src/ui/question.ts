@@ -3,7 +3,15 @@
 import type { Answer, Question, QuestionField } from '../engine/library/dialogs.ts';
 import { h, icon } from './dom.ts';
 
+/** A locked field shows its value, and nobody can change it. */
 function control(field: QuestionField): HTMLInputElement | HTMLSelectElement {
+  const element = inputFor(field);
+  if (field.isLocked) element.disabled = true;
+  if (field.help) element.title = field.help;
+  return element;
+}
+
+function inputFor(field: QuestionField): HTMLInputElement | HTMLSelectElement {
   if (field.input === 'choice') {
     const select = h('select', {});
     for (const choice of field.choices!) select.append(h('option', { value: choice.value }, choice.label));
@@ -24,7 +32,7 @@ export function askQuestion(question: Question, stopped: AbortSignal): Promise<A
     const controls = question.fields.map(control);
     const title = question.title || (question.kind === 'dialog' ? 'The program asks' : { info: 'Information', warning: 'Warning', error: 'Stop', question: 'Question' }[question.level]);
     const buttons = question.buttons.map(({ name, label }) =>
-      h('button', { type: 'submit', value: name, class: name === question.standard && 'primary', formnovalidate: name !== 'Ok' }, label),
+      h('button', { type: 'submit', value: name, class: name === question.standard ? 'key strong' : 'key', formnovalidate: name !== 'Ok' }, label),
     );
     const dialog = h(
       'dialog',
@@ -34,7 +42,11 @@ export function askQuestion(question: Question, stopped: AbortSignal): Promise<A
         { method: 'dialog' },
         h('h2', {}, title),
         question.text !== '' && h('p', { class: `question-text question-${question.level}` }, question.level !== 'question' && icon(question.level), h('span', {}, question.text)),
-        ...question.fields.map((field, i) => h('label', { class: 'question-field' }, h('span', {}, field.label), controls[i])),
+        ...question.fields.map((field, i) =>
+          field.input === 'group'
+            ? h('h3', { class: 'question-group' }, field.label)
+            : h('label', { class: 'question-field' }, h('span', {}, field.label), controls[i], field.help !== undefined && h('small', {}, field.help)),
+        ),
         h(
           'div',
           { class: 'dialog-buttons' },
@@ -65,6 +77,6 @@ export function askQuestion(question: Question, stopped: AbortSignal): Promise<A
     });
     document.body.append(dialog);
     dialog.showModal();
-    (controls[0] ?? buttons.find((b) => b.value === question.standard))?.focus();
+    (controls.find((c, i) => question.fields[i].input !== 'group' && !c.disabled) ?? buttons.find((b) => b.value === question.standard))?.focus();
   });
 }

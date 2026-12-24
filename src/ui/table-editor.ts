@@ -1,9 +1,9 @@
 // The editor of a table file. Its fields and indexes are in a grid, its methods in the code editor.
 
 import { readDesign, splitTableFile, TABLE_KINDS, writeTableFile, type FieldDesign, type IndexDesign, type TableDesign } from '../engine/tables.ts';
-import type { Diagnostic } from '../engine/source.ts';
+import type { Diagnostic, Fix } from '../engine/source.ts';
 import { h } from './dom.ts';
-import type { CodeEditor, EditorEvents } from './editor.ts';
+import type { CodeEditor, EditorEvents, ShowOptions } from './editor.ts';
 import { Grid } from './grid.ts';
 
 const KIND_TEXT: Record<TableDesign['type'], string> = {
@@ -92,10 +92,10 @@ export class TableEditor implements CodeEditor {
       this.indexes.element,
       this.types,
     );
-    this.element = h('div', { class: 'form-editor' }, this.form, this.damaged);
+    this.element = h('div', { class: 'form-editor', tabindex: '-1' }, this.form, this.damaged);
   }
 
-  show(id: string, text: string, readOnly = false): void {
+  show(id: string, text: string, { readOnly = false }: ShowOptions = {}): void {
     if (id === this.id) return this.setText(id, text);
     this.id = id;
     this.readOnly = readOnly;
@@ -155,11 +155,13 @@ export class TableEditor implements CodeEditor {
   }
 
   focus(): void {
-    if (this.design.fields.length) this.fields.focusRow(0);
+    if (this.readOnly) this.element.focus();
+    else if (this.design.fields.length) this.fields.focusRow(0);
     else this.label.focus();
+    this.element.scrollTop = 0;
   }
 
-  setDark(): void {}
+  setTheme(): void {}
 }
 
 /** The code editor with the methods of a table. It never shows the lines with the fields. */
@@ -173,9 +175,9 @@ export class TableCodeEditor implements CodeEditor {
     this.element = editor.element;
   }
 
-  show(id: string, text: string, readOnly = false): void {
+  show(id: string, text: string, { readOnly = false }: ShowOptions = {}): void {
     this.code = splitTableFile(text).code;
-    this.editor.show(id, this.code, readOnly);
+    this.editor.show(id, this.code, { readOnly });
     this.editor.setText(id, this.code);
   }
 
@@ -198,6 +200,14 @@ export class TableCodeEditor implements CodeEditor {
     this.editor.setErrors(id, errors.filter((d) => d.line <= count));
   }
 
+  apply(edits: Fix['edits']): void {
+    this.editor.apply?.(edits);
+  }
+
+  format(): void {
+    this.editor.format?.();
+  }
+
   goTo(line: number, col: number): void {
     this.editor.goTo(line, col);
   }
@@ -206,5 +216,5 @@ export class TableCodeEditor implements CodeEditor {
     this.editor.focus();
   }
 
-  setDark(): void {}
+  setTheme(): void {}
 }

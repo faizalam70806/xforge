@@ -12,11 +12,18 @@ export interface ExplorerHost {
   /** How many errors a file has. */
   errors(id: string): number;
   create(kind: ItemKind, name: string, parent: string | null): Item;
+  /** Throws a NameProblem when the name does not work. */
+  rename(id: string, name: string): void;
   remove(id: string): void;
   undoDelete(): void;
   /** Copies a file or folder that comes with the playground into a project of the person. */
   copy(id: string): void;
-  download(project: string): void;
+  /** The folder on the computer that holds a project. */
+  folder(project: string): { name: string; status: 'connected' | 'waiting' | 'lost' } | undefined;
+  connect(project: string): void;
+  /** What somebody can do with a whole project. */
+  projectMenu(project: string): MenuEntry[];
+  openFolder(): void;
   upload(): void;
   /** The set of open folders has changed. */
   viewChanged(): void;
@@ -24,8 +31,8 @@ export interface ExplorerHost {
 
 type Editing = { id: string } | { kind: ItemKind; parent: string | null };
 
-const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class', enum: 'enum', table: 'table' };
-const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass', enum: 'NewEnum', table: 'NewTable' };
+const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class', enum: 'enum', table: 'table', sql: 'sql' };
+const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass', enum: 'NewEnum', table: 'NewTable', sql: 'Query' };
 
 export class Explorer {
   readonly element: HTMLElement;
@@ -83,7 +90,8 @@ export class Explorer {
     const focused = this.tree.contains(document.activeElement)
       ? (document.activeElement as HTMLElement).closest<HTMLElement>('[data-id]')?.dataset.id
       : undefined;
-    const { workspace } = this.host;
+    const { host } = this;
+    const { workspace } = host;
     const rows: HTMLElement[] = [];
     if (this.searchBox.value.trim() && !this.editing) {
       const hits = workspace.search(this.searchBox.value);
@@ -102,7 +110,8 @@ export class Explorer {
       if (!rows.length) {
         rows.push(
           h('p', { class: 'tree-empty' }, 'There is no project yet.'),
-          h('button', { type: 'button', class: 'tree-start', onclick: () => this.startCreate('project') }, 'Create a project'),
+          h('button', { type: 'button', class: 'key tree-start', onclick: () => this.startCreate('project') }, 'Create a project'),
+          h('button', { type: 'button', class: 'key tree-start', onclick: () => host.openFolder() }, 'Open a folder'),
         );
       }
       for (const project of workspace.fixedProjects) add(project, 0);
@@ -131,6 +140,7 @@ export class Explorer {
     const folder = !isFile(item);
     const errors = folder ? 0 : host.errors(item.id);
     const path = host.workspace.path(item.id);
+    const linked = item.kind === 'project' ? host.folder(item.id) : undefined;
     const row = h(
       'div',
       {
@@ -143,15 +153,16 @@ export class Explorer {
         'aria-expanded': folder && !hit ? String(this.isOpen(item)) : undefined,
         'aria-selected': String(item.id === host.activeFile()),
         style: `--level: ${level}`,
-        title: path.join(' / '),
+        title: linked ? `Saved in the folder ${linked.name}` : path.join(' / '),
         onclick: (e: MouseEvent) => {
           if ((e.target as Element).closest('button')) return;
           this.activate(item, hit?.line);
         },
       },
       hit ? undefined : h('span', { class: 'twist' }, folder && icon('chevron')),
-      icon(item.fixed && item.kind === 'project' ? 'book' : ICON[item.kind]),
-      h('span', { class: 'row-name' }, item.name, hit?.excerpt !== undefined && h('span', { class: 'excerpt' }, `${hit.line}: ${hit.excerpt}`)),
+      icon(item.fixed && item.kind === 'project' ? 'book' : linked ? 'drive' : ICON[item.kind]),
+      h('span', { class: 'row-name' }, item.name, item.kind === 'sql' && h('span', { class: 'ending' }, '.sql'), hit?.excerpt !== undefined && h('span', { class: 'excerpt' }, `${hit.line}: ${hit.excerpt}`)),
+      linked && linked.status !== 'connected' && iconButton('unplugged', linked.status === 'lost' ? `Cannot find the folder ${linked.name}. Try again` : `Reconnect the folder ${linked.name}`, () => host.connect(item.id), 'row-link'),
       errors > 0 && h('span', { class: 'count', title: `${errors} ${errors === 1 ? 'error' : 'errors'}` }, String(errors)),
       this.itemMenu(item).length > 0 && iconButton('more', `More for ${item.name}`, (e) => showMenuAt(this.itemMenu(item), e.currentTarget as Element), 'row-more'),
     );
@@ -194,7 +205,7 @@ export class Explorer {
       if (!editing) return;
       if (save) {
         try {
-          if ('id' in editing) this.host.workspace.rename(editing.id, input.value);
+          if ('id' in editing) this.host.rename(editing.id, input.value);
           else {
             this.host.workspace.checkName(editing.kind, input.value, editing.parent);
             done = true;
@@ -213,7 +224,11 @@ export class Explorer {
     };
     input.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') finish(true);
+      if (e.key === 'Enter') {
+        // The editor gets the focus now, and must not get the key as well.
+        e.preventDefault();
+        finish(true);
+      }
       else if (e.key === 'Escape') finish(false);
     });
     input.addEventListener('input', () => (problem.textContent = ''));
@@ -246,7 +261,7 @@ export class Explorer {
     for (let item = this.host.workspace.get(id); item?.parent; item = this.host.workspace.get(item.parent)) this.host.expanded.add(item.parent);
   }
 
-  private startCreate(kind: ItemKind, inside?: string): void {
+  startCreate(kind: ItemKind, inside?: string): void {
     const { workspace, expanded } = this.host;
     this.searchBox.value = '';
     let parent: string | null = null;
@@ -294,11 +309,13 @@ export class Explorer {
       { label: 'New class', icon: 'class', run: () => this.startCreate('class', inside) },
       { label: 'New enum', icon: 'enum', run: () => this.startCreate('enum', inside) },
       { label: 'New table', icon: 'table', run: () => this.startCreate('table', inside) },
+      { label: 'New SQL script', icon: 'sql', run: () => this.startCreate('sql', inside) },
       { label: 'New folder', icon: 'folder', run: () => this.startCreate('folder', inside) },
       ...(inside === undefined
         ? [
             { label: 'New project', icon: 'project', run: () => this.startCreate('project') } as const,
-            { label: 'Upload a project (.zip)', run: () => this.host.upload() },
+            { label: 'Open a folder…', icon: 'drive', keys: 'Ctrl+O', run: () => this.host.openFolder() } as const,
+            { label: 'Upload a .zip…', icon: 'upload', run: () => this.host.upload() } as const,
           ]
         : []),
     ];
@@ -317,8 +334,8 @@ export class Explorer {
       ...(isFile(item) ? [{ label: 'Open', run: () => this.host.open(item.id) }] : this.newMenu(item.id)),
       { label: 'Rename', keys: 'F2', run: () => this.startRename(item.id) },
       ...(item.kind === 'project' ? [] : [{ label: 'Move to…', disabled: !movable, run: () => void this.askMove(item) }]),
-      ...(item.kind === 'project' ? [{ label: 'Download as .zip', run: () => this.host.download(item.id) }] : []),
-      { label: 'Delete', keys: 'Del', run: () => this.host.remove(item.id) },
+      ...(item.kind === 'project' ? this.host.projectMenu(item.id) : []),
+      { label: item.kind === 'project' && this.host.folder(item.id) ? 'Take off the list' : 'Delete', keys: 'Del', run: () => this.host.remove(item.id) },
     ];
   }
 

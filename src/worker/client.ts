@@ -3,7 +3,10 @@
 import type { Answer, Question } from '../engine/library/dialogs.ts';
 import type { Suggestion } from '../engine/complete.ts';
 import type { StoredData, TableView } from '../engine/engine.ts';
+import type { CallHint, Hint, Place } from '../engine/insight.ts';
+import type { Renamed } from '../engine/rename.ts';
 import type { Diagnostic, SourceFile } from '../engine/source.ts';
+import type { SqlStore } from '../engine/sql/tables.ts';
 import type { LogUpdate } from './log-buffer.ts';
 import type { Outcome, Reply, Request } from './protocol.ts';
 
@@ -31,8 +34,8 @@ export class Language {
     });
   }
 
-  async check(files: SourceFile[]): Promise<Diagnostic[]> {
-    const reply = await this.ask({ t: 'check', id: ++this.id, files });
+  async check(files: SourceFile[], sql?: SqlStore): Promise<Diagnostic[]> {
+    const reply = await this.ask({ t: 'check', id: ++this.id, files, sql });
     return reply.t === 'checked' ? reply.diagnostics : [];
   }
 
@@ -41,9 +44,24 @@ export class Language {
     return reply.t === 'view' ? reply.view : undefined;
   }
 
-  async suggest(files: SourceFile[], file: string, offset: number): Promise<Suggestion[]> {
-    const reply = await this.ask({ t: 'suggest', id: ++this.id, files, file, offset });
+  async suggest(files: SourceFile[], file: string, offset: number, sql?: SqlStore): Promise<Suggestion[]> {
+    const reply = await this.ask({ t: 'suggest', id: ++this.id, files, file, offset, sql });
     return reply.t === 'suggestions' ? reply.items : [];
+  }
+
+  async look(files: SourceFile[], file: string, offset: number, what: 'hint' | 'call' | 'same'): Promise<{ hint?: Hint; call?: CallHint; same?: Place[] }> {
+    const reply = await this.ask({ t: 'look', id: ++this.id, files, file, offset, what });
+    return reply.t === 'look' ? reply : {};
+  }
+
+  async rename(files: SourceFile[], file: string, to: string, offset?: number): Promise<Renamed> {
+    const reply = await this.ask({ t: 'rename', id: ++this.id, files, file, offset, to });
+    return reply.t === 'renamed' ? reply.result : { ok: false, reason: '' };
+  }
+
+  async format(text: string): Promise<string | undefined> {
+    const reply = await this.ask({ t: 'format', id: ++this.id, text });
+    return reply.t === 'formatted' ? reply.text : undefined;
   }
 }
 

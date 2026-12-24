@@ -24,6 +24,7 @@ export interface VersionsHost {
 }
 
 const messages = (v: Version): string => {
+  if (v.replaced) return 'Your text before another program changed the file';
   const count = v.output.length + v.more;
   return count === 0 ? 'no message' : count === 1 ? '1 message' : `${count.toLocaleString('en')} messages`;
 };
@@ -73,9 +74,9 @@ export class VersionList {
 /** The lines of a version, its changes up to now, or its output. The code of a class is in the code editor instead. */
 export function versionContent(version: Version, part: VersionPart, now: string | undefined, places: (file: string, line: number) => string): HTMLElement {
   if (part === 'output') {
-    const list = h('ol', { class: 'log' }, ...version.output.map((m, i) => logEntry(m.level, m.text, i + 1, m.at && h('span', { class: 'place' }, places(m.at.file, m.at.line)))));
+    const list = h('ol', { class: 'log' }, ...version.output.map((m, i) => logEntry(m, i + 1, m.at && h('span', { class: 'place' }, places(m.at.file, m.at.line)))));
     if (version.more) list.append(h('li', { class: 'dropped' }, `${version.more.toLocaleString('en')} more messages were not kept.`));
-    return h('div', { class: 'version-page' }, version.output.length ? list : h('p', { class: 'panel-empty' }, 'This run gave no message.'));
+    return h('div', { class: 'version-page' }, version.output.length ? list : h('p', { class: 'panel-empty' }, version.replaced ? 'No run kept this version, so it has no output.' : 'This run gave no message.'));
   }
   const lines = linesOf(version);
   if (part === 'code') {

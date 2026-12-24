@@ -166,6 +166,7 @@ export function newFileText(kind: ItemKind, name: string): string {
       indexes: [{ name: 'IdIdx', fields: [key], unique: true }],
     });
   }
+  if (kind === 'sql') return NEW_SCRIPT;
   return isClassName(name) ? newClassText(name) : NEW_STATEMENTS;
 }
 
@@ -182,3 +183,8 @@ function newClassText(name: string): string {
 
 /** A file whose name cannot be the name of a class holds statements. */
 const NEW_STATEMENTS = 'info("Hello");\n';
+
+const NEW_SCRIPT = `SELECT TOP (10) AccountNum, CreditMax
+FROM CustTable
+ORDER BY AccountNum;
+`;

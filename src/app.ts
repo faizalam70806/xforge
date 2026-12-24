@@ -1,33 +1,40 @@
 // Puts the parts of the page together.
 
-import type { Diagnostic, SourceFile } from './engine/source.ts';
+import type { Diagnostic, Fix, SourceFile } from './engine/source.ts';
 import type { StoredData } from './engine/engine.ts';
 import { PRACTICE_NAMES } from './engine/practice/tables.ts';
+import { withoutRows } from './engine/sql/stored.ts';
+import type { SqlStore } from './engine/sql/tables.ts';
 import { readDesign, splitTableFile, withCode } from './engine/tables.ts';
 import { EXTENDED } from './engine/types.ts';
 import { EXAMPLES, fixedItems, PRACTICE } from './fixed.ts';
 import { FIRST_PROJECT, newFileText, SAMPLES } from './samples.ts';
-import { addProject, projectEntries } from './store/archive.ts';
 import { Database, Saver } from './store/db.ts';
+import { canOpenFolders } from './store/folder-links.ts';
 import { ProjectRows } from './store/rows.ts';
-import { MAX_OUTPUT, Versions, type Version } from './store/versions.ts';
-import { isFile, renameClass, Workspace, type FileKind, type Item, type ItemKind } from './store/workspace.ts';
-import { readZip, writeZip, ZipProblem } from './store/zip.ts';
+import { MAX_OUTPUT, shortened, Versions, type Version } from './store/versions.ts';
+import { hasClass, isFile, renameClass, Workspace, type FileKind, type Item, type ItemKind } from './store/workspace.ts';
 import { DataView } from './ui/data-view.ts';
-import { h, icon, iconButton, splitter } from './ui/dom.ts';
+import { addTaps, h, icon, iconButton, press, slidePlate, splitter, tap } from './ui/dom.ts';
 import { createEditor, type CodeEditor } from './ui/editor.ts';
 import { EnumEditor } from './ui/enum-editor.ts';
 import { Explorer } from './ui/explorer.ts';
+import { logo } from './ui/logo.ts';
 import { askQuestion } from './ui/question.ts';
-import { showToast } from './ui/overlay.ts';
-import { duration, Panel } from './ui/panel.ts';
+import { showMenuAt, showToast } from './ui/overlay.ts';
+import { showPalette, type PaletteItem } from './ui/palette.ts';
+import { duration, Panel, type PanelView } from './ui/panel.ts';
 import { designLines, TableCodeEditor, TableEditor } from './ui/table-editor.ts';
+import { Transfer } from './ui/transfer.ts';
 import { timeOf, versionContent, VersionList, type VersionPart } from './ui/versions-view.ts';
-import { loadView, saveView, type ViewState } from './ui/view-state.ts';
+import { loadView, saveView, type Theme, type ViewState } from './ui/view-state.ts';
 import { Language, Runner } from './worker/client.ts';
 import type { LogItem, Outcome } from './worker/protocol.ts';
 
 const CHECK_DELAY = 250;
+const THEMES: { theme: Theme; name: string; sign: 'sun' | 'moon' | 'flame' }[] = [
+  { theme: 'light', name: 'White', sign: 'sun' }, { theme: 'dark', name: 'Dark', sign: 'moon' }, { theme: 'red', name: 'Red', sign: 'flame' },
+];
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 export class App {
@@ -54,6 +61,7 @@ export class App {
   private readonly rows: ProjectRows;
   private readonly versions: Versions;
   private readonly dataView: DataView;
+  private readonly transfer: Transfer;
   private readonly versionList: VersionList;
   /** A version that covers the editor. */
   private version: { shown: Version; part: VersionPart } | undefined;
@@ -64,6 +72,8 @@ export class App {
   private readonly explorer: Explorer;
   private readonly panel: Panel;
   private errors = new Map<string, Diagnostic[]>();
+  /** The texts that the errors belong to. */
+  private checked = new Map<string, string>();
   /** Place and name of each item, as the tree shows them. */
   private readonly outline = new Map<string, string>();
   private checkTimer: ReturnType<typeof setTimeout> | undefined;
@@ -76,13 +86,15 @@ export class App {
   private readonly versionHost = h('div', { class: 'version-host', hidden: true });
   private readonly editorHost = h('div', { class: 'editor-host' });
   private readonly emptyEditor = h('div', { class: 'editor-empty' });
+  private readonly buildButton: HTMLButtonElement;
   private readonly runButton: HTMLButtonElement;
   private readonly stopButton: HTMLButtonElement;
-  private readonly themeButton: HTMLButtonElement;
+  private readonly themeChoice: HTMLElement;
   private readonly root: HTMLElement;
   private readonly statusText = h('span', { class: 'status-text', role: 'status' }, 'Ready');
   private readonly cursorText = h('span', { class: 'status-cursor' });
-  private readonly savedText = h('span', { class: 'status-saved' });
+  private readonly savedText = h('button', { type: 'button', class: 'status-saved', onclick: () => this.savedMenu() });
+  private saveState: 'saving' | 'saved' | 'failed' | 'none' = 'none';
 
   static async start(root: HTMLElement): Promise<void> {
     let db: Database | undefined;
@@ -97,8 +109,9 @@ export class App {
     if (!items.length) app.firstVisit();
     app.restore();
     await app.loadEditor();
-    // Versions and rows of files that are gone for good only take space.
-    void db?.cleanUp().catch(console.error);
+    // Versions, rows and folders of projects that are gone for good only take space.
+    await db?.cleanUp().catch(console.error);
+    await app.transfer.load().catch(console.error);
   }
 
   private constructor(root: HTMLElement, workspace: Workspace, db: Database | undefined) {
@@ -113,7 +126,21 @@ export class App {
       else this.versions.forget(message.file);
       this.refreshPanel();
     });
-    this.showSaved(db ? 'saved' : 'none');
+    this.transfer = new Transfer({
+      workspace, db, rows: this.rows, versions: this.versions,
+      save: () => this.saver?.flush() ?? Promise.resolve(false),
+      opened: (project) => this.showProject(project),
+      changed: () => {
+        this.explorer.render();
+        this.showSaved(this.saveState);
+      },
+      undoDelete: () => this.undoDelete(),
+      target: () => {
+        const project = this.view.active && workspace.projectOf(this.view.active);
+        return (project && !project.fixed ? project : (workspace.projects[0] ?? workspace.create('project', FIRST_PROJECT, null))).id;
+      },
+      openFile: (id) => this.open(id),
+    });
 
     this.explorer = new Explorer({
       workspace,
@@ -132,20 +159,25 @@ export class App {
       activeFile: () => this.view.active,
       errors: (id) => this.errors.get(id)?.length ?? 0,
       create: (kind, name, parent) => this.create(kind, name, parent),
+      rename: (id, name) => this.renameItem(id, name),
       remove: (id) => this.remove(id),
       undoDelete: () => this.undoDelete(),
       copy: (id) => this.copy(id),
-      download: (project) => void this.download(project),
-      upload: () => this.upload(),
+      folder: (project) => this.transfer.folder(project),
+      connect: (project) => void this.transfer.connect(project),
+      projectMenu: (project) => this.transfer.menu(project),
+      openFolder: () => void this.transfer.openFolder(),
+      upload: () => this.transfer.upload(),
       viewChanged: () => this.storeView(),
     });
     this.dataView = new DataView({
       tables: () => this.tables(),
       view: async (table) => {
         const project = this.dataProject;
-        const { nextRecId, tables } = await this.rows.of(project);
+        const { nextRecId, tables, sql } = await this.rows.of(project);
         const key = table.toLowerCase();
-        return this.language.view(this.projectSources(project), table, { nextRecId, tables: tables[key] ? { [key]: tables[key] } : {} });
+        const made = sql?.tables[key];
+        return this.language.view(this.projectSources(project), table, { nextRecId, tables: tables[key] ? { [key]: tables[key] } : {}, sql: made && { tables: { [key]: made }, code: sql!.code } });
       },
       isChanged: () => this.rows.isChanged(this.dataProject),
       reset: () => void this.resetRows(),
@@ -164,18 +196,15 @@ export class App {
       versions: this.versionList.element,
       shown: () => this.refreshPanel(),
       fileName: (id) => workspace.get(id)?.name ?? 'a deleted file',
-      goTo: (file, line, col) => {
-        const item = workspace.get(file);
-        if (!item) return;
-        if (item.kind === 'table') this.openTablePart(item, line);
-        this.open(file);
-        this.editor?.goTo(line, col);
-      },
+      goTo: (file, line, col) => this.goTo(file, line, col),
+      fix: (d, fix) => this.fix(d, fix),
     });
 
-    this.runButton = h('button', { type: 'button', class: 'run', title: `Run the open file (F5 or ${isMac ? '⌘' : 'Ctrl'}+Enter)`, onclick: () => this.run() }, icon('play'), 'Run');
-    this.stopButton = h('button', { type: 'button', class: 'stop', title: 'Stop the program (Shift+F5)', disabled: true, onclick: () => this.runner.stop() }, icon('stop'), 'Stop');
-    this.themeButton = iconButton('moon', '', () => this.switchTheme());
+    this.buildButton = h('button', { type: 'button', class: 'key build', title: `Check all files of the project (${isMac ? '⌘' : 'Ctrl'}+Shift+B)`, onclick: () => void this.buildProject() }, icon('build'), 'Build');
+    this.runButton = h('button', { type: 'button', class: 'key run', title: `Run the open file (F5 or ${isMac ? '⌘' : 'Ctrl'}+Enter)`, onclick: () => this.run() }, icon('play'), 'Run', h('kbd', {}, 'F5'));
+    this.stopButton = h('button', { type: 'button', class: 'key stop', title: 'Stop the program (Shift+F5)', 'aria-label': 'Stop', disabled: true, onclick: () => this.runner.stop() }, icon('stop'));
+    this.themeChoice = h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'Theme' }, ...THEMES.map(({ theme, name }) =>
+      h('label', { title: `${name} theme`, 'data-choice': theme }, h('input', { type: 'radio', name: 'theme', value: theme, 'aria-label': name, onchange: () => this.useTheme(theme) }), h('span', {}))));
     this.build();
     this.applyTheme();
     this.dark.addEventListener('change', () => this.applyTheme());
@@ -198,31 +227,41 @@ export class App {
     });
 
     addEventListener('keydown', (e) => this.key(e), true);
-    addEventListener('pagehide', () => this.saver?.flush());
-    document.addEventListener('visibilitychange', () => document.hidden && this.saver?.flush());
+    addTaps();
+    this.showSaved(db ? 'saved' : 'none');
+    addEventListener('pagehide', () => void this.saver?.flush());
+    document.addEventListener('visibilitychange', () => document.hidden && void this.saver?.flush());
   }
 
   private build(): void {
     const { root, view } = this;
+    // A small window limits the sizes only while it is small, so the stylesheet does that.
+    const drawSizes = (): void => {
+      root.style.setProperty('--sidebar', `clamp(180px, ${view.sidebar}px, 50vw)`);
+      root.style.setProperty('--panel', `clamp(90px, ${view.panel}px, 100vh - 220px)`);
+    };
     const setSidebar = (size: number): void => {
       view.sidebar = Math.round(Math.min(Math.max(size, 180), innerWidth * 0.5));
-      root.style.setProperty('--sidebar', `${view.sidebar}px`);
+      drawSizes();
       this.storeView();
     };
     const setPanel = (size: number): void => {
-      view.panel = Math.round(Math.min(Math.max(size, 90), innerHeight - 220));
-      root.style.setProperty('--panel', `${view.panel}px`);
+      view.panel = Math.round(Math.max(Math.min(size, innerHeight - 220), 90));
+      drawSizes();
       this.storeView();
     };
-    const mark = h('span', { class: 'mark', role: 'img', 'aria-label': 'X++' }, 'X', h('i', {}), h('i', {}));
     root.replaceChildren(
       h(
         'header',
         {},
-        iconButton('files', 'Show or hide the files', () => root.classList.toggle('files-open'), 'files-button'),
-        h('h1', {}, mark, h('span', { class: 'title' }, 'Playground')),
-        h('div', { class: 'actions' }, this.runButton, this.stopButton),
-        this.themeButton,
+        h(
+          'div',
+          { class: 'header-start' },
+          iconButton('files', 'Show or hide the files', () => root.classList.toggle('files-open'), 'files-button'),
+          logo(),
+        ),
+        h('button', { type: 'button', class: 'finder', 'aria-label': 'Find a file or a command', onclick: () => this.find() }, icon('search'), h('span', {}, 'Find a file or a command'), h('kbd', {}, isMac ? '⌘P' : 'Ctrl P')),
+        h('div', { class: 'header-end' }, this.themeChoice, h('div', { class: 'keys' }, this.buildButton, this.stopButton, this.runButton)),
       ),
       this.explorer.element,
       splitter({ label: 'Width of the file list', direction: 'vertical', get: () => view.sidebar, set: setSidebar, sign: 1 }),
@@ -230,8 +269,7 @@ export class App {
       h('footer', {}, this.statusText, this.cursorText, this.savedText),
       h('div', { class: 'shade', onclick: () => root.classList.remove('files-open') }),
     );
-    setSidebar(view.sidebar);
-    setPanel(view.panel);
+    drawSizes();
     this.editorHost.append(this.emptyEditor, this.enumEditor.element, this.tableEditor.element, this.versionHost);
   }
 
@@ -262,7 +300,14 @@ export class App {
         this.workspace.setText(id, withCode(item.text!, text));
       },
       cursor: (line, col) => (this.cursorText.textContent = `Line ${line}, column ${col}`),
-      suggest: (id, offset) => this.language.suggest(this.sources(id), id, offset),
+      suggest: async (id, offset) => this.language.suggest(this.sources(id), id, offset, await this.sqlOf(id)),
+      hint: async (id, offset) => (await this.language.look(this.sources(id), id, offset, 'hint')).hint,
+      call: async (id, offset) => (await this.language.look(this.sources(id), id, offset, 'call')).call,
+      same: async (id, offset) => (await this.language.look(this.sources(id), id, offset, 'same')).same ?? [],
+      rename: (id, offset, to) => this.renameSymbol(id, offset, to),
+      format: (text) => this.language.format(text),
+      textOf: (id) => this.workspace.get(id)?.text,
+      goTo: (id, line, col) => this.goTo(id, line, col),
     });
     this.tableCode = new TableCodeEditor(this.codeEditor);
     this.editorHost.append(this.codeEditor.element);
@@ -309,11 +354,82 @@ export class App {
     return item;
   }
 
+  private goTo(file: string, line: number, col: number): void {
+    const item = this.workspace.get(file);
+    if (!item) return;
+    if (item.kind === 'table') this.openTablePart(item, line);
+    this.open(file);
+    this.editor?.goTo(line, col);
+  }
+
+  /** Changes many places at once. In the open file as an edit, so that Ctrl+Z works and the cursor stays. */
+  private change(id: string, edits: Fix['edits']): void {
+    const { editor } = this;
+    if (id === this.view.active && editor?.apply) return editor.apply(edits);
+    const text = this.workspace.get(id)?.text;
+    if (text !== undefined) this.workspace.setText(id, [...edits].sort((a, b) => b.start - a.start).reduce((t, e) => t.slice(0, e.start) + e.text + t.slice(e.end), text));
+  }
+
+  private fix(d: Diagnostic, fix: Fix): void {
+    const item = this.workspace.get(d.file);
+    if (!item || item.fixed) return;
+    this.goTo(d.file, d.line, d.col);
+    // The next check brings a fix that fits the new text.
+    if (this.checked.get(d.file) !== item.text) return this.checkSoon();
+    this.change(d.file, fix.edits);
+  }
+
+  /** F2 in the code. Gives back why it does not work. */
+  private async renameSymbol(id: string, offset: number, to: string): Promise<string | undefined> {
+    const files = this.sources(id);
+    const result = await this.language.rename(files, id, to, offset);
+    if (!result.ok) return result.reason;
+    if (files.some((f) => this.workspace.get(f.id)?.text !== f.text)) return 'The code has changed in the meantime. Try it again.';
+    const uses = Map.groupBy(result.uses, (u) => u.file);
+    for (const [file, places] of uses) this.change(file, places.map(({ start, end }) => ({ start, end, text: to })));
+    // In F&O a class and its file have the same name.
+    const file = result.isClass && files.find((f) => uses.has(f.id) && f.name.toLowerCase() === result.old.toLowerCase());
+    if (file) this.workspace.rename(file.id, to);
+    const count = result.uses.length;
+    showToast(`Changed ${result.old} to ${to} in ${count === 1 ? 'one place' : `${count} places`}${uses.size > 1 ? ` of ${uses.size} files` : ''}`);
+    return undefined;
+  }
+
+  /** A new name in the file list. The other files can still have the old one. */
+  private renameItem(id: string, name: string): void {
+    const { workspace } = this;
+    const files = this.sources(id);
+    const old = workspace.get(id)!;
+    const item = workspace.rename(id, name);
+    if (item.name === old.name || !isFile(item) || item.kind === 'sql' || !files.length) return;
+    void this.language.rename(files, id, item.name).then((result) => {
+      if (!result.ok || !result.uses.length) return;
+      const uses = Map.groupBy(result.uses, (u) => u.file);
+      showToast(`${uses.size === 1 ? 'One other file still says' : `${uses.size} other files still say`} ${old.name}`, {
+        label: `Change it to ${item.name}`,
+        run: () => {
+          if (files.some((f) => uses.has(f.id) && workspace.get(f.id)?.text !== f.text)) return showToast('The code has changed in the meantime, so nothing was replaced');
+          for (const [file, places] of uses) this.change(file, places.map(({ start, end }) => ({ start, end, text: item.name })));
+        },
+      });
+    });
+  }
+
   private remove(id: string): void {
     const gone = this.workspace.remove(id);
     const files = gone.filter(isFile).length;
     const inside = isFile(gone[0]) || !files ? '' : files === 1 ? ' with one file' : ` with ${files} files`;
-    showToast(`Deleted ${gone[0].name}${inside}`, { label: 'Undo', run: () => this.undoDelete() });
+    const folder = gone[0].kind === 'project' ? this.transfer.folder(id) : undefined;
+    showToast(folder ? `Took ${gone[0].name} off the list. Its files stay in the folder ${folder.name}` : `Deleted ${gone[0].name}${inside}`, { label: 'Undo', run: () => this.undoDelete() });
+  }
+
+  /** Opens a project that has just come in. */
+  private showProject(project: string): void {
+    this.expanded.add(project);
+    this.storeView();
+    const first = Transfer.firstFile(this.workspace, project);
+    if (first) this.open(first);
+    else this.explorer.render();
   }
 
   private undoDelete(): void {
@@ -342,32 +458,45 @@ export class App {
     this.renderTabs();
     this.explorer.render();
     this.renderBar(item);
+    this.showSaved(this.saveState);
     if (item?.kind === 'table') this.dataView.choose(item.name);
     this.refreshPanel();
     if (!this.codeEditor) return;
     const { editor, version } = this;
     // The code of an old version is in the code editor too, but nobody can change it there.
-    const isCode = version?.part === 'code' && version.shown.kind === 'class';
+    const isCode = version?.part === 'code' && (version.shown.kind === 'class' || version.shown.kind === 'sql');
     const visible = version ? (isCode ? this.codeEditor.element : this.versionHost) : item ? editor!.element : this.emptyEditor;
     for (const each of [this.codeEditor.element, this.enumEditor.element, this.tableEditor.element, this.versionHost, this.emptyEditor]) each.hidden = each !== visible;
     if (version) {
       const { shown, part } = version;
       if (isCode) {
         this.oldCode.add(`version-${shown.file}-${shown.at}`);
-        this.codeEditor.show(`version-${shown.file}-${shown.at}`, shown.text, true);
+        this.codeEditor.show(`version-${shown.file}-${shown.at}`, shown.text, { readOnly: true, isSql: shown.kind === 'sql' });
       }
       else this.versionHost.replaceChildren(versionContent(shown, part, this.workspace.get(shown.file)?.text, (file, line) => `${this.workspace.get(file)?.name ?? 'a deleted file'}, line ${line}`));
     } else if (item) {
-      editor!.show(item.id, item.text ?? '', item.fixed);
+      editor!.show(item.id, item.text ?? '', { readOnly: item.fixed, isSql: item.kind === 'sql' });
       for (const id of this.oldCode) this.codeEditor.close(id);
       this.oldCode.clear();
       editor!.setErrors(item.id, this.errors.get(item.id) ?? []);
       this.checkSoon();
     } else {
       this.cursorText.textContent = '';
-      this.emptyEditor.replaceChildren(h('p', {}, 'Open a file on the left, or press + there to create one.'));
+      const keys: [string, string][] = [['Find a file', isMac ? '⌘P' : 'Ctrl P'], ['Run', 'F5'], ['Build', isMac ? '⌘⇧B' : 'Ctrl Shift B'], ['All commands', 'F1']];
+      this.emptyEditor.replaceChildren(
+        h('h2', {}, 'No file is open'),
+        h(
+          'div',
+          { class: 'empty-keys' },
+          h('button', { type: 'button', class: 'key', onclick: () => this.explorer.startCreate('class') }, icon('class'), 'New class'),
+          h('button', { type: 'button', class: 'key', onclick: () => void this.transfer.openFolder() }, icon('drive'), 'Open a folder'),
+          h('button', { type: 'button', class: 'key', onclick: () => this.find() }, icon('search'), 'Find a file'),
+        ),
+        h('dl', { class: 'shortcuts' }, ...keys.flatMap(([name, k]) => [h('dt', {}, name), h('dd', {}, h('kbd', {}, k))])),
+      );
     }
     if (!this.runner.running) this.runButton.disabled = !item;
+    this.buildButton.disabled = !item;
   }
 
   private closeTab(id: string): void {
@@ -400,7 +529,8 @@ export class App {
             onclick: () => (this.open(id), this.editor?.focus()),
             onkeydown: (e: KeyboardEvent) => this.tabKey(e, id),
           },
-          item.name,
+          icon(item.kind as FileKind),
+          h('span', {}, item.name, item.kind === 'sql' && h('span', { class: 'ending' }, '.sql')),
         ),
         iconButton('close', `Close ${item.name}`, () => this.closeTab(id)),
       );
@@ -434,7 +564,17 @@ export class App {
     return this.workspace.files(project).map((f) => ({ id: f.id, name: f.name, text: f.text ?? '', kind: f.kind as FileKind }));
   }
 
+  /** What the scripts of the project have made, without the rows. Only scripts need it. */
+  private async sqlOf(id: string): Promise<SqlStore | undefined> {
+    const project = this.workspace.projectOf(id)?.id;
+    if (!project || !this.workspace.files(project).some((f) => f.kind === 'sql')) return undefined;
+    const sql = await this.rows.sql(project);
+    return sql && withoutRows(sql);
+  }
+
   private checkSoon(): void {
+    // The answer to an older text would mark the wrong places.
+    this.checkNumber++;
     clearTimeout(this.checkTimer);
     this.checkTimer = setTimeout(() => void this.check(), CHECK_DELAY);
   }
@@ -442,8 +582,25 @@ export class App {
   private async check(): Promise<void> {
     const { active } = this.view;
     const number = ++this.checkNumber;
-    const found = active ? await this.language.check(this.sources(active)) : [];
-    if (number === this.checkNumber) this.showErrors(found);
+    const files = active ? this.sources(active) : [];
+    const found = files.length ? await this.language.check(files, await this.sqlOf(active!)) : [];
+    if (number !== this.checkNumber) return;
+    this.checked = new Map(files.map((f) => [f.id, f.text]));
+    this.showErrors(found);
+  }
+
+  /** Checks all files of the project and says so, as in Visual Studio. */
+  private async buildProject(): Promise<void> {
+    const { active } = this.view;
+    if (!active || this.runner.running) return;
+    void this.saver?.flush();
+    const files = this.sources(active);
+    const from = performance.now();
+    const found = files.length ? await this.language.check(files, await this.sqlOf(active)) : [];
+    this.checked = new Map(files.map((f) => [f.id, f.text]));
+    this.showErrors(found);
+    this.panel.built(this.workspace.projectOf(active)!.name, files.length || 1, found, performance.now() - from);
+    this.statusText.textContent = found.length ? 'Build failed' : 'Build succeeded';
   }
 
   private showErrors(found: Diagnostic[]): void {
@@ -466,7 +623,7 @@ export class App {
       this.version = undefined;
       this.showActive();
     }
-    this.saver?.flush();
+    void this.saver?.flush();
     this.panel.start();
     this.setRunning(true);
     void this.startRun(active);
@@ -484,7 +641,7 @@ export class App {
       log: (update) => {
         this.panel.log(update);
         run.output.length = Math.min(run.output.length, update.keep);
-        run.output.push(...update.items.slice(0, Math.max(0, MAX_OUTPUT - update.keep)));
+        run.output.push(...update.items.slice(0, Math.max(0, MAX_OUTPUT - update.keep)).map(shortened));
         run.count = update.keep + update.items.length + update.dropped;
       },
       ask: (question, stopped) => askQuestion(question, stopped),
@@ -495,6 +652,8 @@ export class App {
   private setRunning(running: boolean): void {
     clearTimeout(this.runTimer);
     this.runButton.disabled = running || !this.view.active;
+    // The key stays down until the program ends.
+    this.runButton.classList.toggle('down', running);
     this.stopButton.disabled = !running;
     // Most programs end at once. A word that flashes up for them only disturbs.
     if (running) this.runTimer = setTimeout(() => (this.root.classList.add('running'), (this.statusText.textContent = 'Running…')), 150);
@@ -505,8 +664,12 @@ export class App {
     const stopHadFocus = document.activeElement === this.stopButton;
     this.setRunning(false);
     if (stopHadFocus) this.runButton.focus();
-    if (outcome.kind === 'errors') this.showErrors(this.mergeErrors(outcome.diagnostics));
+    if (outcome.kind === 'errors') {
+      this.checked = new Map([...(this.started?.files ?? [])].map(([id, item]) => [id, item.text ?? '']));
+      this.showErrors(this.mergeErrors(outcome.diagnostics));
+    }
     this.panel.finish(outcome, this.tableNames(changes));
+    if (outcome.kind === 'failed' || outcome.kind === 'errors') tap([14, 60, 14]);
     void this.keepResults(outcome, changes);
     const words = { done: 'Finished in', stopped: 'Stopped after', failed: 'Ended by an error after' };
     this.statusText.textContent = 'ms' in outcome ? `${words[outcome.kind]} ${duration(outcome.ms)}` : 'Not started';
@@ -515,7 +678,7 @@ export class App {
   /** The names of the changed tables as somebody wrote them. */
   private tableNames(changes?: StoredData): string[] {
     const keys = Object.keys(changes?.tables ?? {});
-    const names = this.tables().flatMap((t) => t.names);
+    const names = [...this.ownTables(), ...PRACTICE_NAMES];
     return keys.map((key) => names.find((n) => n.toLowerCase() === key) ?? 'DirPartyTable');
   }
 
@@ -527,6 +690,7 @@ export class App {
     const isExample = started.project === EXAMPLES;
     try {
       if (changes) await this.rows.merge(started.project, changes, !isExample);
+      if (changes && !isExample) void this.transfer.saveRows(started.project);
       if (outcome.kind === 'done' && outcome.isClean && !isExample) {
         const { output, count, file } = started;
         for (const id of outcome.files) {
@@ -556,7 +720,7 @@ export class App {
     const { version } = this;
     const choice = <T extends string>(label: string, options: [T, string][], chosen: T, choose: (value: T) => void): HTMLElement =>
       h('div', { class: 'choice', role: 'group', 'aria-label': label }, ...options.map(([value, text]) => h('button', { type: 'button', 'aria-pressed': String(value === chosen), onclick: () => choose(value) }, text)));
-    const button = (text: string, run: () => void, isPrimary = false): HTMLElement => h('button', { type: 'button', class: isPrimary ? 'bar-button primary' : 'bar-button', onclick: run }, text);
+    const button = (text: string, run: () => void, isPrimary = false): HTMLElement => h('button', { type: 'button', class: isPrimary ? 'key small strong' : 'key small', onclick: run }, text);
     let content: HTMLElement[] = [];
     if (version) {
       const { shown, part } = version;
@@ -586,6 +750,7 @@ export class App {
     const focused = this.bar.contains(document.activeElement) ? document.activeElement!.textContent : undefined;
     this.bar.replaceChildren(...content);
     this.bar.hidden = !content.length;
+    for (const row of this.bar.querySelectorAll<HTMLElement>('.choice')) slidePlate(row.querySelector<HTMLElement>('[aria-pressed=true]')!, row.getAttribute('aria-label')!);
     if (focused) [...this.bar.querySelectorAll('button')].find((b) => b.textContent === focused)?.focus();
   }
 
@@ -619,7 +784,7 @@ export class App {
     const item = this.workspace.get(version.file);
     if (!item) return;
     const before = item.text!;
-    this.workspace.setText(item.id, version.kind === 'enum' ? version.text : renameClass(version.text, version.name, item.name));
+    this.workspace.setText(item.id, hasClass(version.kind) ? renameClass(version.text, version.name, item.name) : version.text);
     this.open(item.id);
     showToast(`Restored ${item.name} from ${timeOf(version.at)}`, { label: 'Undo', run: () => this.workspace.setText(item.id, before) });
   }
@@ -632,18 +797,23 @@ export class App {
     return project && project.id !== PRACTICE ? project.id : (this.workspace.projects[0]?.id ?? EXAMPLES);
   }
 
-  private tables(): { label: string; names: string[] }[] {
-    const own = this.workspace.files(this.dataProject).filter((f) => f.kind === 'table' && readDesign(splitTableFile(f.text!).design)?.type === 'Regular');
-    return [{ label: 'Tables of this project', names: own.map((f) => f.name) }, { label: 'Practice tables', names: PRACTICE_NAMES }];
+  private ownTables(): string[] {
+    return this.workspace.files(this.dataProject).filter((f) => f.kind === 'table' && readDesign(splitTableFile(f.text!).design)?.type === 'Regular').map((f) => f.name);
+  }
+
+  private async tables(): Promise<{ label: string; names: string[] }[]> {
+    const sqlNames = Object.values((await this.rows.sql(this.dataProject))?.tables ?? {}).map((t) => t.name);
+    return [{ label: 'Tables of this project', names: this.ownTables() }, { label: 'Tables made with SQL', names: sqlNames }, { label: 'Practice tables', names: PRACTICE_NAMES }];
   }
 
   private async resetRows(): Promise<void> {
     const project = this.dataProject;
     const isKept = project !== EXAMPLES;
     const before = await this.rows.reset(project);
+    void this.transfer.saveRows(project);
     this.refreshPanel();
     showToast('The practice rows are back, and your own tables are empty', {
-      label: 'Undo', run: () => void this.rows.set(project, before, isKept).then(() => this.refreshPanel()),
+      label: 'Undo', run: () => void this.rows.set(project, before, isKept).then(() => (this.refreshPanel(), this.transfer.saveRows(project))),
     });
   }
 
@@ -657,7 +827,7 @@ export class App {
     this.refreshTimer = setTimeout(() => this.refreshPanel(), CHECK_DELAY);
   }
 
-  // ---- copies, download and upload
+  // ---- copies
 
   private copy(id: string): void {
     const { workspace } = this;
@@ -668,89 +838,128 @@ export class App {
     const copy = workspace.copy(folder, target.id);
     const files = workspace.tree(copy.id).filter(isFile);
     this.expanded.add(target.id);
-    const starts = (f: Item): boolean => /\bmain\s*\(|\bextends\s+SysTestCase\b/i.test(f.text ?? '');
-    this.open((files.find((f) => f.name === item.copyAs) ?? files.find(starts) ?? files[0]).id);
+    this.open(files.find((f) => f.name === item.copyAs)?.id ?? Transfer.firstFile(workspace, copy.id)!);
     this.editor?.focus();
     showToast(`Copied to ${target.name}`);
-  }
-
-  private async download(project: string): Promise<void> {
-    const rows = (await this.rows.isChanged(project)) ? await this.rows.of(project) : undefined;
-    const bytes = await writeZip(projectEntries(this.workspace, project, rows));
-    const { name } = this.workspace.get(project)!;
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
-    h('a', { href: url, download: `${name}.zip` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    showToast(`Downloaded ${name}.zip. It holds the files and the rows, but not the old versions`);
-  }
-
-  private upload(): void {
-    const input = h('input', { type: 'file', accept: '.zip,application/zip' });
-    input.addEventListener('change', () => input.files?.[0] && void this.addZip(input.files[0]));
-    input.click();
-  }
-
-  private async addZip(file: File): Promise<void> {
-    try {
-      const entries = await readZip(new Uint8Array(await file.arrayBuffer()));
-      const { project, rows, skipped } = addProject(this.workspace, entries, file.name);
-      if (rows) await this.rows.set(project.id, rows);
-      this.expanded.add(project.id);
-      this.storeView();
-      this.explorer.render();
-      const [first] = this.workspace.files(project.id);
-      if (first) this.open(first.id);
-      const left = skipped.length === 1 ? `. Left out ${skipped[0]}` : skipped.length ? `. Left out ${skipped.length} files, such as ${skipped[0]}` : '';
-      showToast(`Uploaded ${project.name}${left}`);
-    } catch (e) {
-      if (!(e instanceof ZipProblem)) console.error(e);
-      showToast(e instanceof ZipProblem ? e.message : 'This file cannot be read');
-    }
   }
 
   // ---- the rest
 
   private key(e: KeyboardEvent): void {
     const command = e.ctrlKey || e.metaKey;
+    const only = command && !e.shiftKey && !e.altKey;
+    const letter = e.key.toLowerCase();
     if (e.key === 'F5' && !command) {
       if (e.shiftKey) this.runner.stop();
       else this.run();
     } else if (e.key === 'Enter' && command) this.run();
-    else if (e.key.toLowerCase() === 's' && command && !e.shiftKey && !e.altKey) this.saver?.flush();
+    else if (letter === 'b' && command && e.shiftKey) {
+      press(this.buildButton);
+      void this.buildProject();
+    }
+    else if (letter === 'p' && command && !e.altKey) this.find(e.shiftKey ? '> ' : '');
+    else if (e.key === 'F1') this.find('> ');
+    else if (letter === 's' && only) void this.saveNow();
+    else if (letter === 'o' && only) void this.transfer.openFolder();
     else return;
     e.preventDefault();
     e.stopPropagation();
   }
 
+  /** The field for files and commands. */
+  private find(start = ''): void {
+    this.root.classList.remove('files-open');
+    showPalette({ files: () => this.allFiles(), commands: () => this.commands() }, start);
+  }
+
+  private allFiles(): PaletteItem[] {
+    const { workspace, view } = this;
+    const files = [...workspace.projects, ...workspace.fixedProjects].flatMap((p) => workspace.files(p.id));
+    const rank = (f: Item): number => (view.tabs.includes(f.id) ? 0 : 1);
+    return files.sort((a, b) => rank(a) - rank(b)).map((f) => ({
+      label: f.kind === 'sql' ? `${f.name}.sql` : f.name, detail: workspace.path(f.id).slice(0, -1).join(' / '), icon: f.kind as FileKind, run: () => (this.open(f.id), this.editor?.focus()),
+    }));
+  }
+
+  private commands(): PaletteItem[] {
+    const ctrl = isMac ? '⌘' : 'Ctrl+';
+    const project = this.ownProject;
+    const fresh = (label: string, kind: ItemKind): PaletteItem => ({ label, icon: kind, run: () => this.explorer.startCreate(kind) });
+    const views: [PanelView, string][] = [['log', 'Infolog'], ['errors', 'Error List'], ['data', 'Data'], ['versions', 'Versions']];
+    return [
+      { label: 'Run the open file', icon: 'play', keys: 'F5', run: () => this.run() },
+      { label: 'Stop the program', icon: 'stop', keys: 'Shift+F5', run: () => this.runner.stop() },
+      { label: 'Build the project', icon: 'build', keys: `${ctrl}Shift+B`, run: () => void this.buildProject() },
+      { label: 'Put the code in order', icon: 'wand', keys: 'Shift+Alt+F', run: () => (this.editor?.focus(), this.editor?.format?.()) },
+      fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), fresh('New SQL script', 'sql'), fresh('New folder', 'folder'), fresh('New project', 'project'),
+      { label: 'Open a folder of this computer', icon: 'drive', keys: `${ctrl}O`, run: () => void this.transfer.openFolder() },
+      { label: 'Upload a .zip file', icon: 'upload', run: () => this.transfer.upload() },
+      ...(project ? this.transfer.menu(project.id).map(({ label, icon: sign, run }): PaletteItem => ({ label, icon: sign, run })) : []),
+      { label: 'Save now', icon: 'check', keys: `${ctrl}S`, run: () => void this.saveNow() },
+      ...views.map(([view, name]): PaletteItem => ({ label: `Show ${name}`, icon: 'table', run: () => this.panel.show(view) })),
+      ...THEMES.filter(({ theme }) => theme !== this.theme).map(({ theme, name, sign }): PaletteItem => ({ label: `Use the ${name.toLowerCase()} theme`, icon: sign, run: () => this.useTheme(theme) })),
+      ...(this.view.active ? [{ label: 'Close the open file', icon: 'close', run: () => this.closeTab(this.view.active!) } as const] : []),
+    ];
+  }
+
+  /** The project that somebody works in, unless it comes with the playground. */
+  private get ownProject(): Item | undefined {
+    const project = this.view.active === undefined ? undefined : this.workspace.projectOf(this.view.active);
+    return project?.fixed ? undefined : project;
+  }
+
+  private async saveNow(): Promise<void> {
+    await this.saver?.flush();
+    const project = this.ownProject;
+    if (!project || (await this.transfer.saveNow(project.id))) return;
+    showToast(`${project.name} is saved in this browser`, canOpenFolders() ? { label: 'Save on this computer', run: () => void this.transfer.saveInFolder(project.id) } : { label: 'Download as .zip', run: () => void this.transfer.download(project.id) });
+  }
+
+  private savedMenu(): void {
+    const project = this.ownProject;
+    if (!project) return;
+    const folder = this.transfer.folder(project.id);
+    if (folder && folder.status !== 'connected') void this.transfer.connect(project.id);
+    else showMenuAt(this.transfer.menu(project.id), this.savedText);
+  }
+
+  /** Where the open project is saved, and if that works. */
   private showSaved(state: 'saving' | 'saved' | 'failed' | 'none'): void {
-    this.savedText.textContent = {
-      saving: 'Saving…',
-      saved: 'Saved in this browser',
-      failed: 'Not saved: the browser refuses to store the files',
-      none: 'Not saved: this browser window does not store files',
-    }[state];
-    this.savedText.classList.toggle('problem', state === 'failed' || state === 'none');
+    this.saveState = state;
+    const project = this.ownProject;
+    const folder = project && this.transfer.folder(project.id);
+    const problem = state === 'failed' ? 'Not saved: the browser refuses to store the files' : state === 'none' ? 'Not saved: this browser window does not store files' : undefined;
+    const [text, title] =
+      folder?.status === 'connected' ? [`Saved in the folder ${folder.name}`, 'What to do with the folder']
+      : folder ? [folder.status === 'lost' ? `Cannot find the folder ${folder.name}` : `Reconnect the folder ${folder.name}`, 'The browser asks for your permission again after the page was closed']
+      : [problem ?? (state === 'saving' ? 'Saving…' : 'Saved in this browser'), 'Save the project somewhere else'];
+    this.savedText.replaceChildren(icon('drive'), text);
+    this.savedText.title = project ? title : '';
+    this.savedText.disabled = !project;
+    this.savedText.classList.toggle('problem', folder ? folder.status !== 'connected' : problem !== undefined);
   }
 
-  private get isDark(): boolean {
-    return this.view.theme === 'system' ? this.dark.matches : this.view.theme === 'dark';
+  private get theme(): Theme {
+    if (this.view.theme !== 'system') return this.view.theme;
+    return this.dark.matches ? 'dark' : 'light';
   }
 
-  private switchTheme(): void {
-    const next = this.isDark ? 'light' : 'dark';
-    // Back at the setting of the computer, the page follows it again.
-    this.view.theme = (next === 'dark') === this.dark.matches ? 'system' : next;
+  private useTheme(theme: Theme): void {
+    this.view.theme = theme;
     this.storeView();
     this.applyTheme();
   }
 
   private applyTheme(): void {
-    const { isDark } = this;
-    document.documentElement.dataset.theme = isDark ? 'dark' : 'light';
-    const label = isDark ? 'Use the light theme' : 'Use the dark theme';
-    this.themeButton.replaceChildren(icon(isDark ? 'sun' : 'moon'));
-    this.themeButton.title = label;
-    this.themeButton.setAttribute('aria-label', label);
-    this.codeEditor?.setDark(isDark);
+    const { theme } = this;
+    const page = document.documentElement;
+    // All colours change at once, also those that fade when the mouse is on them.
+    page.classList.add('no-fade');
+    page.dataset.theme = theme;
+    setTimeout(() => page.classList.remove('no-fade'), 60);
+    for (const input of this.themeChoice.querySelectorAll('input')) input.checked = input.value === theme;
+    // The browser of a phone paints its own bar in this colour.
+    document.querySelector<HTMLMetaElement>('meta[name=theme-color]')!.content = getComputedStyle(page).getPropertyValue('--body').trim();
+    this.codeEditor?.setTheme(theme);
   }
 }

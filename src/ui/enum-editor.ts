@@ -3,7 +3,7 @@
 import { readEnumFile, writeEnumFile, type EnumFile } from '../engine/enums.ts';
 import type { Diagnostic } from '../engine/source.ts';
 import { h } from './dom.ts';
-import type { CodeEditor, EditorEvents } from './editor.ts';
+import type { CodeEditor, EditorEvents, ShowOptions } from './editor.ts';
 import { Grid } from './grid.ts';
 
 type Element = EnumFile['elements'][number];
@@ -40,10 +40,10 @@ export class EnumEditor implements CodeEditor {
       changed: () => this.store(),
     });
     this.form = h('div', { class: 'form form-enum' }, this.grid.element, h('label', { class: 'form-check' }, this.extensible, 'Extensible. The values can then only be compared with == and !='));
-    this.element = h('div', { class: 'form-editor' }, this.form, this.damaged);
+    this.element = h('div', { class: 'form-editor', tabindex: '-1' }, this.form, this.damaged);
   }
 
-  show(id: string, text: string, readOnly = false): void {
+  show(id: string, text: string, { readOnly = false }: ShowOptions = {}): void {
     if (id === this.id) return;
     this.id = id;
     this.readOnly = readOnly;
@@ -87,5 +87,5 @@ export class EnumEditor implements CodeEditor {
     this.grid.focusRow(0);
   }
 
-  setDark(): void {}
+  setTheme(): void {}
 }

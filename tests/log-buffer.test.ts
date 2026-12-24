@@ -15,7 +15,7 @@ function screen(buffer: LogBuffer, shown: string[]): number {
 test('messages that a program takes back leave the screen', () => {
   const buffer = new LogBuffer();
   const shown: string[] = [];
-  const add = (...texts: string[]): void => texts.forEach((t) => buffer.add('info', t));
+  const add = (...texts: string[]): void => texts.forEach((t) => buffer.add({ level: 'info', text: t }));
   add('a', 'b', 'c');
   screen(buffer, shown);
   add('d');
@@ -30,7 +30,7 @@ test('messages that a program takes back leave the screen', () => {
 test('a program with very many messages keeps the first ones', () => {
   const buffer = new LogBuffer();
   const shown: string[] = [];
-  for (let i = 0; i < MAX_LOG + 5; i++) buffer.add('info', 'x');
+  for (let i = 0; i < MAX_LOG + 5; i++) buffer.add({ level: 'info', text: 'x' });
   assert.equal(screen(buffer, shown), 5);
   assert.equal(shown.length, MAX_LOG);
   buffer.cut(1);

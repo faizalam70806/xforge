@@ -1,13 +1,16 @@
 // The area under the editor: the Infolog of the last run, and the Error List.
 
-import type { Diagnostic } from '../engine/source.ts';
+import type { Diagnostic, Fix } from '../engine/source.ts';
 import type { LogUpdate } from '../worker/log-buffer.ts';
 import type { LogItem, Outcome } from '../worker/protocol.ts';
-import { h, icon } from './dom.ts';
+import { h, icon, slidePlate } from './dom.ts';
+import { rowsTable, rowsText } from './rows-table.ts';
 
 export interface PanelHost {
   fileName(id: string): string;
   goTo(file: string, line: number, col: number): void;
+  /** Solves a problem with the change that the compiler offers. */
+  fix(d: Diagnostic, fix: Fix): void;
   /** The content of the views that other parts of the page fill. */
   data: HTMLElement;
   versions: HTMLElement;
@@ -23,16 +26,44 @@ export function duration(ms: number): string {
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
 }
 
-export function logEntry(level: LogItem['level'], text: string, number: number, place?: HTMLElement): HTMLElement {
+export function logEntry({ level, text, path, grid }: Omit<LogItem, 'at'>, number: number, place?: HTMLElement): HTMLElement {
   const names = { info: 'Info', warning: 'Warning', error: 'Error' };
+  const mark = h('span', { class: 'entry-number', 'aria-hidden': 'true' }, String(number));
+  if (grid) {
+    const { columns, rows, total } = grid;
+    const left = rows.length < total ? `, the first ${rows.length.toLocaleString('en')} are here` : '';
+    const table = columns.map((c) => ({ ...c, title: c.type }));
+    return h(
+      'li',
+      { class: 'entry entry-grid' },
+      mark,
+      h('span', { class: 'entry-kind', role: 'img', 'aria-label': 'Rows' }, icon('table')),
+      h('span', { class: 'entry-text' }, text + left),
+      total > 0 && copyButton('Copy', 'Copy the rows for a spreadsheet', () => rowsText(table, rows)),
+      place,
+      rowsTable(table, rows, 50),
+    );
+  }
   return h(
     'li',
     { class: `entry entry-${level}` },
-    h('span', { class: 'entry-number', 'aria-hidden': 'true' }, String(number)),
+    mark,
     h('span', { class: 'entry-kind', role: 'img', 'aria-label': names[level] }, icon(level)),
-    h('span', { class: 'entry-text' }, text),
+    h('span', { class: 'entry-text' }, path && h('span', { class: 'entry-path' }, path.join(' / ')), text),
     place,
   );
+}
+
+/** The word on the button says for a moment that it worked. */
+export function copyButton(label: string, title: string, text: () => string): HTMLButtonElement {
+  const button = h('button', {
+    type: 'button', class: 'copy', title,
+    onclick: () => void navigator.clipboard.writeText(text()).then(
+      () => (button.textContent = 'Copied'),
+      () => (button.textContent = 'The browser did not allow it'),
+    ).then(() => setTimeout(() => (button.textContent = label), 1600)),
+  }, label);
+  return button;
 }
 
 export class Panel {
@@ -67,6 +98,9 @@ export class Panel {
     );
     this.showErrors([]);
     this.show('log', true);
+    // The number of errors makes its tab wider, and the font comes a little later than the page.
+    const watch = new ResizeObserver(() => this.slide());
+    for (const v of VIEWS) watch.observe(this.tabs[v]);
   }
 
   private tab(view: PanelView, label: string): HTMLButtonElement {
@@ -90,6 +124,10 @@ export class Panel {
     return this.element.dataset.view as PanelView;
   }
 
+  private slide(): void {
+    slidePlate(this.tabs[this.view], 'panel');
+  }
+
   show(view: PanelView, silent = false): void {
     for (const name of VIEWS) {
       this.tabs[name].setAttribute('aria-selected', String(name === view));
@@ -97,6 +135,7 @@ export class Panel {
       this.views[name].hidden = name !== view;
     }
     this.element.dataset.view = view;
+    this.slide();
     if (!silent) this.host.shown(view);
   }
 
@@ -120,14 +159,17 @@ export class Panel {
     const atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
     while (this.list.childElementCount > keep) this.list.lastElementChild!.remove();
     this.count = keep;
-    this.list.append(...items.map((item) => this.entry(item.level, item.text, item.at && this.place(item.at.file, item.at.line, item.at.col))));
+    const lines = items.map((item) => this.entry(item, item.at && this.place(item.at.file, item.at.line, item.at.col)));
+    // A few lines are printed one after the other. A thousand are simply there.
+    if (lines.length <= 24) lines.forEach((line, i) => (line.classList.add('fresh'), (line.style.animationDelay = `${i * 14}ms`)));
+    this.list.append(...lines);
     this.dropped.hidden = !dropped;
     this.dropped.textContent = `${dropped.toLocaleString('en')} more messages are not shown.`;
     if (atEnd) log.scrollTop = log.scrollHeight;
   }
 
-  private entry(level: LogItem['level'], text: string, place?: HTMLElement): HTMLElement {
-    return logEntry(level, text, ++this.count, place);
+  private entry(item: LogItem, place?: HTMLElement): HTMLElement {
+    return logEntry(item, ++this.count, place);
   }
 
   private place(file: string, line: number, col: number): HTMLElement {
@@ -143,12 +185,14 @@ export class Panel {
     const { log } = this.views;
     if (outcome.kind === 'failed') {
       const { failure } = outcome;
-      this.list.append(this.entry('error', failure.message, this.place(failure.file, failure.line, failure.col)));
+      this.list.append(this.entry({ level: 'error', text: failure.message }, this.place(failure.file, failure.line, failure.col)));
     }
     let text: string;
     switch (outcome.kind) {
       case 'done':
-        text = this.list.childElementCount ? `Finished in ${duration(outcome.ms)}` : `Finished in ${duration(outcome.ms)}, without a message`;
+        text = `Finished in ${duration(outcome.ms)}`;
+        if (outcome.errors) text += outcome.errors === 1 ? ', with one error' : `, with ${outcome.errors} errors`;
+        else if (!this.list.childElementCount) text += ', without a message';
         break;
       case 'stopped':
         text = `Stopped after ${duration(outcome.ms)}`;
@@ -166,15 +210,36 @@ export class Panel {
       }
     }
     if (changed.length) text += `. Rows changed in ${changed.join(', ')}`;
-    this.list.append(h('li', { class: `total total-${outcome.kind}` }, text));
+    this.list.append(h('li', { class: `total total-${outcome.kind} fresh` }, text));
+    // Rows are read from the first one. An error at the end is more important.
+    const rows = outcome.kind === 'done' && !outcome.errors ? this.list.querySelector<HTMLElement>('.entry-grid') : null;
     log.scrollTop = log.scrollHeight;
+    if (rows) log.scrollTop = Math.min(log.scrollTop, rows.offsetTop - this.list.offsetTop);
+  }
+
+  /** What Build found. The errors themselves are in the Error List. */
+  built(project: string, files: number, diagnostics: Diagnostic[], ms: number): void {
+    this.clear();
+    this.logEmpty.hidden = true;
+    const count = `${files === 1 ? 'one file' : `${files} files`}`;
+    const n = diagnostics.length;
+    this.list.append(
+      this.entry({ level: 'info', text: `Build of ${project}, ${count}` }),
+      h('li', { class: `total total-${n ? 'errors' : 'done'} fresh` }, n ? `Build failed with ${n === 1 ? 'one error' : `${n} errors`}` : `Build succeeded in ${duration(ms)}`),
+    );
+    this.show(n ? 'errors' : 'log');
   }
 
   // ---- Error List
 
   showErrors(diagnostics: Diagnostic[]): void {
+    const count = String(diagnostics.length);
     this.badge.hidden = diagnostics.length === 0;
-    this.badge.textContent = String(diagnostics.length);
+    if (this.badge.textContent !== count) {
+      this.badge.textContent = count;
+      this.badge.classList.remove('bump');
+      requestAnimationFrame(() => this.badge.classList.add('bump'));
+    }
     if (!diagnostics.length) {
       this.views.errors.replaceChildren(h('p', { class: 'panel-empty' }, 'No errors in this project.'));
       return;
@@ -189,12 +254,13 @@ export class Panel {
             {},
             h(
               'button',
-              { type: 'button', onclick: () => this.host.goTo(d.file, d.line, d.col) },
+              { type: 'button', class: 'error', onclick: () => this.host.goTo(d.file, d.line, d.col) },
               h('span', { class: `entry-kind ${d.code === 'unsupported' ? 'later' : ''}` }, icon(d.code === 'unsupported' ? 'warning' : 'error')),
               h('span', { class: 'entry-text' }, d.message),
               h('span', { class: 'error-file' }, this.host.fileName(d.file)),
               h('span', { class: 'error-place' }, `Line ${d.line}, column ${d.col}`),
             ),
+            d.fixes && h('button', { type: 'button', class: 'key small fix', title: 'Let the playground change the code', onclick: () => this.host.fix(d, d.fixes![0]) }, icon('wand'), d.fixes[0].title),
           ),
         ),
       ),
