@@ -2,11 +2,11 @@
 // while somebody types, the other one runs programs and can be thrown away.
 
 import { suggest } from '../engine/complete.ts';
-import { compile, start, type Execution } from '../engine/engine.ts';
+import { compile, start, viewTable, type Execution, type StoredData } from '../engine/engine.ts';
 import type { Answer } from '../engine/library/dialogs.ts';
 import type { Host } from '../engine/runtime.ts';
 import { LogBuffer } from './log-buffer.ts';
-import type { Outcome, Reply, Request } from './protocol.ts';
+import { MAX_ROWS, type Outcome, type Reply, type Request } from './protocol.ts';
 
 const scope = globalThis as unknown as { postMessage(m: Reply): void; onmessage: ((e: MessageEvent<Request>) => void) | null };
 
@@ -24,6 +24,8 @@ scope.onmessage = ({ data }) => {
       const text = data.files.find((f) => f.id === data.file)?.text ?? '';
       return scope.postMessage({ t: 'suggestions', id: data.id, items: suggest(compile(data.files), data.file, text, data.offset) });
     }
+    case 'view':
+      return scope.postMessage({ t: 'view', id: data.id, view: viewTable(compile(data.files), data.table, data.data, MAX_ROWS) });
     case 'run':
       return run(data);
     case 'stop':
@@ -37,7 +39,7 @@ scope.onmessage = ({ data }) => {
   }
 };
 
-function run({ id, files, file }: Extract<Request, { t: 'run' }>): void {
+function run({ id, files, file, data }: Extract<Request, { t: 'run' }>): void {
   if (current) current.stopped = true;
   const me: NonNullable<typeof current> = { id, stopped: false };
   current = me;
@@ -51,13 +53,13 @@ function run({ id, files, file }: Extract<Request, { t: 'run' }>): void {
     const update = log.take();
     if (update) scope.postMessage({ t: 'log', id, update });
   };
-  const finish = (outcome: Outcome): void => {
+  const finish = (outcome: Outcome, changes?: StoredData): void => {
     flush();
-    scope.postMessage({ t: 'finished', id, outcome });
+    scope.postMessage({ t: 'finished', id, outcome, changes });
     if (current === me) current = undefined;
   };
 
-  const started = start(compile(files), file, host);
+  const started = start(compile(files), file, host, undefined, { data });
   if (!started.ok) {
     finish('reason' in started ? { kind: 'nothing', reason: started.reason } : { kind: 'errors', diagnostics: started.diagnostics });
     return;
@@ -70,7 +72,7 @@ function run({ id, files, file }: Extract<Request, { t: 'run' }>): void {
   turn.port1.onmessage = () => {
     if (me.stopped) {
       turn.port1.close();
-      return finish({ kind: 'stopped', ms: performance.now() - from });
+      return finish({ kind: 'stopped', ms: performance.now() - from }, execution.changes);
     }
     const until = performance.now() + SLICE_MS;
     let status = execution.run(INSTRUCTIONS);
@@ -94,7 +96,8 @@ function run({ id, files, file }: Extract<Request, { t: 'run' }>): void {
     }
     turn.port1.close();
     const ms = performance.now() - from;
-    finish(execution.failure ? { kind: 'failed', ms, failure: execution.failure } : { kind: 'done', ms });
+    const { failure, files: used, isClean, changes } = execution;
+    finish(failure ? { kind: 'failed', ms, failure } : { kind: 'done', ms, files: used, isClean }, changes);
   };
   turn.port2.postMessage(0);
 }

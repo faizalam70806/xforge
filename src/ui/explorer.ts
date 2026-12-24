@@ -14,14 +14,18 @@ export interface ExplorerHost {
   create(kind: ItemKind, name: string, parent: string | null): Item;
   remove(id: string): void;
   undoDelete(): void;
+  /** Copies a file or folder that comes with the playground into a project of the person. */
+  copy(id: string): void;
+  download(project: string): void;
+  upload(): void;
   /** The set of open folders has changed. */
   viewChanged(): void;
 }
 
 type Editing = { id: string } | { kind: ItemKind; parent: string | null };
 
-const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class', enum: 'enum' };
-const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass', enum: 'NewEnum' };
+const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class', enum: 'enum', table: 'table' };
+const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass', enum: 'NewEnum', table: 'NewTable' };
 
 export class Explorer {
   readonly element: HTMLElement;
@@ -48,9 +52,10 @@ export class Explorer {
       const row = (e.target as Element).closest<HTMLElement>('[data-id]');
       const item = row && host.workspace.get(row.dataset.id!);
       if (item) this.selected = item.id;
-      showMenu(item ? this.itemMenu(item) : this.newMenu(), e.clientX, e.clientY);
+      const entries = item ? this.itemMenu(item) : this.newMenu();
+      if (entries.length) showMenu(entries, e.clientX, e.clientY);
     });
-    const add = iconButton('plus', 'New class, enum, folder or project', () => showMenuAt(this.newMenu(), add));
+    const add = iconButton('plus', 'New class, enum, table, folder or project', () => showMenuAt(this.newMenu(), add));
     this.element = h(
       'nav',
       { class: 'explorer', 'aria-label': 'Files' },
@@ -100,6 +105,7 @@ export class Explorer {
           h('button', { type: 'button', class: 'tree-start', onclick: () => this.startCreate('project') }, 'Create a project'),
         );
       }
+      for (const project of workspace.fixedProjects) add(project, 0);
     }
     this.tree.replaceChildren(...rows);
 
@@ -128,10 +134,10 @@ export class Explorer {
     const row = h(
       'div',
       {
-        class: `row${item.id === host.activeFile() ? ' active' : ''}${errors ? ' has-errors' : ''}`,
+        class: `row${item.id === host.activeFile() ? ' active' : ''}${errors ? ' has-errors' : ''}${item.fixed ? ' fixed' : ''}`,
         role: 'treeitem',
         tabindex: -1,
-        draggable: item.kind !== 'project',
+        draggable: item.kind !== 'project' && !item.fixed,
         'data-id': item.id,
         'aria-level': level + 1,
         'aria-expanded': folder && !hit ? String(this.isOpen(item)) : undefined,
@@ -144,12 +150,12 @@ export class Explorer {
         },
       },
       hit ? undefined : h('span', { class: 'twist' }, folder && icon('chevron')),
-      icon(ICON[item.kind]),
+      icon(item.fixed && item.kind === 'project' ? 'book' : ICON[item.kind]),
       h('span', { class: 'row-name' }, item.name, hit?.excerpt !== undefined && h('span', { class: 'excerpt' }, `${hit.line}: ${hit.excerpt}`)),
       errors > 0 && h('span', { class: 'count', title: `${errors} ${errors === 1 ? 'error' : 'errors'}` }, String(errors)),
-      iconButton('more', `More for ${item.name}`, (e) => showMenuAt(this.itemMenu(item), e.currentTarget as Element), 'row-more'),
+      this.itemMenu(item).length > 0 && iconButton('more', `More for ${item.name}`, (e) => showMenuAt(this.itemMenu(item), e.currentTarget as Element), 'row-more'),
     );
-    row.querySelector<HTMLElement>('.row-more')!.tabIndex = -1;
+    row.querySelector<HTMLElement>('.row-more')?.setAttribute('tabindex', '-1');
     this.makeDraggable(row, item);
     return row;
   }
@@ -245,7 +251,8 @@ export class Explorer {
     this.searchBox.value = '';
     let parent: string | null = null;
     if (kind !== 'project') {
-      const place = workspace.get(inside ?? this.selected ?? this.host.activeFile() ?? '') ?? workspace.projects[0];
+      const near = workspace.get(inside ?? this.selected ?? this.host.activeFile() ?? '');
+      const place = near && !near.fixed ? near : workspace.projects[0];
       if (!place) return this.startCreate('project');
       parent = isFile(place) ? place.parent! : place.id;
       expanded.add(parent);
@@ -286,18 +293,31 @@ export class Explorer {
     return [
       { label: 'New class', icon: 'class', run: () => this.startCreate('class', inside) },
       { label: 'New enum', icon: 'enum', run: () => this.startCreate('enum', inside) },
+      { label: 'New table', icon: 'table', run: () => this.startCreate('table', inside) },
       { label: 'New folder', icon: 'folder', run: () => this.startCreate('folder', inside) },
-      { label: 'New project', icon: 'project', run: () => this.startCreate('project') },
+      ...(inside === undefined
+        ? [
+            { label: 'New project', icon: 'project', run: () => this.startCreate('project') } as const,
+            { label: 'Upload a project (.zip)', run: () => this.host.upload() },
+          ]
+        : []),
     ];
   }
 
   private itemMenu(item: Item): MenuEntry[] {
     const { workspace } = this.host;
+    if (item.fixed) {
+      return [
+        ...(isFile(item) ? [{ label: 'Open', run: () => this.host.open(item.id) }] : []),
+        ...(item.copyAs !== undefined ? [{ label: 'Copy to my files', run: () => this.host.copy(item.id) }] : []),
+      ];
+    }
     const movable = item.kind !== 'project' && workspace.projects.flatMap((p) => workspace.tree(p.id)).some((i) => workspace.canMove(item.id, i.id));
     return [
-      ...(isFile(item) ? [{ label: 'Open', run: () => this.host.open(item.id) }] : this.newMenu(item.id).slice(0, 3)),
+      ...(isFile(item) ? [{ label: 'Open', run: () => this.host.open(item.id) }] : this.newMenu(item.id)),
       { label: 'Rename', keys: 'F2', run: () => this.startRename(item.id) },
       ...(item.kind === 'project' ? [] : [{ label: 'Move to…', disabled: !movable, run: () => void this.askMove(item) }]),
+      ...(item.kind === 'project' ? [{ label: 'Download as .zip', run: () => this.host.download(item.id) }] : []),
       { label: 'Delete', keys: 'Del', run: () => this.host.remove(item.id) },
     ];
   }
@@ -334,8 +354,8 @@ export class Explorer {
       if (this.isOpen(item)) toggle(false);
       else go(rows.find((r) => r.dataset.id === item.parent));
     } else if (e.key === 'Enter' || e.key === ' ') this.activate(item);
-    else if (e.key === 'F2') this.startRename(item.id);
-    else if (e.key === 'Delete') this.host.remove(item.id);
+    else if (e.key === 'F2' && !item.fixed) this.startRename(item.id);
+    else if (e.key === 'Delete' && !item.fixed) this.host.remove(item.id);
     else if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey)) this.host.undoDelete();
     else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) showMenuAt(this.itemMenu(item), row);
     else return;

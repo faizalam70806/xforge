@@ -1,6 +1,7 @@
 // The first project a new visitor finds. A test runs each file.
 
 import { writeEnumFile } from './engine/enums.ts';
+import { writeTableFile } from './engine/tables.ts';
 import { isClassName, type ItemKind } from './store/workspace.ts';
 
 export interface Sample {
@@ -157,6 +158,14 @@ class Crossing
 /** What a new file starts with. */
 export function newFileText(kind: ItemKind, name: string): string {
   if (kind === 'enum') return writeEnumFile({ extensible: false, elements: [{ name: 'None', label: '', value: 0 }] });
+  if (kind === 'table') {
+    const key = `${name}Id`;
+    return writeTableFile(`public class ${name} extends common\n{\n}\n`, {
+      label: '', type: 'Regular', company: true, created: false, modified: false,
+      fields: [{ name: key, type: 'str 20', label: '', mandatory: true }, { name: 'Description', type: 'Description', label: '', mandatory: false }],
+      indexes: [{ name: 'IdIdx', fields: [key], unique: true }],
+    });
+  }
   return isClassName(name) ? newClassText(name) : NEW_STATEMENTS;
 }
 

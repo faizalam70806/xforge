@@ -1,9 +1,15 @@
-// Keeps the workspace in IndexedDB, and tells other tabs of the browser about each change.
+// Keeps the workspace, the rows of the tables and the working versions in IndexedDB,
+// and tells other tabs of the browser about each change.
 
+import type { StoredData } from '../engine/data/store.ts';
+import type { Version } from './versions.ts';
 import type { Change, Item } from './workspace.ts';
 
 const NAME = 'xpp-playground';
-const VERSION = 1;
+/** 1: items. 2: the rows of each project, and the versions of each file. */
+const VERSION = 2;
+
+type Message = { t: 'items'; change: Change } | { t: 'data'; project: string } | { t: 'versions'; file: string };
 
 export class Database {
   private readonly db: IDBDatabase;
@@ -18,8 +24,13 @@ export class Database {
   static open(): Promise<Database> {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(NAME, VERSION);
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore('items', { keyPath: 'id' });
+      request.onupgradeneeded = ({ oldVersion }) => {
+        const { result } = request;
+        if (oldVersion < 1) result.createObjectStore('items', { keyPath: 'id' });
+        if (oldVersion < 2) {
+          result.createObjectStore('data');
+          result.createObjectStore('versions', { keyPath: ['file', 'at'] });
+        }
       };
       request.onsuccess = () => resolve(new Database(request.result));
       request.onerror = () => reject(request.error);
@@ -27,30 +38,77 @@ export class Database {
     });
   }
 
-  load(): Promise<Item[]> {
+  private read<T>(store: string, ask: (s: IDBObjectStore) => IDBRequest): Promise<T> {
     return new Promise((resolve, reject) => {
-      const request = this.db.transaction('items').objectStore('items').getAll();
-      request.onsuccess = () => resolve(request.result as Item[]);
+      const request = ask(this.db.transaction(store).objectStore(store));
+      request.onsuccess = () => resolve(request.result as T);
       request.onerror = () => reject(request.error);
     });
   }
 
-  save(change: Change): Promise<void> {
+  private write(store: string, message: Message, work: (s: IDBObjectStore) => void): Promise<void> {
     return new Promise((resolve, reject) => {
-      const transaction = this.db.transaction('items', 'readwrite');
-      const store = transaction.objectStore('items');
-      for (const item of change.put) store.put(item);
-      for (const id of change.remove) store.delete(id);
+      const transaction = this.db.transaction(store, 'readwrite');
+      work(transaction.objectStore(store));
       transaction.oncomplete = () => {
-        this.channel?.postMessage(change);
+        this.channel?.postMessage(message);
         resolve();
       };
       transaction.onerror = transaction.onabort = () => reject(transaction.error);
     });
   }
 
-  onRemoteChange(listener: (change: Change) => void): void {
-    if (this.channel) this.channel.onmessage = (e: MessageEvent<Change>) => listener(e.data);
+  load(): Promise<Item[]> {
+    return this.read('items', (s) => s.getAll());
+  }
+
+  save(change: Change): Promise<void> {
+    return this.write('items', { t: 'items', change }, (store) => {
+      for (const item of change.put) store.put(item);
+      for (const id of change.remove) store.delete(id);
+    });
+  }
+
+  loadData(project: string): Promise<StoredData | undefined> {
+    return this.read('data', (s) => s.get(project));
+  }
+
+  /** Without data, the project starts with the practice rows again. */
+  saveData(project: string, data: StoredData | undefined): Promise<void> {
+    return this.write('data', { t: 'data', project }, (s) => void (data ? s.put(data, project) : s.delete(project)));
+  }
+
+  loadVersions(file: string): Promise<Version[]> {
+    return this.read('versions', (s) => s.getAll(IDBKeyRange.bound([file], [file, []])));
+  }
+
+  saveVersions(file: string, put: Version[], remove: Version[]): Promise<void> {
+    return this.write('versions', { t: 'versions', file }, (s) => {
+      for (const version of remove) s.delete([version.file, version.at]);
+      for (const version of put) s.put(version);
+    });
+  }
+
+  /** Forgets the rows and versions of files that no longer exist. */
+  cleanUp(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const transaction = this.db.transaction(['items', 'data', 'versions'], 'readwrite');
+      const keys = (store: string, use: (keys: IDBValidKey[]) => void): void => {
+        const request = transaction.objectStore(store).getAllKeys();
+        request.onsuccess = () => use(request.result);
+      };
+      keys('items', (items) => {
+        const known = new Set(items);
+        keys('data', (list) => list.filter((key) => !known.has(key)).forEach((key) => transaction.objectStore('data').delete(key)));
+        keys('versions', (list) => list.filter((key) => !known.has((key as [string, number])[0])).forEach((key) => transaction.objectStore('versions').delete(key)));
+      });
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
+  onRemoteChange(listener: (message: Message) => void): void {
+    if (this.channel) this.channel.onmessage = (e: MessageEvent<Message>) => listener(e.data);
   }
 }
 

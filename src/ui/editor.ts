@@ -13,7 +13,7 @@ export interface EditorEvents {
 export interface CodeEditor {
   readonly element: HTMLElement;
   /** Shows a file and keeps its undo history until close. */
-  show(id: string, text: string): void;
+  show(id: string, text: string, readOnly?: boolean): void;
   close(id: string): void;
   /** Takes over a text that changed somewhere else. */
   setText(id: string, text: string): void;

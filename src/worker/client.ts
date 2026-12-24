@@ -2,6 +2,7 @@
 
 import type { Answer, Question } from '../engine/library/dialogs.ts';
 import type { Suggestion } from '../engine/complete.ts';
+import type { StoredData, TableView } from '../engine/engine.ts';
 import type { Diagnostic, SourceFile } from '../engine/source.ts';
 import type { LogUpdate } from './log-buffer.ts';
 import type { Outcome, Reply, Request } from './protocol.ts';
@@ -35,6 +36,11 @@ export class Language {
     return reply.t === 'checked' ? reply.diagnostics : [];
   }
 
+  async view(files: SourceFile[], table: string, data: StoredData): Promise<TableView | undefined> {
+    const reply = await this.ask({ t: 'view', id: ++this.id, files, table, data });
+    return reply.t === 'view' ? reply.view : undefined;
+  }
+
   async suggest(files: SourceFile[], file: string, offset: number): Promise<Suggestion[]> {
     const reply = await this.ask({ t: 'suggest', id: ++this.id, files, file, offset });
     return reply.t === 'suggestions' ? reply.items : [];
@@ -45,7 +51,7 @@ export interface RunListener {
   log(update: LogUpdate): void;
   /** The program waits until somebody answers. "stopped" ends when that is no longer needed. */
   ask(question: Question, stopped: AbortSignal): Promise<Answer | undefined>;
-  finished(outcome: Outcome): void;
+  finished(outcome: Outcome, changes?: StoredData): void;
 }
 
 /** How long a program may ignore Stop before its worker is thrown away. */
@@ -63,7 +69,7 @@ export class Runner {
     return this.listener !== undefined;
   }
 
-  run(files: SourceFile[], file: string, listener: RunListener): void {
+  run(files: SourceFile[], file: string, data: StoredData, listener: RunListener): void {
     if (this.running) return;
     this.listener = listener;
     this.started = performance.now();
@@ -71,13 +77,13 @@ export class Runner {
       if (data.id !== this.id) return;
       if (data.t === 'log') this.listener?.log(data.update);
       else if (data.t === 'ask') void this.ask(data.question);
-      else if (data.t === 'finished') this.end(data.outcome);
+      else if (data.t === 'finished') this.end(data.outcome, data.changes);
     };
     this.worker.onerror = (e) => {
       e.preventDefault();
       this.replace(`The playground itself has a mistake: ${e.message}`);
     };
-    this.worker.postMessage({ t: 'run', id: ++this.id, files, file } satisfies Request);
+    this.worker.postMessage({ t: 'run', id: ++this.id, files, file, data } satisfies Request);
   }
 
   private async ask(question: Question): Promise<void> {
@@ -101,13 +107,13 @@ export class Runner {
     this.end(problem ? { kind: 'nothing', reason: problem } : { kind: 'stopped', ms: performance.now() - this.started });
   }
 
-  private end(outcome: Outcome): void {
+  private end(outcome: Outcome, changes?: StoredData): void {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.waiting?.abort();
     this.waiting = undefined;
     const { listener } = this;
     this.listener = undefined;
-    listener?.finished(outcome);
+    listener?.finished(outcome, changes);
   }
 }

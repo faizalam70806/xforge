@@ -19,6 +19,9 @@
   --error: #b32d44;
   --warning: #8a5800;
   --info: #29518a;
+  /* Lines that only the old version has, and lines that only the file now has. */
+  --taken: #f8e0e3;
+  --given: #d6eee1;
   --shadow: 0 6px 24px rgb(20 45 35 / 0.18);
   --ui: 'Atkinson Hyperlegible Next Variable', system-ui, sans-serif;
   --code: 'Atkinson Hyperlegible Mono Variable', ui-monospace, monospace;
@@ -41,6 +44,8 @@
   --error: #f3929f;
   --warning: #e2b25c;
   --info: #9dc0ee;
+  --taken: #4a2b32;
+  --given: #21483a;
   --shadow: 0 6px 24px rgb(0 0 0 / 0.5);
 }
 
@@ -365,6 +370,10 @@ h1 {
   color: var(--accent);
 }
 
+.row.fixed[aria-level='1'] {
+  margin-top: 6px;
+}
+
 .row.drop {
   outline: 2px dashed var(--accent);
   outline-offset: -2px;
@@ -578,9 +587,67 @@ main {
   tab-size: 4;
 }
 
-/* ---- enum files */
+/* ---- the line above the editor: parts of a table, notes and buttons for what is open */
 
-.enum-editor {
+.editor-top {
+  min-width: 0;
+}
+
+.editor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.bar-text {
+  flex: 1;
+  min-width: 160px;
+  color: var(--muted);
+}
+
+.choice {
+  display: flex;
+  gap: 2px;
+}
+
+.choice button,
+.bar-button {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+
+.choice button:hover,
+.bar-button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.choice [aria-pressed='true'],
+.choice [aria-pressed='true']:hover {
+  background: var(--chosen);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.bar-button {
+  border: 1px solid var(--rule);
+  color: var(--ink);
+}
+
+.bar-button.primary {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ---- enum files and table files */
+
+.form-editor {
   position: absolute;
   inset: 0;
   overflow: auto;
@@ -588,16 +655,84 @@ main {
   background: var(--surface);
 }
 
-.enum-form table {
-  width: min(100%, 640px);
+.form-editor > p {
+  margin: 0;
+}
+
+.form {
+  max-width: 820px;
+}
+
+.form-enum {
+  max-width: 640px;
+}
+
+.form h2 {
+  margin: 26px 0 8px 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.form-settings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 10px 20px;
+  padding: 0 10px;
+}
+
+.form-settings label:not(.form-check) {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.form-settings input:not([type]),
+.form-settings select {
+  width: 100%;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.form-checks {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 6px 22px;
+}
+
+.form-check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.form-enum .form-check {
+  margin: 14px 0 0 10px;
+}
+
+.form input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+
+.grid {
+  overflow-x: auto;
+}
+
+.grid table {
+  width: 100%;
   border-collapse: collapse;
 }
 
-.enum-form thead td {
+.grid thead td {
   border-bottom: 1px solid var(--rule);
 }
 
-.enum-form th {
+.grid th {
   padding: 0 10px 6px;
   border-bottom: 1px solid var(--rule);
   color: var(--muted);
@@ -605,22 +740,14 @@ main {
   text-align: left;
 }
 
-.enum-form tr > :nth-child(3) {
-  width: 92px;
-  text-align: right;
-}
-
-.enum-form tr > :last-child {
-  width: 36px;
-}
-
-.enum-form tbody td {
+.grid tbody td {
   padding: 0;
   border-bottom: 1px solid var(--rule);
 }
 
-.enum-form tbody input {
+.grid tbody input:not([type='checkbox']) {
   width: 100%;
+  min-width: 96px;
   padding: 8px 10px;
   border: 0;
   border-radius: 0;
@@ -629,57 +756,55 @@ main {
   font: 400 15px/1.4 var(--code);
 }
 
-.enum-form tbody input:focus {
+.grid tbody input:not([type='checkbox']):focus {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 
-.enum-form tbody input::placeholder {
+.grid tbody input::placeholder {
   color: var(--muted);
   opacity: 0.7;
 }
 
-.enum-form .enum-value {
+.grid th.grid-number,
+.grid .grid-number input {
   text-align: right;
 }
 
-.enum-form tr.has-error td {
+.grid .grid-number {
+  width: 92px;
+}
+
+.grid .grid-number input {
+  min-width: 60px;
+}
+
+.grid .grid-check {
+  width: 92px;
+  text-align: center;
+}
+
+.grid .grid-remove {
+  width: 36px;
+}
+
+.grid tr.has-error td {
   box-shadow: inset 0 -2px var(--error);
 }
 
-.enum-add {
+.grid-add {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   margin: 12px 0 0 2px;
   padding: 6px 8px;
-  border: 0;
   border-radius: 5px;
-  background: none;
   color: var(--accent);
-  font: inherit;
   font-weight: 500;
-  cursor: pointer;
 }
 
-.enum-add:hover {
+.grid-add:hover {
   background: var(--hover);
-}
-
-.enum-extensible {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 14px 0 0 10px;
-  color: var(--muted);
-}
-
-.enum-extensible input {
-  accent-color: var(--accent);
-}
-
-.enum-damaged {
-  margin: 0;
 }
 
 .editor-empty {
@@ -739,7 +864,7 @@ main {
   color: var(--ink);
 }
 
-.panel[data-view='errors'] .clear {
+.panel:not([data-view='log']) .clear {
   visibility: hidden;
 }
 
@@ -1049,6 +1174,207 @@ kbd {
   color: var(--on-accent);
 }
 
+/* ---- rows of tables */
+
+.data {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.data-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.data-head select {
+  height: 28px;
+  min-width: 0;
+  padding: 0 6px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.data-count {
+  flex: 1;
+  color: var(--muted);
+}
+
+.data-reset,
+.version-actions button {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 5px;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.data-reset:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.data-reset:hover:not(:disabled),
+.version-actions button:hover {
+  background: var(--hover);
+}
+
+.data-rows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  user-select: text;
+}
+
+.data-rows table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font: 400 13.5px/1.4 var(--code);
+  white-space: pre;
+}
+
+.data-rows th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 500;
+  text-align: left;
+}
+
+.data-rows th,
+.data-rows td {
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.data-rows .is-number {
+  text-align: right;
+}
+
+/* ---- working versions */
+
+.versions ul {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+}
+
+.versions li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 4px;
+}
+
+.versions li:hover {
+  background: var(--hover);
+}
+
+.version-open {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  min-width: 0;
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.version-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.version-output {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version-now {
+  color: var(--muted);
+}
+
+.version-actions {
+  display: flex;
+  flex: none;
+}
+
+.version-host {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  background: var(--surface);
+  user-select: text;
+}
+
+.lines {
+  width: max-content;
+  min-width: 100%;
+  padding: 10px 0;
+  font: 400 15px/23px var(--code);
+}
+
+.lines-key {
+  display: flex;
+  gap: 16px;
+  margin: 0 0 8px;
+  padding: 0 14px;
+  font: 400 14px/1.45 var(--ui);
+}
+
+.lines-key span {
+  padding: 1px 8px;
+}
+
+.line {
+  display: flex;
+  white-space: pre;
+}
+
+.line-number {
+  flex: none;
+  width: 46px;
+  padding-right: 12px;
+  color: var(--muted);
+  text-align: right;
+  user-select: none;
+}
+
+.line-sign {
+  flex: none;
+  width: 20px;
+  text-align: center;
+}
+
+.line-text {
+  padding-right: 20px;
+  tab-size: 4;
+}
+
+.line-old {
+  background: var(--taken);
+}
+
+.line-new {
+  background: var(--given);
+}
+
+.line-fold {
+  padding: 4px 14px;
+  color: var(--muted);
+  font: 400 14px/1.45 var(--ui);
+}
+
 /* ---- narrow screens: the files slide over the editor */
 
 @media (max-width: 760px) {
@@ -1135,13 +1461,31 @@ kbd {
 }
 
 @media (max-width: 760px) {
-  .enum-form tr > :nth-child(3) {
+  .form-editor {
+    padding: 12px 8px 20px;
+  }
+
+  .grid .grid-number {
     width: 72px;
   }
 
-  .enum-form tbody input {
+  .grid tbody input:not([type='checkbox']),
+  .form-settings input,
+  .form-settings select,
+  .data-head select {
     /* Below 16px a phone zooms in when the field gets the focus. */
     font-size: 16px;
+  }
+
+  .choice button,
+  .bar-button,
+  .data-reset,
+  .version-actions button {
+    height: 36px;
+  }
+
+  .version-output {
+    flex-basis: 100%;
   }
 }
 

@@ -3,25 +3,43 @@
 import type { Diagnostic } from '../engine/source.ts';
 import type { LogUpdate } from '../worker/log-buffer.ts';
 import type { LogItem, Outcome } from '../worker/protocol.ts';
-import { h, icon, type IconName } from './dom.ts';
+import { h, icon } from './dom.ts';
 
 export interface PanelHost {
   fileName(id: string): string;
   goTo(file: string, line: number, col: number): void;
+  /** The content of the views that other parts of the page fill. */
+  data: HTMLElement;
+  versions: HTMLElement;
+  /** A view comes to the front. */
+  shown(view: PanelView): void;
 }
 
-type View = 'log' | 'errors';
+export type PanelView = 'log' | 'errors' | 'data' | 'versions';
+const VIEWS: PanelView[] = ['log', 'errors', 'data', 'versions'];
 
 export function duration(ms: number): string {
   if (ms < 1) return 'less than 1 ms';
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)} s`;
 }
 
+export function logEntry(level: LogItem['level'], text: string, number: number, place?: HTMLElement): HTMLElement {
+  const names = { info: 'Info', warning: 'Warning', error: 'Error' };
+  return h(
+    'li',
+    { class: `entry entry-${level}` },
+    h('span', { class: 'entry-number', 'aria-hidden': 'true' }, String(number)),
+    h('span', { class: 'entry-kind', role: 'img', 'aria-label': names[level] }, icon(level)),
+    h('span', { class: 'entry-text' }, text),
+    place,
+  );
+}
+
 export class Panel {
   readonly element: HTMLElement;
   private readonly host: PanelHost;
-  private readonly tabs: Record<View, HTMLButtonElement>;
-  private readonly views: Record<View, HTMLElement>;
+  private readonly tabs: Record<PanelView, HTMLButtonElement>;
+  private readonly views: Record<PanelView, HTMLElement>;
   private readonly list = h('ol', { class: 'log' });
   private readonly logEmpty = h('p', { class: 'panel-empty' }, 'Press Run to start the open file. What it says with info, warning and error appears here.');
   private readonly badge = h('span', { class: 'count', hidden: true });
@@ -31,29 +49,27 @@ export class Panel {
 
   constructor(host: PanelHost) {
     this.host = host;
-    this.tabs = { log: this.tab('log', 'Infolog'), errors: this.tab('errors', 'Error List') };
+    this.tabs = { log: this.tab('log', 'Infolog'), errors: this.tab('errors', 'Error List'), data: this.tab('data', 'Data'), versions: this.tab('versions', 'Versions') };
     this.tabs.errors.append(this.badge);
-    this.views = {
-      log: h('div', { class: 'panel-view', role: 'tabpanel', id: 'view-log', 'aria-labelledby': 'tab-log', tabindex: 0 }, this.logEmpty, this.list, this.dropped),
-      errors: h('div', { class: 'panel-view', role: 'tabpanel', id: 'view-errors', 'aria-labelledby': 'tab-errors', tabindex: 0 }),
-    };
+    const page = (view: PanelView, ...content: HTMLElement[]): HTMLElement =>
+      h('div', { class: 'panel-view', role: 'tabpanel', id: `view-${view}`, 'aria-labelledby': `tab-${view}`, tabindex: 0 }, ...content);
+    this.views = { log: page('log', this.logEmpty, this.list, this.dropped), errors: page('errors'), data: page('data', host.data), versions: page('versions', host.versions) };
     this.element = h(
       'section',
       { class: 'panel', 'aria-label': 'Results' },
       h(
         'div',
         { class: 'panel-head' },
-        h('div', { class: 'panel-tabs', role: 'tablist' }, this.tabs.log, this.tabs.errors),
+        h('div', { class: 'panel-tabs', role: 'tablist', 'aria-label': 'Results' }, ...VIEWS.map((v) => this.tabs[v])),
         h('button', { type: 'button', class: 'clear', onclick: () => this.clear() }, 'Clear'),
       ),
-      this.views.log,
-      this.views.errors,
+      ...VIEWS.map((v) => this.views[v]),
     );
     this.showErrors([]);
-    this.show('log');
+    this.show('log', true);
   }
 
-  private tab(view: View, label: string): HTMLButtonElement {
+  private tab(view: PanelView, label: string): HTMLButtonElement {
     return h(
       'button',
       {
@@ -61,7 +77,7 @@ export class Panel {
         onclick: () => this.show(view),
         onkeydown: (e: KeyboardEvent) => {
           if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-          const other = view === 'log' ? 'errors' : 'log';
+          const other = VIEWS[(VIEWS.indexOf(view) + (e.key === 'ArrowLeft' ? -1 : 1) + VIEWS.length) % VIEWS.length];
           this.show(other);
           this.tabs[other].focus();
         },
@@ -70,13 +86,18 @@ export class Panel {
     );
   }
 
-  show(view: View): void {
-    for (const name of ['log', 'errors'] as const) {
+  get view(): PanelView {
+    return this.element.dataset.view as PanelView;
+  }
+
+  show(view: PanelView, silent = false): void {
+    for (const name of VIEWS) {
       this.tabs[name].setAttribute('aria-selected', String(name === view));
       this.tabs[name].tabIndex = name === view ? 0 : -1;
       this.views[name].hidden = name !== view;
     }
     this.element.dataset.view = view;
+    if (!silent) this.host.shown(view);
   }
 
   // ---- Infolog
@@ -105,16 +126,8 @@ export class Panel {
     if (atEnd) log.scrollTop = log.scrollHeight;
   }
 
-  private entry(level: IconName & LogItem['level'], text: string, place?: HTMLElement): HTMLElement {
-    const names = { info: 'Info', warning: 'Warning', error: 'Error' };
-    return h(
-      'li',
-      { class: `entry entry-${level}` },
-      h('span', { class: 'entry-number', 'aria-hidden': 'true' }, String(++this.count)),
-      h('span', { class: 'entry-kind', role: 'img', 'aria-label': names[level] }, icon(level)),
-      h('span', { class: 'entry-text' }, text),
-      place,
-    );
+  private entry(level: LogItem['level'], text: string, place?: HTMLElement): HTMLElement {
+    return logEntry(level, text, ++this.count, place);
   }
 
   private place(file: string, line: number, col: number): HTMLElement {
@@ -125,7 +138,8 @@ export class Panel {
     );
   }
 
-  finish(outcome: Outcome): void {
+  /** "changed" are the tables whose rows the program changed. */
+  finish(outcome: Outcome, changed: string[] = []): void {
     const { log } = this.views;
     if (outcome.kind === 'failed') {
       const { failure } = outcome;
@@ -151,6 +165,7 @@ export class Panel {
         this.show('errors');
       }
     }
+    if (changed.length) text += `. Rows changed in ${changed.join(', ')}`;
     this.list.append(h('li', { class: `total total-${outcome.kind}` }, text));
     log.scrollTop = log.scrollHeight;
   }

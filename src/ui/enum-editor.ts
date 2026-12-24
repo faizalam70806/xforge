@@ -1,23 +1,27 @@
-// The editor of an enum file: a table with one row per element.
+// The editor of an enum file: a grid with one row per element.
 
 import { readEnumFile, writeEnumFile, type EnumFile } from '../engine/enums.ts';
 import type { Diagnostic } from '../engine/source.ts';
-import { h, icon, iconButton } from './dom.ts';
+import { h } from './dom.ts';
 import type { CodeEditor, EditorEvents } from './editor.ts';
+import { Grid } from './grid.ts';
 
 type Element = EnumFile['elements'][number];
+
+/** Line 2 of the file is the first element. */
+const FIRST_LINE = 2;
 
 export class EnumEditor implements CodeEditor {
   readonly element: HTMLElement;
   private readonly events: Pick<EditorEvents, 'changed' | 'cursor'>;
-  private readonly rows = h('tbody');
+  private readonly grid: Grid<Element>;
   private readonly extensible: HTMLInputElement;
-  private readonly damaged = h('p', { class: 'enum-damaged', hidden: true }, 'This file is damaged and cannot be shown. Delete it and create the enum again.');
+  private readonly damaged = h('p', { hidden: true }, 'This file is damaged and cannot be shown. Delete it and create the enum again.');
   private readonly form: HTMLElement;
   private id = '';
   private text = '';
   private file: EnumFile = { extensible: false, elements: [] };
-  private errors: Diagnostic[] = [];
+  private readOnly = false;
 
   constructor(events: Pick<EditorEvents, 'changed' | 'cursor'>) {
     this.events = events;
@@ -25,25 +29,24 @@ export class EnumEditor implements CodeEditor {
       this.file.extensible = this.extensible.checked;
       this.store();
     } });
-    this.form = h(
-      'div',
-      { class: 'enum-form' },
-      h(
-        'table',
-        {},
-        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Name'), h('th', { scope: 'col' }, 'Label'), h('th', { scope: 'col' }, 'Value'), h('td', {}))),
-        this.rows,
-      ),
-      h('button', { type: 'button', class: 'enum-add', onclick: () => this.add() }, icon('plus'), 'Add element'),
-      h('label', { class: 'enum-extensible' }, this.extensible, 'Extensible. The values can then only be compared with == and !='),
-    );
-    this.element = h('div', { class: 'enum-editor' }, this.form, this.damaged);
+    this.grid = new Grid<Element>({
+      what: 'element',
+      columns: [
+        { label: 'Name', get: (e) => e.name, set: (e, v) => (e.name = String(v).trim()) },
+        { label: 'Label', get: (e) => e.label, set: (e, v) => (e.label = String(v)), placeholder: (e) => e.name },
+        { label: 'Value', className: 'grid-number', get: (e) => String(e.value), set: (e, v) => (e.value = /^\d+$/.test(String(v).trim()) ? Number(v) : -1), props: { inputmode: 'numeric' } },
+      ],
+      create: (all) => ({ name: '', label: '', value: all.length ? Math.max(...all.map((e) => e.value)) + 1 : 0 }),
+      changed: () => this.store(),
+    });
+    this.form = h('div', { class: 'form form-enum' }, this.grid.element, h('label', { class: 'form-check' }, this.extensible, 'Extensible. The values can then only be compared with == and !='));
+    this.element = h('div', { class: 'form-editor' }, this.form, this.damaged);
   }
 
-  show(id: string, text: string): void {
+  show(id: string, text: string, readOnly = false): void {
     if (id === this.id) return;
     this.id = id;
-    this.errors = [];
+    this.readOnly = readOnly;
     this.load(text);
     this.events.cursor(0, 0);
   }
@@ -63,7 +66,8 @@ export class EnumEditor implements CodeEditor {
     this.damaged.hidden = Boolean(file);
     this.file = file ?? { extensible: false, elements: [] };
     this.extensible.checked = this.file.extensible;
-    this.draw();
+    this.extensible.disabled = this.readOnly;
+    this.grid.load(this.file.elements, this.readOnly);
   }
 
   private store(): void {
@@ -71,88 +75,16 @@ export class EnumEditor implements CodeEditor {
     this.events.changed(this.id, this.text);
   }
 
-  private draw(): void {
-    this.rows.replaceChildren(...this.file.elements.map((e, i) => this.row(e, i)));
-    this.markErrors();
-  }
-
-  private row(element: Element, index: number): HTMLElement {
-    const field = (label: string, value: string, change: (value: string) => void, props: Record<string, unknown> = {}): HTMLElement =>
-      h('td', {}, h('input', {
-        value, 'aria-label': `${label} of element ${index + 1}`, spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', ...props,
-        oninput: (e: Event) => {
-          change((e.target as HTMLInputElement).value);
-          this.store();
-        },
-        onkeydown: (e: KeyboardEvent) => this.key(e, index),
-      }));
-    return h(
-      'tr',
-      {},
-      field('Name', element.name, (v) => (element.name = v.trim())),
-      field('Label', element.label, (v) => (element.label = v), { placeholder: element.name }),
-      field('Value', String(element.value), (v) => (element.value = /^\d+$/.test(v.trim()) ? Number(v) : -1), { inputmode: 'numeric', class: 'enum-value' }),
-      h('td', {}, iconButton('close', `Remove ${element.name || 'this element'}`, () => this.remove(index))),
-    );
-  }
-
-  private key(e: KeyboardEvent, index: number): void {
-    const column = [...this.rows.rows[index].querySelectorAll('input')].indexOf(e.target as HTMLInputElement);
-    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
-      if (index === this.file.elements.length - 1) this.add();
-      else this.focusRow(index + 1, column);
-    } else if (e.key === 'ArrowDown') this.focusRow(index + 1, column);
-    else if (e.key === 'ArrowUp') this.focusRow(index - 1, column);
-    else return;
-    e.preventDefault();
-  }
-
-  private focusRow(index: number, column = 0): void {
-    const input = this.rows.rows[index]?.querySelectorAll('input')[column];
-    input?.focus();
-    input?.select();
-  }
-
-  private add(): void {
-    const { elements } = this.file;
-    const value = elements.length ? Math.max(...elements.map((e) => e.value)) + 1 : 0;
-    elements.push({ name: '', label: '', value });
-    this.store();
-    this.draw();
-    this.focusRow(elements.length - 1);
-  }
-
-  private remove(index: number): void {
-    this.file.elements.splice(index, 1);
-    this.store();
-    this.draw();
-    if (this.file.elements.length) this.focusRow(Math.min(index, this.file.elements.length - 1));
-    else this.form.querySelector<HTMLElement>('.enum-add')?.focus();
-  }
-
   setErrors(id: string, errors: Diagnostic[]): void {
-    if (id !== this.id) return;
-    this.errors = errors;
-    this.markErrors();
-  }
-
-  /** Line 2 of the file is the first element. */
-  private markErrors(): void {
-    [...this.rows.rows].forEach((row, i) => {
-      const error = this.errors.find((d) => d.line === i + 2);
-      row.classList.toggle('has-error', Boolean(error));
-      row.title = error?.message ?? '';
-      row.querySelector('input')!.setAttribute('aria-invalid', String(Boolean(error)));
-    });
+    if (id === this.id) this.grid.setErrors(FIRST_LINE, errors);
   }
 
   goTo(line: number): void {
-    this.focusRow(Math.max(0, line - 2));
+    this.grid.focusRow(Math.max(0, line - FIRST_LINE));
   }
 
   focus(): void {
-    // On a phone this would open the keyboard, which covers half of the table.
-    if (!matchMedia('(pointer: coarse)').matches) this.focusRow(0);
+    this.grid.focusRow(0);
   }
 
   setDark(): void {}

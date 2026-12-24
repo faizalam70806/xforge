@@ -209,7 +209,8 @@ export class MonacoEditor implements CodeEditor {
     return model;
   }
 
-  show(id: string, text: string): void {
+  show(id: string, text: string, readOnly = false): void {
+    this.editor.updateOptions({ readOnly, readOnlyMessage: { value: 'This cannot be changed here. The line above the code says what to do.' } });
     if (id === this.id) return;
     if (this.models.has(this.id)) this.views.set(this.id, this.editor.saveViewState());
     this.id = id;

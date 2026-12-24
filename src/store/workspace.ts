@@ -1,8 +1,10 @@
 // Projects, folders and files, without any knowledge of the screen or of the storage.
 
 import { readEnumFile } from '../engine/enums.ts';
+import { readDesign, splitTableFile } from '../engine/tables.ts';
 
-export type ItemKind = 'project' | 'folder' | 'class' | 'enum';
+export type ItemKind = 'project' | 'folder' | 'class' | 'enum' | 'table';
+export type FileKind = 'class' | 'enum' | 'table';
 
 export interface Item {
   id: string;
@@ -14,6 +16,10 @@ export interface Item {
   text?: string;
   created: number;
   changed: number;
+  /** Comes with the playground: nobody can change it, and it is not stored. */
+  fixed?: true;
+  /** The name of a copy. Only items with one can be copied. */
+  copyAs?: string;
 }
 
 export interface Change {
@@ -33,15 +39,16 @@ export class NameProblem extends Error {}
 
 const FORBIDDEN = /[\\/:*?"<>|\u0000-\u001f]/;
 
-export const isFile = (item: Item): boolean => item.kind === 'class' || item.kind === 'enum';
+export const isFile = (item: Item): boolean => item.kind !== 'project' && item.kind !== 'folder';
 
 export class Workspace {
   private readonly items = new Map<string, Item>();
   private readonly deleted: Item[][] = [];
   private readonly listeners: ((change: Change, remote: boolean) => void)[] = [];
 
-  constructor(items: Item[] = []) {
+  constructor(items: Item[] = [], fixed: Item[] = []) {
     for (const item of items) this.items.set(item.id, item);
+    for (const item of fixed) this.items.set(item.id, { ...item, fixed: true });
   }
 
   /** "remote" is true for a change that another tab of the browser made and stored. */
@@ -58,7 +65,12 @@ export class Workspace {
   }
 
   get projects(): Item[] {
-    return this.sorted([...this.items.values()].filter((i) => i.kind === 'project'));
+    return this.sorted([...this.items.values()].filter((i) => i.kind === 'project' && !i.fixed));
+  }
+
+  /** The projects that come with the playground, in their own order. */
+  get fixedProjects(): Item[] {
+    return [...this.items.values()].filter((i) => i.kind === 'project' && i.fixed);
   }
 
   children(parent: string): Item[] {
@@ -99,7 +111,7 @@ export class Workspace {
     if (!clean) throw new NameProblem('Type a name.');
     if (clean.length > 80) throw new NameProblem('Use at most 80 characters.');
     if (FORBIDDEN.test(clean) || clean === '.' || clean === '..') throw new NameProblem('A name cannot contain \\ / : * ? " < > or |.');
-    if (kind === 'enum' && !isClassName(clean)) throw new NameProblem('The name of an enum has only letters, digits and _, and no digit in front.');
+    if ((kind === 'enum' || kind === 'table') && !isClassName(clean)) throw new NameProblem(`The name of ${kind === 'enum' ? 'an enum' : 'a table'} has only letters, digits and _, and no digit in front.`);
     const siblings = parent === null ? this.projects : this.children(parent);
     const twin = siblings.find((i) => i.id !== self && i.name.toLowerCase() === clean.toLowerCase());
     if (twin) throw new NameProblem(`${twin.name} already exists here.`);
@@ -131,7 +143,7 @@ export class Workspace {
 
   private canHold(id: string): boolean {
     const item = this.items.get(id);
-    return item !== undefined && !isFile(item);
+    return item !== undefined && !isFile(item) && !item.fixed;
   }
 
   private update(id: string, fields: Partial<Item>): Item {
@@ -143,21 +155,22 @@ export class Workspace {
 
   rename(id: string, name: string): Item {
     const item = this.items.get(id)!;
+    if (item.fixed) throw new NameProblem(READ_ONLY);
     const clean = this.checkName(item.kind, name, item.parent, id);
     if (clean === item.name) return item;
     // In F&O the file and the class always have the same name, so the class follows.
-    const text = item.kind === 'class' ? renameClass(item.text!, item.name, clean) : undefined;
+    const text = item.kind !== 'enum' && isFile(item) ? renameClass(item.text!, item.name, clean) : undefined;
     return this.update(id, text === undefined ? { name: clean } : { name: clean, text });
   }
 
   setText(id: string, text: string): void {
     const item = this.items.get(id);
-    if (item && isFile(item) && item.text !== text) this.update(id, { text });
+    if (item && isFile(item) && !item.fixed && item.text !== text) this.update(id, { text });
   }
 
   canMove(id: string, parent: string): boolean {
     const item = this.items.get(id);
-    if (!item || item.kind === 'project' || item.parent === parent || !this.canHold(parent)) return false;
+    if (!item || item.fixed || item.kind === 'project' || item.parent === parent || !this.canHold(parent)) return false;
     return !this.tree(id).some((i) => i.id === parent);
   }
 
@@ -170,11 +183,21 @@ export class Workspace {
 
   /** Deletes the item with everything inside it. undoDelete brings it back. */
   remove(id: string): Item[] {
+    if (this.items.get(id)?.fixed) throw new NameProblem(READ_ONLY);
     const gone = this.tree(id);
     for (const item of gone) this.items.delete(item.id);
     this.deleted.push(gone);
     this.tell({ put: [], remove: gone.map((i) => i.id) });
     return gone;
+  }
+
+  /** Copies a file or a folder with everything in it. Gives back the copy of the item itself. */
+  copy(id: string, parent: string): Item {
+    const { kind, name, text, copyAs = name } = this.items.get(id)!;
+    const free = this.freeName(kind, copyAs, parent);
+    const item = this.create(kind, free, parent, text !== undefined && kind !== 'enum' ? renameClass(text, copyAs, free) : text);
+    for (const child of this.children(id)) this.copy(child.id, item.id);
+    return item;
   }
 
   get canUndoDelete(): boolean {
@@ -209,7 +232,7 @@ export class Workspace {
     if (!wanted) return [];
     const byName: SearchHit[] = [];
     const byText: SearchHit[] = [];
-    for (const item of this.sorted([...this.items.values()])) {
+    for (const item of [...this.sorted([...this.items.values()].filter((i) => !i.fixed)), ...this.sorted([...this.items.values()].filter((i) => i.fixed))]) {
       if (item.name.toLowerCase().includes(wanted)) {
         byName.push({ item });
       } else if (isFile(item)) {
@@ -222,11 +245,29 @@ export class Workspace {
   }
 }
 
-/** The lines of a file as somebody reads them. Line 2 of an enum file is its first element. */
-function linesOf({ kind, text = '' }: Item): string[] {
-  if (kind !== 'enum') return text.split('\n');
+/** The lines of a file as somebody reads them. Each one has the number that it has in the file. */
+export function linesOf({ kind, text = '' }: Pick<Item, 'kind' | 'text'>): string[] {
+  if (kind === 'class') return text.split('\n');
+  if (kind === 'table') {
+    const { code, design } = splitTableFile(text);
+    const table = readDesign(design);
+    const lines = code.replace(/\n$/, '').split('\n');
+    if (!table) return lines;
+    const { label, type, company, created, modified } = table;
+    const settings = [type, company ? 'own rows for each company' : 'the same rows for all companies', created && 'CreatedDateTime and CreatedBy', modified && 'ModifiedDateTime and ModifiedBy'];
+    return [
+      ...lines,
+      '',
+      `Table${label && ` (${label})`}: ${settings.filter(Boolean).join(', ')}`,
+      ...table.fields.map((f) => `Field ${f.name}: ${f.type}${f.label && ` (${f.label})`}${f.mandatory ? ', mandatory' : ''}`),
+      '',
+      ...table.indexes.map((x) => `${x.unique ? 'Unique index' : 'Index'} ${x.name}: ${x.fields.join(', ')}`),
+    ];
+  }
   return ['', ...(readEnumFile(text)?.elements ?? []).map((e) => `${e.name} = ${e.value}${e.label && ` (${e.label})`}`)];
 }
+
+const READ_ONLY = 'This comes with the playground and cannot be changed.';
 
 export const isClassName = (name: string): boolean => /^[A-Za-z_]\w*$/.test(name);
 

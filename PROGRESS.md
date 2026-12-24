@@ -7,8 +7,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 1. **Done: a thin version of the whole thing.** Editor, Run, Stop, Infolog, Error List, files and folders, a small part of the language.
 2. **Done: the whole language.** 221 of the 229 cases that need neither D365 nor .NET pass, the other 8 are in the skip list with a reason.
 3. **Done: classes**, system classes, SysTestCase. The six rule tests from D365FO-Vendor-Delivery-Management pass (`tests/rules.test.ts`).
-4. **Next: tables and data**, with the cases that need a few tables.
-5. Working versions, examples, .zip, README, COMPATIBILITY.md, CI. Look at the page in light, dark and at 375 px.
+4. **Done: tables and data.** All 545 cases in scope pass, 37 more are in the skip list with a reason.
+5. **Next:** working versions, examples, .zip, README, COMPATIBILITY.md, CI. Look at the page in light, dark and at 375 px.
 6. Show everything. Only after a yes: public repo, push, GitHub Pages, check the live page.
 
 ## Commands
@@ -34,6 +34,15 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - `hierarchy.ts` links the classes of a project and checks the rules between them. `classes.ts` answers which method or variable a name means.
 - Run on a class that extends SysTestCase starts each test method with an object of its own: new, setUp, test, tearDown.
 - A program that asks something with Dialog or Box waits (`waiting` in `vm.ts`). The state is plain data, so breakpoints can use the same way later.
+
+## State after step 4
+
+- Conformance: 545 pass, 37 skipped, 235 open, 0 wrong. The open ones all need .NET. New reasons in the skip list: table maps, tables that extend another table, validity periods, views, data entities, SysDa, a query file, the SQL text.
+- `src/engine/tables.ts`: a table file is its code followed by a comment `/*@table` with the fields and indexes as JSON, one per line. So the lines of the code have the same numbers in the file and in the editor.
+- `src/engine/select.ts` checks the statements for tables, `src/engine/data` runs them: `query.ts` searches and joins, `change.ts` runs the `_recordset` forms, `store.ts` holds the rows and the transactions, `show.ts` writes the rows for the Data panel.
+- `src/engine/practice`: 10 practice tables and DirPartyTable (names of customers and vendors), with made-up rows for the companies `dat` and `nord`. They are part of every project, and their names cannot be used again.
+- Records, Query, QueryRun, SysQuery, DictTable, DictField, RecordInsertList and RecordSortedList are in `library/records.ts` and `library/query.ts`.
+- Page: a table file has a grid for its fields and indexes, and the code editor for its methods. The Data panel shows up to 500 rows of a table and has a Reset with undo. After a run, the rows of the project are stored in IndexedDB (`src/store/rows.ts`). A stopped program keeps what it committed. Test runs store nothing.
 
 ## How it is built
 
@@ -66,6 +75,10 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - `dompurify` is raised to 3.5.2 in package.json, because npm audit reports the version that Monaco asks for.
 - Monaco 0.58 lost the colours of the open text at the first change of the theme. `setDark` in `monaco-editor.ts` works around it.
 
+- One database per project. The rows are stored by the name of the field, so a field can move or get a new neighbour without losing them.
+- Joined data sources of a Query need `fetchMode(QueryFetchMode::One2One)`. Without it, the real QueryRun gives the records in a different way, which no source shows exactly, so the playground stops with a message.
+- Limits for tables: 100,000 rows in a table, 30 million rows looked at in one search.
+
 ## Unverified
 
 No source answers these. The behaviour here is an assumption:
@@ -95,3 +108,10 @@ These stop with "Not supported yet" at run time, because the right result is unk
 - On phones and tablets there is a plain text area: no colours, suggestions or underlines.
 - The Infolog names the place of a runtime error, not of each info line.
 - Drag and drop in the tree, moving an enum file, the coloured underline of a text in dark and two tabs at the same time were not tried by hand.
+- What the variable of a `while select` holds after the loop ends (here it is empty).
+- update_recordset, delete_from and insert_recordset outside of a transaction work here when the table has no method of its own for it.
+- Reals are stored with all their digits. A real database cuts them at the number of decimals of the field.
+- Only CustGroup gives all fields for a `select` with a list of fields over its unique index (case pM24). Other cached tables of F&O probably do the same.
+- `data()` copies the fields of the system too. `fieldCnt` counts only the fields of the table file.
+- Two ranges of a Query on the same field: one of them must hold. Ranges on different fields: all of them.
+- The text of the warning that validateWrite gives, and the texts of all error messages.

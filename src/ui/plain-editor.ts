@@ -20,7 +20,8 @@ export class PlainEditor implements CodeEditor {
     });
   }
 
-  show(id: string, text: string): void {
+  show(id: string, text: string, readOnly = false): void {
+    this.element.readOnly = readOnly;
     if (id === this.id) return;
     this.places.set(this.id, this.element.selectionStart);
     this.id = id;
