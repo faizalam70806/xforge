@@ -1,28 +1,33 @@
 // What the editor suggests at a position.
 
-import type { MethodDecl } from './ast.ts';
-import { BUILTINS, builtinSignature, SYSTEM_CLASSES, SYSTEM_OBJECTS, type Builtin } from './builtins.ts';
+import { BUILTINS, builtinSignature, SYSTEM_CLASSES, type Builtin } from './builtins.ts';
 import type { ProjectSymbols } from './checker.ts';
-import { findField, type ClassSymbol } from './classes.ts';
+import type { ClassSymbol } from './classes.ts';
+import { netChildren, netMembers, netNames } from './clr/help.ts';
 import type { Compilation } from './engine.ts';
+import { parentOf } from './ids.ts';
+import { methodSignature, Scene } from './insight.ts';
+import { SNIPPETS, type Snippet } from './snippets.ts';
+import { WRITTEN_CLASSES } from './system/files.ts';
 import { isOff, type TableInfo } from './tables.ts';
 import { EXTENDED, typeName, type Type } from './types.ts';
 import { SUPPORTED_KEYWORDS } from './words.ts';
+import { WORD_HELP } from './word-help.ts';
 
 export interface Suggestion {
   label: string;
-  kind: 'variable' | 'field' | 'function' | 'method' | 'class' | 'enum' | 'value' | 'macro' | 'keyword';
+  kind: 'variable' | 'field' | 'function' | 'method' | 'class' | 'enum' | 'value' | 'macro' | 'keyword' | 'snippet';
   /** Type or signature. */
   detail: string;
   help?: string;
+  /** The code of a snippet, with $1, $2 as places to fill in. */
+  insert?: string;
 }
 
 const DIRECTIVES = ['define', 'undef', 'if', 'ifnot', 'endif', 'localmacro', 'endmacro'];
 
-export function methodSignature(method: MethodDecl): string {
-  const params = method.params.map((p) => `${p.type.name} ${p.name}${p.init ? ' = ...' : ''}`);
-  return `${method.returns.name} ${method.name}(${params.join(', ')})`;
-}
+/** The parts of the system that only its own classes use. */
+const isHidden = (name: string): boolean => /^playground/i.test(name);
 
 function ofBuiltin(b: Builtin): Suggestion {
   return { label: b.name, kind: b.cls ? 'method' : 'function', detail: builtinSignature(b), help: b.help };
@@ -37,7 +42,7 @@ function members(cls: ClassSymbol, isStatic: boolean, inside: boolean): Suggesti
       for (const s of ownMembers(part, isStatic, inside, start.table)) if (!found.has(s.label.toLowerCase())) found.set(s.label.toLowerCase(), s);
     }
   }
-  const system = isStatic ? [] : BUILTINS.filter((b) => b.instance && b.cls === (start.table ? 'Common' : start.system)).map(ofBuiltin);
+  const system = isStatic ? [] : ofSystem(start.table ? 'Common' : start.system);
   return [...found.values(), ...system.filter((s) => !found.has(s.label.toLowerCase()))];
 }
 
@@ -71,17 +76,30 @@ function afterColons(symbols: ProjectSymbols, name: string, file: string): Sugge
 
 /** What comes after object. */
 function afterPoint(symbols: ProjectSymbols, type: Type | undefined, file: string): Suggestion[] {
+  if (type?.k === 'clr') return netMembers(type.name, false);
   if (type?.k !== 'class' && type?.k !== 'record') return [];
   const cls = symbols.classes.get(type.name.toLowerCase());
   if (cls) return members(cls, false, cls.file === file);
-  return BUILTINS.filter((b) => b.instance && b.cls === type.name).map(ofBuiltin);
+  return ofSystem(type.name);
+}
+
+/** The methods of an object of the system, also those of the class above it. */
+function ofSystem(name: string): Suggestion[] {
+  const above = parentOf(name);
+  return [...BUILTINS.filter((b) => b.instance && b.cls === name).map(ofBuiltin), ...(above ? ofSystem(above) : [])];
 }
 
 export function suggest(compilation: Compilation, file: string, text: string, offset: number): Suggestion[] {
+  const seen = new Set<string>();
+  return find(compilation, file, text, offset).filter((s) => !isHidden(s.label) && !seen.has(`${s.kind} ${s.label}`) && seen.add(`${s.kind} ${s.label}`));
+}
+
+function find(compilation: Compilation, file: string, text: string, offset: number): Suggestion[] {
   const { symbols } = compilation;
   const before = text.slice(Math.max(0, offset - 200), offset);
   const unit = symbols.units.find((u) => u.id === file);
-  const own = [...symbols.classes.values()].find((c) => c.file === file);
+  const scene = new Scene(compilation, file, text);
+  const own = scene.classAt(offset) ?? [...symbols.classes.values()].find((c) => c.file === file);
 
   // The innermost variable comes last, and it wins.
   const locals = new Map<string, Suggestion & { type: Type }>();
@@ -92,16 +110,19 @@ export function suggest(compilation: Compilation, file: string, text: string, of
     }
   }
 
-  const member = /(\w+)\s*::\s*\w*$/.exec(before);
-  if (member) return afterColons(symbols, member[1].toLowerCase(), file);
-  const object = /(^|[^\w.)\]])([a-z_]\w*)\s*\.\s*\w*$/i.exec(before)?.[2].toLowerCase();
-  if (object === 'this') return own ? members(own, false, true) : [];
-  if (object) {
-    const system = SYSTEM_OBJECTS.get(object);
-    const type = locals.get(object)?.type ?? (own && findField(own.target ?? own, object)?.type) ?? (system ? { k: 'class', name: system } as const : undefined);
-    return afterPoint(symbols, type, file);
+  if (/(^|[^\w])this\s*\.\s*\w*$/i.test(before)) return own ? members(own, false, true) : [];
+  if (/(^|[^\w])\d[\w.]*$/.test(before)) return [];
+  // The last word before the one that somebody is writing.
+  const written = /\w*$/.exec(before)![0].length;
+  const last = scene.before(offset - written);
+  if (/::\s*\w*$/.test(before)) {
+    const net = scene.netNameEnding(last - 1);
+    return net?.type ? netMembers(net.type, true) : afterColons(symbols, scene.tokens[last - 1]?.word ?? '', file);
   }
-  if (/\.\s*\w*$/.test(before) || /(^|[^\w])\d\w*$/.test(before)) return [];
+  if (/\.\s*\w*$/.test(before)) {
+    const net = scene.netNameEnding(last - 1);
+    return net ? netChildren(net.type ?? net.text) : afterPoint(symbols, scene.valueAt(last - 1), file);
+  }
   if (/#\w*$/.test(before)) {
     return [
       ...(unit?.ast.macros ?? []).map((label): Suggestion => ({ label, kind: 'macro', detail: 'macro' })),
@@ -109,14 +130,59 @@ export function suggest(compilation: Compilation, file: string, text: string, of
     ];
   }
 
+  const place = placeAt(scene, offset - written, last);
+  const net = scene.netNameEnding(last);
+  if (net?.type && !['new', 'as', 'is', 'using', '='].includes(scene.tokens[net.from - 1]?.word)) return [];
+  const naming = newName(scene, last);
+  if (naming) return naming;
+  const words = SUPPORTED_KEYWORDS.map((label): Suggestion => ({ label, kind: 'keyword', detail: '', help: WORD_HELP[label]?.help }));
+  // A new file can become a class, or a few statements without one.
+  const snippets = SNIPPETS.filter((s) => s.place === place || (place === 'file' && s.place === 'statement')).map(({ label, detail, body }): Suggestion => ({ label, kind: 'snippet', detail, insert: body }));
+  const types = [...typesOf(symbols), ...netNames(scene.usings)];
+  if (place === 'member') return [...snippets, ...types, ...words.filter((w) => OUTSIDE.has(w.label))];
   return [
+    ...snippets,
     ...[...locals.values()].map(({ type: _, ...local }) => local),
     ...(own ? [...members(own, false, true), ...members(own, true, true)].filter((m) => m.kind === 'field' && !locals.has(m.label.toLowerCase())) : []),
     ...BUILTINS.filter((b) => !b.cls).map(ofBuiltin),
-    ...[...symbols.classes.values()].map((c): Suggestion => ({ label: c.name, kind: 'class', detail: c.table ? 'table' : 'class', help: c.table?.label || undefined })),
-    ...[...SYSTEM_CLASSES.values()].map((label): Suggestion => ({ label, kind: 'class', detail: 'class of the system' })),
-    ...[...symbols.enums.values()].map((e): Suggestion => ({ label: e.name, kind: 'enum', detail: e.file ? 'enum' : 'enum of the system' })),
-    ...EXTENDED.map((t): Suggestion => ({ label: t.name, kind: 'class', detail: typeName(t.type) })),
-    ...SUPPORTED_KEYWORDS.map((label): Suggestion => ({ label, kind: 'keyword', detail: '' })),
+    ...types,
+    ...words,
   ];
+}
+
+const typesOf = (symbols: ProjectSymbols): Suggestion[] => [
+  ...[...symbols.classes.values()].map((c): Suggestion => ({ label: c.name, kind: 'class', detail: c.table ? 'table' : 'class', help: c.table?.label || undefined })),
+  ...[...SYSTEM_CLASSES.values(), ...WRITTEN_CLASSES.values()].map((label): Suggestion => ({ label, kind: 'class', detail: 'class of the system' })),
+  ...[...symbols.enums.values()].map((e): Suggestion => ({ label: e.name, kind: 'enum', detail: e.file ? 'enum' : 'enum of the system' })),
+  ...EXTENDED.map((t): Suggestion => ({ label: t.name, kind: 'class', detail: typeName(t.type) })),
+];
+
+/** Words that can stand outside of the code of a method. */
+const OUTSIDE = new Set([
+  'abstract', 'anytype', 'boolean', 'class', 'const', 'container', 'date', 'delegate', 'extends', 'final', 'guid', 'implements', 'int', 'int64', 'interface', 'internal', 'private', 'protected', 'public', 'readonly', 'real', 'static',
+  'str', 'timeofday', 'utcdatetime', 'void',
+]);
+
+/** Which snippets fit here. Nothing in the middle of a statement. */
+function placeAt(scene: Scene, offset: number, last: number): Snippet['place'] | undefined {
+  const before = scene.tokens[last]?.word;
+  const cls = scene.classAt(offset);
+  if (cls && offset > cls.decl.nameEnd) {
+    let depth = 0;
+    for (let i = last; i >= 0 && scene.tokens[i].start > cls.decl.nameEnd; i--) depth += scene.tokens[i].word === '{' ? 1 : scene.tokens[i].word === '}' ? -1 : 0;
+    if (depth === 1) return 'member';
+    if (depth < 1) return undefined;
+  } else if (last < 0) return scene.tokens.length < 3 ? 'file' : 'statement';
+  return last < 0 || [';', '{', '}', ')', 'else', ':'].includes(before) ? 'statement' : undefined;
+}
+
+/** Behind a type comes a new name. Nothing that exists fits there, but a table variable is mostly named like its table. */
+function newName(scene: Scene, last: number): Suggestion[] | undefined {
+  const [before, token] = [scene.tokens[last - 1]?.word, scene.tokens[last]];
+  if (token?.kind !== 'id' || ['new', 'as', 'is', '.', '::', 'extends', 'implements', 'from', 'join', 'select', 'return'].includes(before)) return undefined;
+  const type = scene.typeNamed(token.word);
+  if (!type || scene.tokens[last + 1]?.word === '(') return undefined;
+  const { text } = token;
+  const name = text[0].toLowerCase() + text.slice(1);
+  return name === text || type.type?.k !== 'record' ? [] : [{ label: name, kind: 'variable', detail: `a variable for ${text}` }];
 }
