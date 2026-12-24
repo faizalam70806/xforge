@@ -14,15 +14,15 @@ Read this first in a new session. "Continue" means: go on with the first open st
 8. **Done: published.** Repo https://github.com/faizalam70806/xforge, page https://faizalam70806.github.io/xforge/. Each push to main runs all tests and then updates the page.
 
 9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
-   - Done: the debugger, exercises that check themselves, share links, F&O files in and out, offline use.
-   - Next: a better editor for phones, more of X++, simple forms.
+   - Done: the debugger, exercises that check themselves, share links, F&O files in and out, offline use, a better editor for phones.
+   - Next: more of X++, simple forms.
    - Not started, needs a decision: accounts and cloud storage. They need a server.
 
 ## State of step 9
 
 - Debugger, engine (`src/engine/debug.ts`): a program that starts with `debug` gets a `HALT` in front of each statement, all others stay as they are and lose no time. `state.debug` holds the breakpoints and how to go on. `Inspector` turns the values into text and gives what is inside of them on request. `linesToStop` tells which lines have a statement.
 - Debugger, page: `src/debugger.ts` (breakpoints, bar with the steps, values under the pointer), `ui/debug-view.ts` (Variables). The breakpoints are part of the look of the page (`view-state.ts`), not of the project. Run uses them when there are some.
-- Not in the debugger: conditions on breakpoints, changing a value, own expressions to watch, SQL scripts. On phones a click beside a line does nothing yet, but the steps work.
+- Not in the debugger: conditions on breakpoints, changing a value, own expressions to watch, SQL scripts.
 
 - Exercises: `src/exercises.ts` has the tasks, `src/engine/judge.ts` checks an answer (output, calls with expected values, small programs that look closer, words that the code must have; 3 seconds at most), `ui/task-view.ts` is the sheet beside the code. In the tree they are items with `task`: the text can change and is stored, the name and the place cannot. Each one runs alone, on fresh practice rows.
 - `tests/exercises.test.ts` solves each exercise and checks that nobody passes with the first code. To add one, add it to the list; its `id` must never change, because the answers are stored with it.
@@ -34,6 +34,9 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - `tests/rules.test.ts` and `tests/fo-files.test.ts` use the files of a real project: 14 objects go in and out without a change.
 - Offline: `src/offline/service-worker.js` keeps the files of a version, `offline/build.ts` puts the list and `index.html` into it (`dist/sw.js`), `offline/page.ts` registers it, only in a build. A new version waits: a message offers it, or the next visit with a single tab brings it in. The files of the version before stay for other tabs. Phones do not load the big editor.
 - Looked at in a real browser with the server's files taken away: opening, running a program, changing to a new version. The browser says that the page can be installed. Not tried: a real installation, Safari and Firefox.
+- Phones: `ui/touch-editor.ts` is a transparent text field over the coloured text, so every phone keyboard works as usual. `ui/grammar.ts` has the colour rules for it and for Monaco, `ui/typing.ts` indents, snippets and undo. With the keyboard open, the page shows only the code (`typing` on the html element).
+- Phones, why no other editor: CodeMirror works on phones too, but it would be about 13 more packages. The own one has 500 lines.
+- Phones, looked at in Brave as an emulated phone (375 px, touch, open words as phone keyboards send them). Not tried: a real phone. For Safari on iPhones there is a correction of 3 points in the style that nobody has checked.
 - The icons in `public` are the logo as PNG, made once with ImageMagick. In `icon-maskable.png` it is smaller, because phones cut the edges off.
 - Unverified: no F&O environment has read an exported file. `.axpp` packages are not supported.
 
@@ -101,7 +104,7 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - Help in the editor: `insight.ts` says what stands at a place (hover, parameters, definition), `word-help.ts` explains the keywords, `habits.ts` knows words of other languages, `rename.ts` and `format.ts` change the code. A `Diagnostic` can have `fixes`, which the Error List shows as a button.
 - `rename.ts` compiles the result again and refuses it when it would break something.
 - Ctrl+P finds files, F1 finds commands (`ui/palette.ts`), Ctrl+Shift+B checks the whole project.
-- Look: three themes, white, dark and red. Until somebody chooses, the page is light or dark as the computer is. Dark has the colours of "Rimuru Tempest" and red those of "Rias: Crimson" from Doki Theme (MIT); comments, keywords and the accent are lighter than there, because every text needs a contrast of at least 4.5. The keys go down when they are pressed, Run stays down while a program runs. A phone gives a short tap on each key. Without motion when the computer asks for it. All colours are variables at the top of `style.css`; those of the code are in `monaco-editor.ts`.
+- Look: three themes, white, dark and red. Until somebody chooses, the page is light or dark as the computer is. Dark has the colours of "Rimuru Tempest" and red those of "Rias: Crimson" from Doki Theme (MIT); comments, keywords and the accent are lighter than there, because every text needs a contrast of at least 4.5. The keys go down when they are pressed, Run stays down while a program runs. A phone gives a short tap on each key. Without motion when the computer asks for it. All colours are variables at the top of `style.css`; those of the code are in `code-colours.ts`.
 
 ## How it is built
 
@@ -196,6 +199,6 @@ These stop with "Not supported yet" at run time, because the right result is unk
 - Not there yet: most types of .NET, files (TextIo, CommaTextIo), number sequences, the correction flag of a real, systemDateSet, numeralsToTxt, real2Int, Set.toString, Query.toString, DateTimeUtil::toFormattedStr, Common.caption, xUserInfo.
 - datetime2Str has no text form, because the reference does not show one. strFmt and DateTimeUtil::toStr work.
 - Undo after a delete brings the files back, but not their open tabs. A reload ends the chance to undo.
-- On phones and tablets there is a plain text area: no colours, suggestions or underlines.
+- On phones and tablets the editor has no renaming, no jump to a definition and no search inside of a file.
 - The Infolog names the place of a runtime error, not of each info line.
 - Not tried by hand: the folder window and the question for permission of a real Chrome (a stand-in was used), dropping a folder on the page, drag and drop in the tree, and a real phone.

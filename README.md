@@ -12,7 +12,7 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 
 ## What it can do
 
-- **Editor** with X++ colours, suggestions and red underlines while you type. The mouse on a word explains it, F12 goes to its definition, F2 renames it in all files, and Shift+Alt+F puts the code in order.
+- **Editor** with X++ colours, suggestions and red underlines while you type. The mouse on a word explains it, F12 goes to its definition, F2 renames it in all files, and Shift+Alt+F puts the code in order. Phones and tablets have an editor of their own, with a row of signs and suggestions above the keyboard.
 - **Errors in plain words.** Many have a button that repairs the line. Habits from Java, C#, Python and JavaScript, such as `System.out.println` or `elif`, are recognised and get the X++ way of writing it.
 - **Build, Run and Stop.** The output appears in an Infolog. An endless loop does not freeze the page.
 - **Debugger** with the keys of Visual Studio. A click beside a line sets a breakpoint, F10 and F11 go through the program step by step, and the Variables view shows every value and marks what the last step has changed. After an error it shows what the variables held at that moment.
@@ -78,7 +78,7 @@ npm run dev
 
 TypeScript and Vite, without a framework. The engine in `src/engine` has no code for the page. It reads the text (lexer and parser), checks names and types, makes bytecode and runs it in a small virtual machine inside a Web Worker. Tables live in the memory of the worker, with joins and groups of its own. The T-SQL part has its own parser and works on the same rows. [PROGRESS.md](PROGRESS.md) has the details and the decisions.
 
-The editor is [Monaco](https://github.com/microsoft/monaco-editor) (MIT License). Phones get a plain text field, because Monaco does not support them. The fonts are [Inter](https://fontsource.org/fonts/inter) for the page and [Atkinson Hyperlegible Mono](https://fontsource.org/fonts/atkinson-hyperlegible-mono) for the code (both SIL Open Font License). The dark and the red theme use the colours of "Rimuru Tempest" and "Rias: Crimson" from [Doki Theme](https://github.com/doki-theme/doki-master-theme) by Alex Simons (MIT License); a few are lighter here, so that every text is easy to read. The artwork of that project is not used.
+The editor is [Monaco](https://github.com/microsoft/monaco-editor) (MIT License). Monaco does not support phones, so they get a smaller editor that is part of this project. The fonts are [Inter](https://fontsource.org/fonts/inter) for the page and [Atkinson Hyperlegible Mono](https://fontsource.org/fonts/atkinson-hyperlegible-mono) for the code (both SIL Open Font License). The dark and the red theme use the colours of "Rimuru Tempest" and "Rias: Crimson" from [Doki Theme](https://github.com/doki-theme/doki-master-theme) by Alex Simons (MIT License); a few are lighter here, so that every text is easy to read. The artwork of that project is not used.
 
 ## License
 

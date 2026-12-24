@@ -1,5 +1,5 @@
 // What the page needs from an editor. Monaco does not support mobile browsers,
-// so there is a plain text area for them.
+// so they have an editor of their own (touch-editor.ts).
 
 import type { Suggestion } from '../engine/complete.ts';
 import type { CallHint, Hint, Place } from '../engine/insight.ts';
@@ -60,6 +60,6 @@ export function isMobileBrowser(): boolean {
 }
 
 export async function createEditor(events: EditorEvents): Promise<CodeEditor> {
-  if (isMobileBrowser()) return new (await import('./plain-editor.ts')).PlainEditor(events);
+  if (isMobileBrowser()) return new (await import('./touch-editor.ts')).TouchEditor(events);
   return new (await import('./monaco-editor.ts')).MonacoEditor(events);
 }

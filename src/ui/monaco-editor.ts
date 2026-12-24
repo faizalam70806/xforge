@@ -4,10 +4,10 @@ import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 
 import type { Suggestion } from '../engine/complete.ts';
 import { lineStarts, positionAt, type Diagnostic, type Fix } from '../engine/source.ts';
-import { SQL_KEYWORDS, SQL_TYPES } from '../engine/sql/words.ts';
-import { ALL_KEYWORDS, PRIMITIVE_TYPES } from '../engine/words.ts';
+import { CODE_COLOURS } from './code-colours.ts';
 import { h } from './dom.ts';
 import type { CodeEditor, EditorEvents, ShowOptions } from './editor.ts';
+import { SQL_GRAMMAR, XPP_GRAMMAR } from './grammar.ts';
 import type { Theme } from './view-state.ts';
 
 (globalThis as { MonacoEnvironment?: monaco.Environment }).MonacoEnvironment = { getWorker: () => new EditorWorker() };
@@ -148,34 +148,7 @@ function registerLanguage(suggest: (model: monaco.editor.ITextModel, offset: num
     ],
     indentationRules: { increaseIndentPattern: /^.*\{[^}"']*$/, decreaseIndentPattern: /^\s*\}/ },
   });
-  monaco.languages.setMonarchTokensProvider(LANGUAGE, {
-    ignoreCase: true,
-    keywords: ALL_KEYWORDS.filter((w) => !PRIMITIVE_TYPES.includes(w) || w === 'void'),
-    types: PRIMITIVE_TYPES.filter((t) => t !== 'void'),
-    // Many programs have a variable with such a name.
-    aggregates: ['count', 'sum', 'avg', 'minof', 'maxof'],
-    tokenizer: {
-      root: [
-        [/\/\/.*$/, 'comment'],
-        [/\/\*/, 'comment', '@comment'],
-        [/#\w+/, 'macro'],
-        [/@"[^"]*"|@'[^']*'/, 'string'],
-        [/"([^"\\]|\\.)*"/, 'string'],
-        [/'([^'\\]|\\.)*'/, 'string'],
-        [/["'].*$/, 'string.open'],
-        [/[a-z_]\w*(?=\s*::)/, { cases: { '@types': 'type', '@default': 'type.class' } }],
-        [/[a-z_]\w*(?=\s*\()/, { cases: { '@keywords': 'keyword', '@types': 'type', '@default': 'function' } }],
-        [/[a-z_]\w*/, { cases: { '@aggregates': 'identifier', '@keywords': 'keyword', '@types': 'type', '@default': 'identifier' } }],
-        [/\d{4}-\d\d?-\d\d?T[\d:]+|\d\d?\\\d\d?\\\d{4}/, 'number'],
-        [/0x[\da-f]+|\d+(\.\d+(e[+-]?\d+)?)?u?/, 'number'],
-      ],
-      comment: [
-        [/[^*]+/, 'comment'],
-        [/\*\//, 'comment', '@pop'],
-        [/\*/, 'comment'],
-      ],
-    },
-  });
+  monaco.languages.setMonarchTokensProvider(LANGUAGE, XPP_GRAMMAR as unknown as monaco.languages.IMonarchLanguage);
 
   monaco.languages.register({ id: SQL });
   monaco.languages.setLanguageConfiguration(SQL, {
@@ -189,35 +162,7 @@ function registerLanguage(suggest: (model: monaco.editor.ITextModel, offset: num
     ],
     indentationRules: { increaseIndentPattern: /^\s*(BEGIN|BEGIN\s+(TRY|CATCH))\s*$|\([^)]*$/i, decreaseIndentPattern: /^\s*(END\b|\))/i },
   });
-  monaco.languages.setMonarchTokensProvider(SQL, {
-    ignoreCase: true,
-    keywords: [...SQL_KEYWORDS, 'GO', 'PROC', 'TRAN', 'NOCOUNT', 'OFF', 'OPTION', 'MAXRECURSION', 'APPLY', 'EXECUTE', 'RAISERROR'],
-    types: SQL_TYPES,
-    tokenizer: {
-      root: [
-        [/--.*$/, 'comment'],
-        [/\/\*/, 'comment', '@comment'],
-        [/N?'/, 'string', '@string'],
-        [/\[[^\]]*\]|"[^"]*"/, 'identifier'],
-        [/@@\w+/, 'function'],
-        [/[@#]+\w+/, 'macro'],
-        [/[a-z_]\w*(?=\s*\()/, { cases: { '@types': 'type', 'left|right|convert|coalesce|nullif': 'function', '@keywords': 'keyword', '@default': 'function' } }],
-        [/[a-z_]\w*/, { cases: { '@keywords': 'keyword', '@types': 'type', '@default': 'identifier' } }],
-        [/\d+(\.\d+)?(e[+-]?\d+)?/, 'number'],
-      ],
-      comment: [
-        [/[^*]+/, 'comment'],
-        [/\*\//, 'comment', '@pop'],
-        [/\*/, 'comment'],
-      ],
-      // A text can go over several lines. Two quotes in a row are one.
-      string: [
-        [/[^']+/, 'string'],
-        [/''/, 'string'],
-        [/'/, 'string', '@pop'],
-      ],
-    },
-  });
+  monaco.languages.setMonarchTokensProvider(SQL, SQL_GRAMMAR as unknown as monaco.languages.IMonarchLanguage);
 
   const KINDS: Record<Suggestion['kind'], monaco.languages.CompletionItemKind> = {
     variable: monaco.languages.CompletionItemKind.Variable,
@@ -328,19 +273,7 @@ function defineTheme(name: string, base: 'vs' | 'vs-dark', c: Record<string, str
   });
 }
 
-// The surfaces are those of the page (style.css).
-defineTheme('xpp-light', 'vs', {
-  surface: 'ffffff', raised: 'ffffff', ink: '151a24', faint: '6f7f95', line: 'f1f6fd', rule: 'd8e1ed', selection: 'c9e0fb', hover: 'e9f2fd',
-  comment: '55657a', keyword: '2257b5', type: '7440b4', function: '0a7466', string: 'a8390f', number: '9c1f63', error: 'b3202f', warning: '7f5200',
-});
-defineTheme('xpp-dark', 'vs-dark', {
-  surface: '1c171d', raised: '262127', ink: 'd3d3d3', faint: '7f7782', line: '282229', rule: '3f3741', selection: '29466c', hover: '302931',
-  comment: '97919d', keyword: '5fff9f', type: 'ffa38f', function: 'ff96fd', string: '77c2ff', number: '9ca2ff', error: 'ef9a94', warning: 'd7cf8b',
-});
-defineTheme('xpp-red', 'vs-dark', {
-  surface: '241214', raised: '2b1618', ink: 'efe5e3', faint: '8f7270', line: '2f191b', rule: '4c2c2e', selection: '5e3337', hover: '3a2022',
-  comment: 'a68c89', keyword: 'e2938f', type: 'dba0bd', function: 'e3b487', string: 'a4bcd4', number: 'b0b4e6', error: 'f6ab9b', warning: 'e9c68f',
-});
+for (const [theme, colours] of Object.entries(CODE_COLOURS)) defineTheme(`xpp-${theme}`, theme === 'light' ? 'vs' : 'vs-dark', colours);
 
 export class MonacoEditor implements CodeEditor {
   readonly element = h('div', { class: 'monaco-host' });

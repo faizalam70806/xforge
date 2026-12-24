@@ -354,7 +354,7 @@ kbd {
   --sidebar: 264px;
   --panel: 240px;
   display: grid;
-  height: 100dvh;
+  height: var(--visible, 100dvh);
   grid-template: auto minmax(0, 1fr) auto / var(--sidebar) 10px minmax(0, 1fr);
   padding-right: 10px;
 }
@@ -1281,7 +1281,7 @@ main {
 }
 
 .monaco-host,
-.plain-editor {
+.touch-editor {
   position: absolute;
   inset: 0;
 }
@@ -1290,19 +1290,260 @@ main {
   outline: none;
 }
 
-.plain-editor {
-  width: 100%;
-  height: 100%;
-  padding: 12px 14px;
-  border: 0;
-  outline: none;
-  resize: none;
-  background: var(--sheet);
-  color: var(--ink);
+.touch-editor {
+  display: flex;
+  flex-direction: column;
+  background: var(--code-surface);
+  color: var(--code-ink);
+}
+
+.touch-scroll {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.touch-sheet {
+  display: flex;
+  min-width: 100%;
+  width: max-content;
+  min-height: 100%;
   /* Below 16px a phone zooms in when the field gets the focus. */
-  font: 16px/1.5 var(--code);
+  font: 16px/24px var(--code);
+  font-variant-ligatures: none;
   tab-size: 4;
 }
+
+.touch-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  flex: none;
+  min-width: 34px;
+  padding: 10px 0 40px;
+  background: var(--code-surface);
+  color: var(--code-faint);
+  font-size: 12px;
+  text-align: center;
+  user-select: none;
+}
+
+.touch-number {
+  display: block;
+  position: relative;
+  height: 24px;
+  padding: 0 6px;
+}
+
+.touch-number.break {
+  z-index: 0;
+  color: var(--code-surface);
+  font-weight: 700;
+}
+
+.touch-number.break::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 2px 4px;
+  border-radius: 10px;
+  background: var(--error);
+  animation: drop 0.22s var(--spring);
+}
+
+.touch-number.stop,
+.touch-number.call {
+  box-shadow: inset 3px 0 0 var(--warning);
+}
+
+.touch-number.call {
+  box-shadow: inset 3px 0 0 var(--fresh);
+}
+
+.touch-text {
+  position: relative;
+  flex: 1;
+}
+
+.touch-colours,
+.touch-field {
+  margin: 0;
+  padding: 10px 48px 40px 4px;
+  border: 0;
+  font: inherit;
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  white-space: pre;
+}
+
+.touch-colours {
+  pointer-events: none;
+}
+
+.touch-line {
+  height: 24px;
+}
+
+.touch-line.stop {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+}
+
+.touch-line.call {
+  background: color-mix(in srgb, var(--fresh) 16%, transparent);
+}
+
+/* It lies over the colours. Only its cursor and its selection can be seen. */
+.touch-field {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  outline: none;
+  resize: none;
+  background: none;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--code-keyword);
+  overflow: hidden;
+}
+
+.touch-field::selection {
+  background: color-mix(in srgb, var(--code-keyword) 30%, transparent);
+}
+
+/* Safari on phones moves the text of such a field by 3 points and does not say so. */
+@supports (-webkit-touch-callout: none) {
+  .touch-field {
+    left: -3px;
+    width: calc(100% + 6px);
+  }
+}
+
+.c-comment { color: var(--code-comment); font-style: italic; }
+.c-keyword { color: var(--code-keyword); }
+.c-type,
+.c-macro { color: var(--code-type); }
+.c-function { color: var(--code-function); }
+.c-string { color: var(--code-string); }
+.c-number { color: var(--code-number); }
+
+.c-wrong,
+.c-notyet {
+  text-decoration: underline wavy var(--code-error) 1px;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 4px;
+}
+
+.c-notyet {
+  text-decoration-color: var(--code-warning);
+}
+
+.touch-help {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--code-rule);
+  background: var(--code-raised);
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+
+.touch-help[hidden],
+.touch-keys[hidden] {
+  display: none;
+}
+
+.touch-help .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.touch-help .icon-error { color: var(--code-error); }
+.touch-help .icon-warning { color: var(--code-warning); }
+
+.touch-words {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.touch-words code {
+  font: 13px var(--code);
+}
+
+.touch-words b {
+  color: var(--code-keyword);
+}
+
+.touch-help .key {
+  flex: none;
+  max-width: 45%;
+}
+
+.touch-keys {
+  display: flex;
+  gap: 6px;
+  padding: 6px 8px 9px;
+  border-top: 1px solid var(--code-rule);
+  background: var(--code-raised);
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.touch-key,
+.touch-suggestion {
+  flex: none;
+  min-width: 40px;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 8px;
+  background: var(--cap);
+  box-shadow: inset 0 1px 0 var(--light), 0 2px 0 var(--cap-edge);
+  color: var(--ink);
+  font: 500 15px var(--code);
+  white-space: nowrap;
+  transition: transform 0.08s, box-shadow 0.08s;
+}
+
+.touch-key {
+  display: grid;
+  place-items: center;
+}
+
+.touch-key:active,
+.touch-suggestion:active {
+  transform: translateY(2px);
+  box-shadow: inset 0 1px 0 var(--light), 0 0 0 var(--cap-edge);
+}
+
+.touch-key:disabled {
+  opacity: 0.4;
+}
+
+.touch-key .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.touch-suggestion.of-function,
+.touch-suggestion.of-method { color: var(--code-function); }
+.touch-suggestion.of-class,
+.touch-suggestion.of-enum,
+.touch-suggestion.of-macro { color: var(--code-type); }
+.touch-suggestion.of-keyword,
+.touch-suggestion.of-snippet { color: var(--code-keyword); }
 
 .bar-text {
   flex: 1;
@@ -3015,6 +3256,19 @@ footer {
 
   .tabs {
     padding: 0 10px;
+  }
+
+  /* The keyboard is open: the code gets all the room. */
+  .typing main {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .typing :is(.splitter-horizontal, .panel, footer, .task, .steps) {
+    display: none;
+  }
+
+  .typing .editor-host {
+    border-radius: 14px 14px 0 0;
   }
 
   .panel-tabs [role='tab'] {
