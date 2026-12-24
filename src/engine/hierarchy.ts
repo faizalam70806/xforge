@@ -7,6 +7,7 @@ import { sameParameters, type FileUnit, type ProjectSymbols } from './checker.ts
 import {
   ancestors, attributeFlag, EXTENDABLE, findAttribute, findMethod, nameArgument, originalMethod, systemAttribute, systemMember, type ClassSymbol, type Found,
 } from './classes.ts';
+import { endOfLine, RELATION, relationOf } from './tables.ts';
 import { sameType, typeName, type Type } from './types.ts';
 
 interface Entry {
@@ -30,7 +31,7 @@ export function linkClasses(symbols: ProjectSymbols): void {
     const common = symbols.classes.get('common');
     if (cls.table) {
       if (cls === common) cls.system = 'Common';
-      else cls.base = common;
+      else cls.base = baseTable(symbols, unit, cls) ?? common;
     } else if (base && symbols.classes.get(base.name.toLowerCase())?.table) {
       bag.add('name', `${base.name} is a table, so a class cannot extend it. Make a table file for a new table.`, base.start, base.end);
     } else if (base) {
@@ -67,6 +68,7 @@ export function linkClasses(symbols: ProjectSymbols): void {
     extension(symbols, cls, unit);
   }
   for (const { cls, unit } of all) breakCircle(cls, unit);
+  for (const { cls } of all) if (cls.table && cls.name !== 'Common') inherit(cls, symbols);
   for (const { cls } of all) {
     let top = cls;
     while (top.base) top = top.base;
@@ -92,8 +94,48 @@ function breakCircle(cls: ClassSymbol, unit: FileUnit): void {
   const visit = (c: ClassSymbol): boolean => [c.base, ...c.interfaces].some((above) => above !== undefined && (above === cls || (!seen.has(above) && (seen.add(above), visit(above)))));
   if (!visit(cls)) return;
   if (ref) unit.bag.add('name', `${cls.name} extends itself in a circle.`, ref.start, ref.end);
+  else if (cls.table) aboutTable(unit, `${cls.name} extends itself in a circle.`);
   cls.base = undefined;
   cls.interfaces = [];
+}
+
+/** A mistake in the settings of a table. */
+function aboutTable({ bag, table }: FileUnit, message: string): void {
+  bag.add('name', message, table!.settingsAt, endOfLine(bag.file.text, table!.settingsAt));
+}
+
+/** The table that this one extends. Rules and names are those of the walkthrough "Creating Base and Derived Tables". */
+function baseTable(symbols: ProjectSymbols, unit: FileUnit, cls: ClassSymbol): ClassSymbol | undefined {
+  const name = unit.table!.extends;
+  if (!name || name.toLowerCase() === 'common') return undefined;
+  const found = symbols.classes.get(name.toLowerCase());
+  if (!found?.table) {
+    aboutTable(unit, found ? `${found.name} is a class, so the table ${cls.name} cannot extend it.` : missing(`table ${name}`));
+    return undefined;
+  }
+  if (found.table.practice && !relationOf(found.table)) {
+    aboutTable(unit, `The practice table ${found.name} lets no other table extend it. Make two tables of your own.`);
+    return undefined;
+  }
+  return found;
+}
+
+/** What a table has from the one that it extends. A program that knows one table of an inheritance needs all of them, because the rows are together. */
+function inherit(cls: ClassSymbol, symbols: ProjectSymbols): void {
+  cls.base ??= symbols.classes.get('common');
+  if (!cls.base?.base) return;
+  const unitOf = (c: ClassSymbol): FileUnit => symbols.units.find((u) => u.id === c.file)!;
+  let root = cls.base;
+  while (root.base!.base) root = root.base!;
+  const { type, company, created, modified } = root.table!;
+  cls.table = { ...cls.table!, type, company, created, modified };
+  for (const c of [cls, cls.base, root]) c.isInherited = true;
+  unitOf(cls).uses.add(root.file).add(cls.base.file);
+  unitOf(root).uses.add(cls.file);
+  const relation = relationOf(root.table!);
+  if (!relation) aboutTable(unitOf(cls), `${root.name} needs a field ${RELATION} of the type int64 before ${cls.name} can extend it. It keeps to which table a row belongs.`);
+  else if (relation.type.toLowerCase() !== 'int64') aboutTable(unitOf(cls), `The field ${relation.name} of ${root.name} must have the type int64. It keeps to which table a row belongs.`);
+  if (type !== 'Regular') unitOf(cls).bag.unsupported('a temporary table that another one extends', cls.table.settingsAt, endOfLine(unitOf(cls).bag.file.text, cls.table.settingsAt));
 }
 
 /** [ExtensionOf(classStr(Name))] */

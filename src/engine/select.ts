@@ -2,7 +2,7 @@
 
 import type { Change, Expr, FieldRef, Query } from './ast.ts';
 import type { FileChecker } from './checker.ts';
-import { findField, type ClassSymbol, type FieldSymbol } from './classes.ts';
+import { findField, tableIndexes, type ClassSymbol, type FieldSymbol } from './classes.ts';
 import type { PlanField, QueryPlan, Term } from './data/query.ts';
 import { SYSTEM_FIELDS } from './tables.ts';
 import { ANYTYPE, aType, BOOLEAN, CONTAINER, ERROR, isNumber, typeKey } from './types.ts';
@@ -147,7 +147,7 @@ export class QueryChecker {
           checker.unsupported(`the field ${field.name} in a select with groups, without group by ${field.name}`, ref);
         } else fields.push(at);
       }
-      plan.sources.push({ join: s.join, fields: s.fields && !isGrouped ? fields : undefined });
+      plan.sources.push({ join: s.join, table: tables[i].cls.isInherited ? tables[i].cls.index : undefined, fields: s.fields && !isGrouped ? fields : undefined });
       for (const ref of s.order) {
         const p = place(ref, i);
         if (!p || !this.sortable(p.field, ref)) continue;
@@ -173,9 +173,9 @@ export class QueryChecker {
     q.sources.forEach(({ index }, i) => {
       if (!index) return;
       const { cls } = tables[i];
-      const design = cls.table!.indexes.find((x) => x.name.toLowerCase() === index.name.toLowerCase());
+      const design = tableIndexes(cls).find((x) => x.name.toLowerCase() === index.name.toLowerCase());
       if (!design) {
-        const names = cls.table!.indexes.map((x) => x.name);
+        const names = tableIndexes(cls).map((x) => x.name);
         checker.report('name', `The table ${cls.name} has no index ${index.name}.${names.length ? ` It has: ${names.join(', ')}.` : ''}`, index);
       } else if (i === 0 && !plan.order.length && !plan.group.length && !plan.aggregates.length) {
         plan.order = design.fields.map((name) => ({ source: 0, at: findField(cls, name)!.index, desc: q.reverse }));
@@ -196,7 +196,7 @@ export class QueryChecker {
     };
     look(source.where);
     const isWhole = (fields: string[]): boolean => fields.every((name) => equal.has(findField(cls, name)!.index));
-    if (cls.table!.indexes.some((x) => x.unique && isWhole(x.fields))) source.fields = undefined;
+    if (tableIndexes(cls).some((x) => x.unique && isWhole(x.fields))) source.fields = undefined;
   }
 
   private sortable({ type, name }: FieldSymbol, at: Place): boolean {

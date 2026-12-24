@@ -3,7 +3,7 @@
 import type { Attribute, ClassDecl, Expr, FieldDecl, MethodDecl } from './ast.ts';
 import { memberIndex, SYSTEM_CLASSES } from './builtins.ts';
 import { parentOf } from './ids.ts';
-import type { TableInfo } from './tables.ts';
+import type { IndexDesign, TableInfo } from './tables.ts';
 import type { Type } from './types.ts';
 
 export interface FieldSymbol {
@@ -43,8 +43,10 @@ export interface ClassSymbol {
   init?: MethodDecl;
   /** Those of objects and of static variables. */
   starters: MethodDecl[];
-  /** Set for a table. Its fields are the variables, and Common is the base class. */
+  /** Set for a table. Its fields are the variables, and Common is the base class unless it extends another table. */
   table?: TableInfo;
+  /** The table extends another one, or another one extends it. */
+  isInherited?: boolean;
 }
 
 /** Classes of the system that a class of the project can extend. */
@@ -110,6 +112,9 @@ export function nextMethod(extension: ClassSymbol, name: string): Found | undefi
   const at = list.findIndex((f) => f.owner === extension);
   return list[at + 1] ?? (target.base && findMethod(target.base, name));
 }
+
+/** The indexes of a table and of those that it extends. */
+export const tableIndexes = (cls: ClassSymbol): IndexDesign[] => [...(cls.base ? tableIndexes(cls.base) : []), ...(cls.table?.indexes ?? [])];
 
 export function findField(cls: ClassSymbol, name: string): FieldSymbol | undefined {
   const key = name.toLowerCase();

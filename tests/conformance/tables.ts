@@ -14,7 +14,17 @@ const table = (name: string, fields: [string, string][], type: TableKind = 'Regu
   return { id: name, name, kind: 'table', text: writeTableFile(code, design) };
 };
 
+/** A table that extends another one. */
+const derived = (name: string, base: string, fields: [string, string][]): SourceFile => {
+  const design: TableDesign = {
+    label: '', type: 'Regular', company: false, created: false, modified: false, extends: base, indexes: [],
+    fields: fields.map(([field, of]) => ({ name: field, type: of, label: '', mandatory: false })),
+  };
+  return { id: name, name, kind: 'table', text: writeTableFile('', design) };
+};
+
 const TABLES: SourceFile[] = [
+  derived('DirPerson', 'DirPartyTable', [['BirthYear', 'int'], ['Hobbies', 'str 60']]),
   table('TmpRecIdFilter', [['RefRecId', 'int64']], 'TempDB'),
   table('CustTrans', [['AccountNum', 'CustAccount'], ['TransDate', 'TransDate']]),
   table('SysLastValue', [['Value', 'container']]),
@@ -31,6 +41,13 @@ export function rowsFor(files: SourceFile[]): StoredData {
   const [first] = terms.rows;
   while (terms.rows.filter((row) => row[DATAAREAID] === 'usmf').length < 10) {
     terms.rows.push([data.nextRecId++, ...first.slice(1, SYSTEM_FIELDS.length), `T${terms.rows.length}`, ...first.slice(SYSTEM_FIELDS.length + 1)]);
+  }
+  if (files.some((f) => f.name === 'DirPerson')) {
+    data.tables.dirperson = {
+      fields: [...SYSTEM_FIELDS.map((f) => f.name), 'PartyNumber', 'Name', 'NameAlias', 'InstanceRelationType', 'BirthYear', 'Hobbies'],
+      types: [...SYSTEM_FIELDS.map((f) => typeKey(f.type)), 'str:20', 'str:60', 'str:20', 'int64', 'int', 'str:60'],
+      rows: [[data.nextRecId++, 0, '', 1, 0, '', 0, '', 'P900', 'Mira Holm', 'Mira', 0n, 1990, 'Chess']],
+    };
   }
   if (files.some((f) => f.name === 'CustTrans')) {
     const stamp = 3_900_000_000;

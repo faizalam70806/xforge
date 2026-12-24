@@ -4,7 +4,7 @@ import type { Program } from '../bytecode.ts';
 import { decToText, type Dec } from '../decimal.ts';
 import { formatValue, isRec, toAny, type Value } from '../runtime.ts';
 import { DATAAREAID, RECID, SYSTEM_FIELDS } from '../tables.ts';
-import { loadData, type Row, type StoredData } from './store.ts';
+import { isKind, loadData, type Row, type StoredData } from './store.ts';
 
 export interface TableView {
   label: string;
@@ -21,7 +21,7 @@ export function showTable(program: Program, name: string, stored: StoredData, li
   const key = name.toLowerCase();
   const table = program.classes.find((c) => c.table?.name.toLowerCase() === key)?.table;
   if (!table) return undefined;
-  const rows = loadData(program, stored).tables[key] ?? new Map<bigint, Row>();
+  const rows = [...(loadData(program, stored).tables[table.root] ?? new Map<bigint, Row>()).values()].filter((row) => isKind(table, row));
   const columns = [
     ...table.fields.map((f, i) => ({ name: f.name, label: f.label, type: f.type, at: SYSTEM_FIELDS.length + i })),
     ...(table.company ? [{ name: 'DataAreaId', label: 'Company', type: 'str', at: DATAAREAID }] : []),
@@ -30,8 +30,8 @@ export function showTable(program: Program, name: string, stored: StoredData, li
   return {
     label: table.label,
     columns: columns.map(({ name: column, label, type }) => ({ name: column, label, isNumber: NUMBERS.includes(type.split(':')[0]) })),
-    rows: [...rows.values()].slice(0, limit).map((row) => columns.map(({ at, type }) => cell(row[at], type, program))),
-    total: rows.size,
+    rows: rows.slice(0, limit).map((row) => columns.map(({ at, type }) => cell(row[at], type, program))),
+    total: rows.length,
   };
 }
 

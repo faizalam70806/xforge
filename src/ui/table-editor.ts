@@ -1,6 +1,6 @@
 // The editor of a table file. Its fields and indexes are in a grid, its methods in the code editor.
 
-import { readDesign, splitTableFile, TABLE_KINDS, writeTableFile, type FieldDesign, type IndexDesign, type TableDesign } from '../engine/tables.ts';
+import { readDesign, relationOf, splitTableFile, TABLE_KINDS, writeTableFile, type FieldDesign, type IndexDesign, type TableDesign } from '../engine/tables.ts';
 import type { Diagnostic, Fix } from '../engine/source.ts';
 import { h } from './dom.ts';
 import type { CodeEditor, EditorEvents, ShowOptions } from './editor.ts';
@@ -12,6 +12,20 @@ const KIND_TEXT: Record<TableDesign['type'], string> = {
   TempDB: 'TempDB: temporary, but it can be joined',
 };
 const EMPTY: TableDesign = { label: '', type: 'Regular', company: true, created: false, modified: false, fields: [], indexes: [] };
+
+/** Another table of the project, which this one can extend. */
+export interface TableChoice {
+  name: string;
+  design: TableDesign;
+}
+export interface TableHost {
+  /** The names that a field can have as its type. */
+  types(): string[];
+  tables(): TableChoice[];
+  nameOf(id: string): string;
+  /** Gives a table the field that it needs before others can extend it. */
+  makeBase(name: string): void;
+}
 
 /** Where the parts of the file are: the line of the settings, and those of the first field and index. */
 export function designLines(text: string): { settings: number; fields: number; indexes: number } {
@@ -26,11 +40,16 @@ export class TableEditor implements CodeEditor {
   private readonly types = h('datalist', { id: 'field-types' });
   private readonly label = h('input', { autocomplete: 'off', oninput: () => this.set({ label: this.label.value }) });
   private readonly kind = h('select', { onchange: () => this.set({ type: this.kind.value as TableDesign['type'] }) }, ...TABLE_KINDS.map((k) => h('option', { value: k }, KIND_TEXT[k])));
+  private readonly base = h('select', { onchange: () => this.extend(this.base.value) });
+  private readonly above = h('p', { class: 'form-note' });
   private readonly checks = {
+    abstract: h('input', { type: 'checkbox', onchange: () => this.set({ abstract: this.checks.abstract.checked || undefined }) }),
     company: h('input', { type: 'checkbox', onchange: () => this.set({ company: this.checks.company.checked }) }),
     created: h('input', { type: 'checkbox', onchange: () => this.set({ created: this.checks.created.checked }) }),
     modified: h('input', { type: 'checkbox', onchange: () => this.set({ modified: this.checks.modified.checked }) }),
   };
+  private readonly abstractLine = h('label', { class: 'form-check' }, this.checks.abstract, 'Abstract: only the tables that extend it have rows');
+  private readonly host: TableHost;
   private readonly fields: Grid<FieldDesign>;
   private readonly indexes: Grid<IndexDesign>;
   private readonly form: HTMLElement;
@@ -40,16 +59,16 @@ export class TableEditor implements CodeEditor {
   private design: TableDesign = EMPTY;
   private readOnly = false;
 
-  /** "types" gives the names that a field can have as its type. */
-  constructor(events: Pick<EditorEvents, 'changed' | 'cursor'>, types: () => string[]) {
+  constructor(events: Pick<EditorEvents, 'changed' | 'cursor'>, host: TableHost) {
     this.events = events;
+    this.host = host;
     this.fields = new Grid<FieldDesign>({
       what: 'field',
       columns: [
         { label: 'Name', get: (f) => f.name, set: (f, v) => (f.name = String(v).trim()) },
         {
           label: 'Type', get: (f) => f.type, set: (f, v) => (f.type = String(v).trim()),
-          props: { list: 'field-types', onfocus: () => this.types.replaceChildren(...types().map((t) => h('option', { value: t }))) },
+          props: { list: 'field-types', onfocus: () => this.types.replaceChildren(...host.types().map((t) => h('option', { value: t }))) },
         },
         { label: 'Label', get: (f) => f.label, set: (f, v) => (f.label = String(v)), placeholder: (f) => f.name },
         { label: 'Mandatory', className: 'grid-check', check: true, get: (f) => f.mandatory, set: (f, v) => (f.mandatory = v === true) },
@@ -78,15 +97,18 @@ export class TableEditor implements CodeEditor {
         { class: 'form-settings' },
         h('label', {}, 'Label', this.label),
         h('label', {}, 'Rows', this.kind),
+        h('label', {}, 'Extends', this.base),
         h(
           'div',
           { class: 'form-checks' },
           h('label', { class: 'form-check' }, this.checks.company, 'Each company has its own rows'),
           h('label', { class: 'form-check' }, this.checks.created, 'Keep who created a row, and when'),
           h('label', { class: 'form-check' }, this.checks.modified, 'Keep who changed a row, and when'),
+          this.abstractLine,
         ),
       ),
       h('h2', {}, 'Fields'),
+      this.above,
       this.fields.element,
       h('h2', {}, 'Indexes'),
       this.indexes.element,
@@ -120,14 +142,54 @@ export class TableEditor implements CodeEditor {
     const { readOnly } = this;
     this.label.value = this.design.label;
     this.label.readOnly = readOnly;
-    this.kind.value = this.design.type;
-    this.kind.disabled = readOnly;
-    for (const name of ['company', 'created', 'modified'] as const) {
-      this.checks[name].checked = this.design[name];
-      this.checks[name].disabled = readOnly;
-    }
+    this.showBase();
     this.fields.load(this.design.fields, readOnly);
     this.indexes.load(this.design.indexes, readOnly);
+  }
+
+  /** The base table decides about the rows, so these settings are those of the first table. */
+  private showBase(): void {
+    const { design, readOnly } = this;
+    const own = this.name();
+    const all = this.host.tables();
+    const find = (name: string | undefined): TableChoice | undefined => all.find((t) => t.name.toLowerCase() === name?.toLowerCase());
+    /** The tables above one, the next one first. A circle ends the list. */
+    const above = (name: string | undefined): TableChoice[] => {
+      const list: TableChoice[] = [];
+      for (let t = find(name); t && !list.includes(t); t = find(t.design.extends)) list.push(t);
+      return list;
+    };
+    const names = all.filter((t) => t.name.toLowerCase() !== own.toLowerCase() && t.design.type === 'Regular' && !above(t.name).some((x) => x.name.toLowerCase() === own.toLowerCase())).map((t) => t.name);
+    if (design.extends && !names.some((n) => n.toLowerCase() === design.extends!.toLowerCase())) names.push(design.extends);
+    this.base.replaceChildren(h('option', { value: '' }, 'Common, as every table'), ...names.sort().map((n) => h('option', { value: n }, n)));
+    this.base.value = names.find((n) => n.toLowerCase() === design.extends?.toLowerCase()) ?? '';
+    this.base.disabled = readOnly;
+    const bases = above(design.extends);
+    const root = bases.at(-1)?.design ?? design;
+    this.kind.value = root.type;
+    this.kind.disabled = readOnly || root !== design;
+    for (const name of ['company', 'created', 'modified'] as const) {
+      this.checks[name].checked = root[name];
+      this.checks[name].disabled = readOnly || root !== design;
+    }
+    this.checks.abstract.checked = design.abstract === true;
+    this.checks.abstract.disabled = readOnly;
+    this.abstractLine.hidden = !design.abstract && !relationOf(design) && !all.some((t) => t.design.extends?.toLowerCase() === own.toLowerCase());
+    this.above.hidden = !bases.length;
+    this.above.replaceChildren(...bases.toReversed().flatMap((t, i) => [`${i ? '. ' : ''}From `, h('b', {}, t.name), `: ${t.design.fields.map((f) => f.name).join(', ')}`]));
+  }
+
+  private name(): string {
+    return this.host.nameOf(this.id);
+  }
+
+  /** The code names the base table too. */
+  private extend(name: string): void {
+    if (name) this.host.makeBase(name);
+    const { code } = splitTableFile(this.text);
+    this.text = writeTableFile(code.replace(/^(\s*(?:(?:public|internal|final|abstract)\s+)*class\s+\w+\s+extends\s+)\w+/im, `$1${name || 'common'}`), this.design);
+    this.set({ extends: name || undefined });
+    this.showBase();
   }
 
   private set(part: Partial<TableDesign>): void {

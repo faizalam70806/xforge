@@ -51,6 +51,10 @@ export interface Buffer {
   pessimistic?: boolean;
   /** Only some of its fields were read. */
   partial?: boolean;
+  /** A select into a variable of the base table has found a record of a table that extends it. This is the class of the variable. */
+  declared?: number;
+  /** That select had a list of fields. */
+  listed?: boolean;
   /** It came into the table through insert, not through a select. */
   inserted?: boolean;
   /** selectForUpdate(true): every select into this variable is one for update. */

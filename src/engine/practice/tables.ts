@@ -163,7 +163,7 @@ const LIST: Practice[] = [
   },
   {
     name: 'DirPartyTable', label: 'Parties', index: ['PartyNumberIdx', 'PartyNumber'], keys: [], company: false,
-    fields: [['PartyNumber', 'str 20!', 'Party ID'], ['Name', 'Name', 'Name'], ['NameAlias', 'str 20', 'Search name']],
+    fields: [['PartyNumber', 'str 20!', 'Party ID'], ['Name', 'Name', 'Name'], ['NameAlias', 'str 20', 'Search name'], ['InstanceRelationType', 'int64', 'Type of the party']],
     code: `    public static DirPartyTable findRec(RefRecId _recId, boolean _forUpdate = false)
     {
         DirPartyTable party;

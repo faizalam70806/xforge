@@ -3,7 +3,7 @@
 import { BUILTINS, builtinIndex, memberIndex, SYSTEM_CLASSES, SYSTEM_OBJECTS, type Builtin } from './builtins.ts';
 import type { Attribute, BinaryOp, CatchBlock, ClassDecl, Expr, FileAst, MethodDecl, Stmt, TypeRef, Variable } from './ast.ts';
 import {
-  derivesFrom, EXTENDABLE, findAttribute, findField, findMethod, initializers, layout, nextMethod, originalMethod, systemMember, systemParent, type ClassSymbol,
+  derivesFrom, EXTENDABLE, findAttribute, findField, findMethod, initializers, layout, nextMethod, originalMethod, systemMember, systemParent, tableIndexes, type ClassSymbol,
   type FieldSymbol, type Found,
 } from './classes.ts';
 import { ClrChecker } from './clr/check.ts';
@@ -118,7 +118,7 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
   }
   for (const unit of units) {
     const { table } = unit;
-    if (table) unit.ast.classes = [tableDecl(unit.bag.file, unit.ast.classes, unit.bag)];
+    if (table) unit.ast.classes = [tableDecl(unit.bag.file, table, unit.ast.classes, unit.bag)];
     for (const decl of unit.ast.classes) {
       const key = decl.name.toLowerCase();
       const where = taken(key, unit);
@@ -382,6 +382,9 @@ export class FileChecker {
     table.fields.forEach((f, i) => {
       const start = table.fieldAt[i];
       const end = endOfLine(this.bag.file.text, start);
+      for (let above = cls.base; above?.base; above = above.base) {
+        if (above.table!.fields.some((other) => other.name.toLowerCase() === f.name.toLowerCase())) this.bag.add('name', `${above.name} has the field ${f.name} already, so ${cls.name} has it too.`, start, end);
+      }
       const [, name, length] = /^\s*(\w+)(?:\s+(\d+))?\s*$/.exec(f.type) ?? [];
       if (!name || (length && (name.toLowerCase() !== 'str' || Number(length) < 1))) {
         this.bag.add('type', `The field ${f.name} needs a type, such as int, real, str 20, date, NoYes or CustAccount.`, start, end);
@@ -1429,7 +1432,9 @@ export class FileChecker {
     const { modifiers } = field.decl;
     this.access(modifiers.includes('public') ? modifiers : [...modifiers, 'protected'], field.owner, field.name, e.nameStart, e.end);
     this.obsolete(field.decl.attributes, field.name, { start: e.nameStart, end: e.end });
-    return { k: 'field', x: e.x, index: field.index, type: field.type, start: e.start, end: e.end };
+    // A variable of the base table can hold another kind of record a moment later.
+    const guard = field.owner.table && field.owner.base?.base ? typeKey(recordType(field.owner)) : undefined;
+    return { k: 'field', x: e.x, index: field.index, guard, type: field.type, start: e.start, end: e.end };
   }
 
   private conditional(e: Extract<Expr, { k: 'conditional' }>): Expr {
@@ -1715,7 +1720,7 @@ export class FileChecker {
         const cls = this.tableOf(first.name);
         if (!cls) return this.noTable(e, first)!;
         if (word === 'indexstr') {
-          const index = cls.table!.indexes.find((x) => x.name.toLowerCase() === member.name.toLowerCase());
+          const index = tableIndexes(cls).find((x) => x.name.toLowerCase() === member.name.toLowerCase());
           return index ? text(index.name) : wrong(`an index of ${cls.name}, but there is no ${member.name}`);
         }
         const field = this.tableField(cls, member.name, member);
@@ -1732,7 +1737,7 @@ export class FileChecker {
         const field = this.tableField(cls, member.name, member);
         if (!field) return { ...e, type: ERROR };
         if (field.index < SYSTEM_FIELDS.length) return this.refuse('fieldPName for a field of the system', e);
-        return text(cls.table!.fields[field.index - SYSTEM_FIELDS.length].label || field.name);
+        return text(field.owner.table!.fields.find((f) => f.name === field.name)!.label || field.name);
       }
       case 'extendedtypenum': {
         const at = first?.k === 'name' && e.args.length === 1 ? EXTENDED.findIndex((t) => t.name.toLowerCase() === first.name.toLowerCase()) : -1;

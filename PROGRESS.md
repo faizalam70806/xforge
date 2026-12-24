@@ -15,7 +15,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 
 9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
    - Done: the debugger, exercises that check themselves, share links, F&O files in and out, offline use, a better editor for phones.
-   - Next: more of X++, simple forms.
+   - More of X++: label files, text files and tables that extend a table are done. Next: views, tables with validity periods.
+   - After that: simple forms.
    - Not started, needs a decision: accounts and cloud storage. They need a server.
 
 ## State of step 9
@@ -39,6 +40,13 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - Phones, looked at in Brave as an emulated phone (375 px, touch, open words as phone keyboards send them). Not tried: a real phone. For Safari on iPhones there is a correction of 3 points in the style that nobody has checked.
 - The icons in `public` are the logo as PNG, made once with ImageMagick. In `icon-maskable.png` it is smaller, because phones cut the edges off.
 - Unverified: no F&O environment has read an exported file. `.axpp` packages are not supported.
+
+- Label files: `src/engine/labels.ts` reads `Key=Text` lines, the checker puts the text in the place of `"@File:Key"`. The eight label cases of the real compiler pass with a label file of the project (`tests/labels.test.ts`). Only English (`.en-us.label.txt`), and a renamed label file or key does not change the code.
+- Text files: a program reads and writes the files of its project that end in .txt, .csv, .tsv, .json or .log (`src/engine/data/disk.ts`), with TextIo and AsciiIo (`library/files.ts`) and with .NET (`clr/library/files.ts`). `StoredData.files` carries them in, and out only what changed. A path is a name, or a name in `C:\` or `C:\Temp`.
+- Microsoft's pages about TextIo leave gaps. The program stops where the standard delimiter between fields would count, and for reals, dates and enums. Unverified: the status at the end of a file (here FileTooShort), an empty line (one empty field), null for a missing file (the examples of Microsoft test for it).
+- Table inheritance: the design of a table has `extends`, `abstract` and `relation` (the field that F&O calls InstanceRelationType). `inherit` in `hierarchy.ts` puts the base table into the class chain, so fields, methods and casts work as for classes. All rows of an inheritance are together under the name of the first table (`TableCode.root`), and `kinds` tells which of them a table sees. Each table is stored for itself.
+- A select into a variable of the base table changes the class of the record to that of its row (`Buffer.declared` keeps the one of the variable). Rules and tests come from Microsoft's pages about AX 2012 and from eight snippets of the real compiler. The practice table DirPartyTable can be a base table, so a DirPerson of one's own works.
+- Not with inheritance: temporary tables, T-SQL, handlers for events of tables, `insert` of a record that was read through the base table. Unverified: a derived table takes over company, created and modified from the first table.
 
 ## State of step 7
 
@@ -67,9 +75,6 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - The language: all primitive types, containers, arrays, enums, date, utcdatetime, guid, anytype, four extended data types, all operators except as and is, all statements except those for tables, macros, const, local functions, try, catch, finally, throw and retry, transactions, changecompany.
 - Classes, as far as the cases needed them: objects, new, this, variables and methods with and without static, const, default values, prmIsDefault.
 - 166 functions and methods of the system in `src/engine/library`. The examples of the reference are in `tests/library.test.ts`.
-- Text files: a program reads and writes the files of its project that end in .txt, .csv, .tsv, .json or .log (`src/engine/data/disk.ts`), with TextIo and AsciiIo (`library/files.ts`) and with .NET (`clr/library/files.ts`). `StoredData.files` carries them in, and out only what changed. A path is a name, or a name in `C:\` or `C:\Temp`.
-- Microsoft's pages about TextIo leave gaps. The program stops where the standard delimiter between fields would count, and for reals, dates and enums. Unverified: the status at the end of a file (here FileTooShort), an empty line (one empty field), null for a missing file (the examples of Microsoft test for it).
-- Label files: `src/engine/labels.ts` reads `Key=Text` lines, the checker puts the text in the place of `"@File:Key"`. The eight label cases of the real compiler pass with a label file of the project (`tests/labels.test.ts`). Only English (`.en-us.label.txt`), and a renamed label file or key does not change the code.
 - Enum files with a table for name, label and value.
 
 ## State after step 3
@@ -199,7 +204,7 @@ These stop with "Not supported yet" at run time, because the right result is unk
 
 ## Known gaps
 
-- Not there yet: most types of .NET, files (TextIo, CommaTextIo), number sequences, the correction flag of a real, systemDateSet, numeralsToTxt, real2Int, Set.toString, Query.toString, DateTimeUtil::toFormattedStr, Common.caption, xUserInfo.
+- Not there yet: most types of .NET, CommaTextIo and CommaIo, number sequences, the correction flag of a real, systemDateSet, numeralsToTxt, real2Int, Set.toString, Query.toString, DateTimeUtil::toFormattedStr, Common.caption, xUserInfo.
 - datetime2Str has no text form, because the reference does not show one. strFmt and DateTimeUtil::toStr work.
 - Undo after a delete brings the files back, but not their open tabs. A reload ends the chance to undo.
 - On phones and tablets the editor has no renaming, no jump to a definition and no search inside of a file.

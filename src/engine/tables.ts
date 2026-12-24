@@ -32,9 +32,19 @@ export interface TableDesign {
   /** Does the table have CreatedDateTime and CreatedBy, ModifiedDateTime and ModifiedBy? */
   created: boolean;
   modified: boolean;
+  /** The table whose fields and methods this one has too. Without it, that is Common. */
+  extends?: string;
+  /** Only the tables that extend this one have rows. */
+  abstract?: boolean;
+  /** The field that keeps to which table a row belongs. A table that others extend needs it. */
+  relation?: string;
   fields: FieldDesign[];
   indexes: IndexDesign[];
 }
+
+/** F&O lets a table name this field as it wants. This is the usual name. */
+export const RELATION = 'InstanceRelationType';
+export const relationOf = ({ relation, fields }: Pick<TableDesign, 'relation' | 'fields'>): FieldDesign | undefined => fields.find((f) => f.name.toLowerCase() === (relation || RELATION).toLowerCase());
 
 /** A table as the checker knows it. */
 export interface TableInfo extends TableDesign {
@@ -42,6 +52,8 @@ export interface TableInfo extends TableDesign {
   practice?: boolean;
   /** A search over a unique index gives all fields, even with a field list: the record comes from the cache (conformance pM24). */
   cached?: boolean;
+  /** Where the settings of the table start in the file. */
+  settingsAt: number;
   /** Where the lines of the fields and indexes start in the file. */
   fieldAt: number[];
   indexAt: number[];
@@ -58,6 +70,15 @@ export interface TableCode {
   modified: boolean;
   fields: { name: string; label: string; type: string; mandatory: boolean; id: number; isExtended: boolean }[];
   indexes: { name: string; fields: number[]; unique: boolean }[];
+  /** All rows of an inheritance are together. This is the key of its first table, in lower case. */
+  root: string;
+  /** For a table of an inheritance: its number and those of the tables that extend it. */
+  kinds?: number[];
+  /** The unique indexes of all tables of the inheritance, with the kinds of rows that each one looks at. */
+  unique: { name: string; fields: number[]; kinds?: number[] }[];
+  /** The place of the field that keeps the number of the table. */
+  relation?: number;
+  isAbstract: boolean;
 }
 
 // ---- fields of the system
@@ -124,7 +145,8 @@ export function withCode(text: string, code: string): string {
 /** One field or index per line. The messages about them and the comparison of versions need that. */
 export function writeTableFile(code: string, d: TableDesign): string {
   const { fields, indexes, ...rest } = d;
-  const head = JSON.stringify({ label: rest.label, type: rest.type, company: rest.company, created: rest.created, modified: rest.modified }).slice(0, -1);
+  const more = { ...(rest.extends ? { extends: rest.extends } : {}), ...(rest.abstract ? { abstract: true } : {}), ...(rest.relation ? { relation: rest.relation } : {}) };
+  const head = JSON.stringify({ label: rest.label, type: rest.type, company: rest.company, created: rest.created, modified: rest.modified, ...more }).slice(0, -1);
   const lines = (list: object[]): string => (list.length ? `${list.map((x) => JSON.stringify(x)).join(',\n')}\n` : '');
   // A label with */ would end the comment.
   const design = (text: string): string => text.replaceAll('*/', '*\\/');
@@ -143,6 +165,9 @@ export function readDesign(design: string): TableDesign | undefined {
       company: data.company !== false,
       created: data.created === true,
       modified: data.modified === true,
+      ...(data.extends ? { extends: String(data.extends) } : {}),
+      ...(data.abstract === true ? { abstract: true } : {}),
+      ...(data.relation ? { relation: String(data.relation) } : {}),
       fields: data.fields.map((f) => ({ name: String(f.name ?? ''), type: String(f.type ?? ''), label: String(f.label ?? ''), mandatory: f.mandatory === true })),
       indexes: data.indexes.map((i) => ({ name: String(i.name ?? ''), fields: (Array.isArray(i.fields) ? i.fields : []).map(String), unique: i.unique === true })),
     };
@@ -158,13 +183,13 @@ export function parseTable(file: SourceFile, bag: DiagnosticBag): TableInfo {
   const empty: TableDesign = { label: '', type: 'Regular', company: true, created: false, modified: false, fields: [], indexes: [] };
   if (!data) {
     bag.add('syntax', 'This table file is damaged. Its fields and indexes cannot be read.', Math.min(at, file.text.length - 1), file.text.length);
-    return { ...empty, fieldAt: [], indexAt: [] };
+    return { ...empty, settingsAt: at, fieldAt: [], indexAt: [] };
   }
   const first = bag.lineOf(at);
   const start = (line: number): number => bag.starts[line] ?? 0;
   const fieldLines = data.fields.map((_, i) => start(first + i));
   const indexLines = data.indexes.map((_, i) => start(first + data.fields.length + 1 + i));
-  const info: TableInfo = { ...data, fields: [], indexes: [], fieldAt: [], indexAt: [] };
+  const info: TableInfo = { ...data, fields: [], indexes: [], settingsAt: at, fieldAt: [], indexAt: [] };
   const report = (message: string, from: number): void => bag.add('name', message, from, endOfLine(file.text, from));
   const taken = new Set(SYSTEM_FIELDS.map((f) => f.name.toLowerCase()));
   data.fields.forEach((f, i) => {
@@ -182,7 +207,7 @@ export function parseTable(file: SourceFile, bag: DiagnosticBag): TableInfo {
     if (names.has(x.name.toLowerCase())) return report(`There are two indexes with the name ${x.name}.`, indexLines[i]);
     if (!x.fields.length) return report(`The index ${x.name} has no fields.`, indexLines[i]);
     const wrong = x.fields.find((f) => !taken.has(f.toLowerCase()));
-    if (wrong !== undefined) return report(`The index ${x.name} has the field ${wrong}, but the table does not.`, indexLines[i]);
+    if (wrong !== undefined) return report(`The index ${x.name} has the field ${wrong}, but the table does not${data.extends ? ' have it itself' : ''}.`, indexLines[i]);
     names.add(x.name.toLowerCase());
     info.indexes.push(x);
     info.indexAt.push(indexLines[i]);
@@ -196,12 +221,15 @@ export function endOfLine(text: string, from: number): number {
 }
 
 /** The code of a table is a class with the name of the table. Without code, the table has only its fields. */
-export function tableDecl(file: SourceFile, classes: ClassDecl[], bag: DiagnosticBag): ClassDecl {
+export function tableDecl(file: SourceFile, table: TableInfo, classes: ClassDecl[], bag: DiagnosticBag): ClassDecl {
   const [decl, second] = classes;
   if (second) bag.add('syntax', `A table file has only the class ${file.name}.`, second.nameStart, second.nameEnd);
   if (decl) {
     if (decl.name.toLowerCase() !== file.name.toLowerCase()) bag.add('name', `The code of this table must be the class ${file.name}.`, decl.nameStart, decl.nameEnd);
-    if (decl.base?.name.toLowerCase() !== 'common') bag.add('name', `Write public class ${file.name} extends common.`, decl.nameStart, decl.nameEnd);
+    const base = decl.base?.name.toLowerCase();
+    const above = table.extends?.toLowerCase();
+    if (base !== undefined && base !== 'common' && base !== above) bag.add('name', `${above ? `This table extends ${table.extends}` : 'This table extends no other one'}. The design of the table says that, under Extends.`, decl.base!.start, decl.base!.end);
+    else if (base === undefined) bag.add('name', `Write public class ${file.name} extends ${table.extends ?? 'common'}.`, decl.nameStart, decl.nameEnd);
     if (decl.interfaces.length) bag.unsupported('a table that implements an interface', decl.interfaces[0].start, decl.interfaces[0].end);
     if (decl.fields.length) bag.unsupported('variables in the code of a table', decl.fields[0].start, decl.fields[0].end);
     return { ...decl, base: undefined, interfaces: [], fields: [] };

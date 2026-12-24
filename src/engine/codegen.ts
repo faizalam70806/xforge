@@ -697,9 +697,17 @@ class Generator {
   // ---- places that keep a value
 
   /** Puts on the stack what "store" needs below the value. */
+  /** The object that a field belongs to. */
+  private owner({ x, guard, start }: Extract<Expr, { k: 'field' }>): void {
+    this.expr(x);
+    if (!guard) return;
+    this.at(start);
+    this.emit(Op.AS_A, this.pool(guard), 2);
+  }
+
   private address(e: Expr): void {
     if (e.k === 'field') {
-      this.expr(e.x);
+      this.owner(e);
     } else if (e.k === 'fieldById') {
       this.expr(e.x);
       this.expr(e.id);
@@ -793,7 +801,7 @@ class Generator {
         this.emit(Op.LOAD_STATIC, e.index);
         return;
       case 'field':
-        this.expr(e.x);
+        this.owner(e);
         this.at(e.start);
         this.emit(Op.LOAD_FIELD, e.index);
         return;

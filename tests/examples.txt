@@ -234,3 +234,9 @@ Pencil costs 0.80
 Backpack costs 39.90
 3 articles, 43.20 together
 
+
+## Tables that extend a table
+i BIKE 7: 15.00 per day, with a basket
+i VAN 12: 80.00 per day, up to 900 kg
+i It carries 30 boxes.
+i 2 vehicles

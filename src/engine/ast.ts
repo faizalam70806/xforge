@@ -70,7 +70,8 @@ export type Expr = ExprNode &
     | { k: 'convert'; x: Expr }
     /** The value that lies on the stack already: the x in x += 1. */
     | { k: 'held' }
-    | { k: 'field'; x: Expr; index: number }
+    /** guard: the table that the record must be of, for a field that its base table does not have. */
+    | { k: 'field'; x: Expr; index: number; guard?: string }
     | { k: 'static'; index: number; constant?: boolean }
     | { k: 'system'; name: string }
     /** A function or method of the system. For a method, the object is the first value. */

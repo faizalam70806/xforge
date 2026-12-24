@@ -127,7 +127,7 @@ export function practiceData(companies = COMPANIES): StoredData {
     const groups = new Map<Cell, Cell[]>();
     for (const [table, letter] of [['CustTable', 'C'], ['VendTable', 'V']]) {
       for (const [account, name, ...rest] of lists[table]) {
-        const party = add('DirPartyTable', '', [`P${c + 1}${letter}${String(account).slice(1)}`, name, String(name).slice(0, 20)]);
+        const party = add('DirPartyTable', '', [`P${c + 1}${letter}${String(account).slice(1)}`, name, String(name).slice(0, 20), 0]);
         add(table, company, [account, String(party), ...rest]);
         groups.set(account, [name, ...rest]);
       }

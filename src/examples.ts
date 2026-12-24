@@ -1534,4 +1534,109 @@ class PriceImport
       { name: 'prices.csv', kind: 'text', text: 'Notebook;2.50\nPencil;0.80\nEraser;\nBackpack;39.90\n' },
     ],
   },
+  {
+    title: 'Tables that extend a table',
+    files: [
+      {
+        name: 'FleetReport',
+        text: code`// A van and a bike are both vehicles. FleetVan and FleetBike extend the table FleetVehicle,
+// so they have its fields and methods. A select from FleetVehicle finds all of them.
+
+class FleetReport
+{
+    public static void main(Args _args)
+    {
+        FleetVehicle vehicle;
+        FleetVan van;
+        FleetBike bike;
+
+        ttsbegin;
+        van.PlateId = "VAN 12";
+        van.DailyPrice = 80;
+        van.LoadKg = 900;
+        van.insert();
+
+        bike.PlateId = "BIKE 7";
+        bike.DailyPrice = 15;
+        bike.HasBasket = NoYes::Yes;
+        bike.insert();
+        ttscommit;
+
+        while select vehicle
+            order by DailyPrice
+        {
+            // The method of the van or of the bike runs, not always the one of the vehicle.
+            info(strFmt("%1: %2", vehicle.PlateId, vehicle.describe()));
+
+            // The fields of a van need a variable of the table FleetVan.
+            if (vehicle is FleetVan)
+            {
+                FleetVan found = vehicle as FleetVan;
+                info(strFmt("It carries %1 boxes.", found.LoadKg div 30));
+            }
+        }
+
+        select count(RecId) from vehicle;
+        info(strFmt("%1 vehicles", vehicle.RecId));
+
+        // This deletes the vans and bikes too.
+        ttsbegin;
+        delete_from vehicle;
+        ttscommit;
+    }
+}
+`,
+      },
+      {
+        name: 'FleetVehicle',
+        kind: 'table',
+        text: writeTableFile(code`public class FleetVehicle extends common
+{
+    public str describe()
+    {
+        return strFmt("%1 per day", num2Str(this.DailyPrice, 0, 2, 1, 0));
+    }
+}
+`, {
+          label: 'Vehicles', type: 'Regular', company: true, created: false, modified: false, abstract: true,
+          fields: [
+            { name: 'InstanceRelationType', type: 'int64', label: 'Kind of vehicle', mandatory: false },
+            { name: 'PlateId', type: 'str 10', label: 'Plate', mandatory: true },
+            { name: 'DailyPrice', type: 'real', label: 'Price per day', mandatory: false },
+          ],
+          indexes: [{ name: 'PlateIdx', fields: ['PlateId'], unique: true }],
+        }),
+      },
+      {
+        name: 'FleetVan',
+        kind: 'table',
+        text: writeTableFile(code`public class FleetVan extends FleetVehicle
+{
+    public str describe()
+    {
+        return strFmt("%1, up to %2 kg", super(), this.LoadKg);
+    }
+}
+`, {
+          label: 'Vans', type: 'Regular', company: true, created: false, modified: false, extends: 'FleetVehicle',
+          fields: [{ name: 'LoadKg', type: 'int', label: 'Load in kg', mandatory: false }], indexes: [],
+        }),
+      },
+      {
+        name: 'FleetBike',
+        kind: 'table',
+        text: writeTableFile(code`public class FleetBike extends FleetVehicle
+{
+    public str describe()
+    {
+        return super() + (this.HasBasket ? ", with a basket" : "");
+    }
+}
+`, {
+          label: 'Bikes', type: 'Regular', company: true, created: false, modified: false, extends: 'FleetVehicle',
+          fields: [{ name: 'HasBasket', type: 'NoYes', label: 'Has a basket', mandatory: false }], indexes: [],
+        }),
+      },
+    ],
+  },
 ];

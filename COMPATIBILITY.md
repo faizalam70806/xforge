@@ -16,7 +16,7 @@ A function counts as checked when at least one snippet that uses it gives the ri
 | Snippets | All | Same result | Left out, see below | Wrong result |
 | --- | --: | --: | --: | --: |
 | Without Dynamics 365 | 381 | 366 | 15 | 0 |
-| With tables or classes of Dynamics 365 | 436 | 366 | 70 | 0 |
+| With tables or classes of Dynamics 365 | 436 | 374 | 62 | 0 |
 
 54 of the snippets with the same result are code that the real compiler refuses. The playground refuses it too.
 
@@ -28,22 +28,22 @@ The number says how many snippets with the same result use this part of the lang
 | --- | --- | --- |
 | Whole numbers that wrap at 32 and 64 bits, `div` and `mod` | 51 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
 | `real` with 28 digits | 31 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
-| `str`, also with a length | 176 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
+| `str`, also with a length | 178 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
 | `date`, `timeOfDay` and `utcdatetime` | 27 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
-| `boolean`, `guid` and `anytype` | 29 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
+| `boolean`, `guid` and `anytype` | 30 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
 | `var` and constants | 24 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-variables-data-types) |
 | Enums | 243 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
 | Arrays | 33 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-collection) |
 | Containers | 24 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-collection) |
 | `&&` and `||` with the same precedence, left to right | 7 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
-| Shifts and operators for bits | 25 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
-| `? :` | 34 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
+| Shifts and operators for bits | 26 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
+| `? :` | 35 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
 | `like` | 46 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
-| `is` and `as` | 6 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
+| `is` and `as` | 8 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
 | `if`, `switch`, `while`, `do while` and `for` | 54 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference) |
 | `try`, `catch`, `finally`, `throw` and `retry` | 84 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-exceptions) |
 | Macros | 40 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-macros) |
-| Functions inside of a function | 34 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-classes-methods) |
+| Functions inside of a function | 36 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-classes-methods) |
 | Default parameters and `prmIsDefault` | 1 case | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-classes-methods) |
 | Classes, inheritance, `abstract` and `super` | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-inheritance) |
 | Interfaces | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-interfaces) |
@@ -51,9 +51,10 @@ The number says how many snippets with the same result use this part of the lang
 | Delegates and `eventhandler` | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-events) |
 | Extension methods | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/extensibility/class-extensions) |
 | Chain of Command with `next` | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/extensibility/method-wrapping-coc) |
-| `select` and `while select` | 141 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select) |
+| `select` and `while select` | 144 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select) |
 | `join`, `outer join`, `exists join` and `notexists join` | 25 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
 | `order by`, `group by`, `sum`, `avg`, `count`, `minof` and `maxof` | 72 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
+| Tables that extend a table | 8 cases | [page](https://learn.microsoft.com/en-us/previous-versions/dynamicsax-2012/developer/selecting-data-from-a-table-inheritance-hierarchy) |
 | `insert`, `update` and `delete` | 64 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-insert) |
 | `insert_recordset`, `update_recordset` and `delete_from` | 16 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-update) |
 | `ttsbegin`, `ttscommit` and `ttsabort` | 86 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-transaction) |
@@ -135,7 +136,6 @@ Some examples and what the playground says about them:
 | Files with commas and quotes | `CommaTextIo file = new CommaTextIo("a.csv", "r");` | Not supported yet: CommaTextIo, because no source tells how it puts texts in quotes. Use TextIo with inFieldDelimiter(",") or outFieldDelimiter(",") |
 | `breakpoint` | `breakpoint;` | Not supported yet: breakpoint |
 | Forms and reports | `FormRun form;` | The type FormRun does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
-| Tables that extend another table | `DirPerson person;` | The type DirPerson does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
 | Data entities | `CustCustomerGroupEntity entity;` | The type CustCustomerGroupEntity does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
 | Labels of Microsoft | `info("@SYS1");` | Not supported yet: the labels of F&O. The project has no label file SYS |
 | `validTimeState` | `CustGroup g; select validtimestate(today()) g;` | Not supported yet: validTimeState |
@@ -170,7 +170,6 @@ Some examples and what the playground says about them:
 - `pL26_jObjectIndexer`: Newtonsoft.Json is a library of its own. The engine says "Not supported yet" where the real compiler refuses the [ ].
 - `pL33_dateToDateTimeKind`: The Kind of a System.DateTime depends on how the utcdatetime was made, which a value does not show. The engine stops when a program asks for it.
 - `pM53_modInWhere`: The real kernel ends with an internal error, so there is no value to compare. The engine says that it does not support this.
-- `pM32_polymorphicBuffer`, `pN01_derivedTableNullAssign`, `pN03_derivedTableFieldsOfBase`, `pN04_derivedTableFieldWrite`, `pN05_derivedTablePassedAsBase`, `pN06_derivedTableAsCommon`, `pN07_derivedTableNullArgument`, `pN08_derivedTableMethods`: DirPerson and its relatives are tables that extend another table. The playground has no table inheritance, and the engine says so.
 - `pM33_validTimeStateEqualsRangeWhere`, `pM87_validTimeStateDateCounts`: The table keeps records with a validity period (validTimeState). The playground has none of these, and the engine says so.
 - `pN15_selectFromView`: DirPartyView is a view. The playground has no views, and the engine says so.
 - `pN17_selectFromEntity`, `pN18_countFromEntity`: CustCustomerGroupEntity is a data entity. The playground has no data entities, and the engine says so.

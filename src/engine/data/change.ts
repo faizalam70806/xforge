@@ -1,9 +1,9 @@
 // insert_recordset, update_recordset and delete_from: statements that change many records at once.
 
 import { RunError, type Context, type Rec, type Value } from '../runtime.ts';
-import { RECID } from '../tables.ts';
+import { RECID, TABLEID } from '../tables.ts';
 import { evaluator, search, type QueryPlan, type Term } from './query.ts';
-import { deleteRows, insertRecords, newRecord, updateRows, type Row } from './store.ts';
+import { classOfTable, declaredOf, deleteRows, insertRecords, newRecord, updateRows, type Row } from './store.ts';
 
 export interface ChangePlan {
   kind: 'insert' | 'update' | 'delete';
@@ -21,7 +21,7 @@ export function changeRecords(change: ChangePlan, plan: QueryPlan, params: Value
   const { program, state } = context;
   const [target] = buffers;
   const { kind, fields } = change;
-  const cls = target.cls as number;
+  const cls = declaredOf(target);
   const sources = kind === 'insert' ? buffers.slice(1) : buffers;
   const values = evaluator(change.values, params, sources, context);
   let found = search(plan, params, sources, context);
@@ -36,8 +36,10 @@ export function changeRecords(change: ChangePlan, plan: QueryPlan, params: Value
     return row;
   });
   target.b.count = rows.length;
-  const { methods, events } = program.classes[cls];
-  if ((methods[kind] === undefined && events?.[kind] === undefined) || target.b.skipMethods) {
+  // A table that extends this one can have a method of its own.
+  const kinds = kind === 'insert' ? undefined : program.classes[cls].table!.kinds;
+  const hasMethod = [cls, ...(kinds ?? []).map((id) => classOfTable(program, id))].some((c) => program.classes[c].methods[kind] !== undefined || program.classes[c].events?.[kind] !== undefined);
+  if (!hasMethod || target.b.skipMethods) {
     if (!rows.length) return [];
     if (kind === 'insert') insertRecords(context, target, rows);
     else if (kind === 'update') updateRows(context, target, rows);
@@ -48,7 +50,7 @@ export function changeRecords(change: ChangePlan, plan: QueryPlan, params: Value
     throw new RunError(`${program.classes[cls].name}: The table has its own method ${kind} or a handler for it, which needs ttsbegin and ttscommit around this statement.`);
   }
   return rows.map((row, i) => {
-    const rec = newRecord(program, cls);
+    const rec = newRecord(program, kinds ? classOfTable(program, row[TABLEID] as number) : cls);
     rec.f = row;
     if (target.b.temp) rec.b.temp = target.b.temp;
     if (kind !== 'insert') Object.assign(rec.b, { orig: found[i][0]!.slice(), update: state.data.transaction });

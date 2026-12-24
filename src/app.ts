@@ -3,10 +3,10 @@
 import { Debugger } from './debugger.ts';
 import type { Diagnostic, Fix, SourceFile } from './engine/source.ts';
 import type { Go, Stop, StoredData } from './engine/engine.ts';
-import { PRACTICE_NAMES } from './engine/practice/tables.ts';
+import { PRACTICE_NAMES, PRACTICE_TABLES } from './engine/practice/tables.ts';
 import { withoutRows } from './engine/sql/stored.ts';
 import type { SqlStore } from './engine/sql/tables.ts';
-import { readDesign, splitTableFile, withCode } from './engine/tables.ts';
+import { readDesign, RELATION, relationOf, splitTableFile, withCode, writeTableFile } from './engine/tables.ts';
 import { EXTENDED } from './engine/types.ts';
 import type { Verdict } from './engine/judge.ts';
 import { EXERCISE_LIST, type Exercise } from './exercises.ts';
@@ -30,7 +30,7 @@ import { askQuestion } from './ui/question.ts';
 import { showMenuAt, showToast } from './ui/overlay.ts';
 import { showPalette, type PaletteItem } from './ui/palette.ts';
 import { duration, Panel, type PanelView } from './ui/panel.ts';
-import { designLines, TableCodeEditor, TableEditor } from './ui/table-editor.ts';
+import { designLines, TableCodeEditor, TableEditor, type TableChoice } from './ui/table-editor.ts';
 import { TaskView } from './ui/task-view.ts';
 import { list, Transfer } from './ui/transfer.ts';
 import { timeOf, versionContent, VersionList, type VersionPart } from './ui/versions-view.ts';
@@ -67,7 +67,7 @@ export class App {
   }, (id) => this.workspace.get(id)?.name ?? 'File');
   private readonly tableEditor: CodeEditor = new TableEditor(
     { changed: (id, text) => this.workspace.setText(id, text), cursor: () => (this.cursorText.textContent = '') },
-    () => this.fieldTypes(),
+    { types: () => this.fieldTypes(), tables: () => this.tableChoices(), nameOf: (id) => this.workspace.get(id)?.name ?? '', makeBase: (name) => this.makeBase(name) },
   );
   private tableCode: TableCodeEditor | undefined;
   /** The table files whose methods are open, not their fields. */
@@ -959,6 +959,26 @@ export class App {
   }
 
   /** What somebody can choose as the type of a field. */
+  /** The tables that the open one can extend: those of its project and DirPartyTable. */
+  private tableChoices(): TableChoice[] {
+    const project = this.view.active && this.workspace.projectOf(this.view.active);
+    const choices = (files: { name: string; kind?: string; text?: string }[]): TableChoice[] => files.flatMap((f) => {
+      const design = f.kind === 'table' && readDesign(splitTableFile(f.text!).design);
+      return design ? [{ name: f.name, design }] : [];
+    });
+    return [...choices(project ? this.workspace.files(project.id) : []), ...choices(PRACTICE_TABLES).filter((t) => relationOf(t.design))];
+  }
+
+  private makeBase(name: string): void {
+    const project = this.workspace.projectOf(this.view.active!);
+    const file = project && this.workspace.files(project.id).find((f) => f.kind === 'table' && f.name.toLowerCase() === name.toLowerCase());
+    const { code, design: text } = splitTableFile(file?.text ?? '');
+    const design = readDesign(text);
+    if (!file || !design || design.extends || relationOf(design)) return;
+    this.workspace.setText(file.id, writeTableFile(code, { ...design, fields: [{ name: RELATION, type: 'int64', label: '', mandatory: false }, ...design.fields] }));
+    showToast(`${file.name} got the field ${RELATION}. It keeps to which table a row belongs.`);
+  }
+
   private fieldTypes(): string[] {
     const project = this.view.active && this.workspace.projectOf(this.view.active);
     const enums = project ? this.workspace.files(project.id).filter((f) => f.kind === 'enum').map((f) => f.name) : [];

@@ -90,7 +90,13 @@ export function usesOfType(files: SourceFile[], file: string): Place[] {
   const known2 = [...symbols.enums.values()].find((e) => e.file === file);
   const place = known ? { file, start: known.decl.nameStart, end: known.decl.nameEnd } : known2 ? { file, start: 0, end: 1 } : undefined;
   const name = known?.name ?? known2?.name;
-  return place && name ? usesOf(compilation, files.filter((f) => f.id !== file), [place], name.toLowerCase()) : [];
+  // The design of a table names the table that it extends, and types that are enums.
+  const inDesigns = files.flatMap((f): Place[] => {
+    if (f.kind !== 'table' || f.id === file || !name) return [];
+    const { design, at } = splitTableFile(f.text);
+    return [...design.matchAll(/"(?:extends|type)":"(\w+)"/g)].flatMap((m) => (m[1].toLowerCase() === name.toLowerCase() ? [{ file: f.id, start: at + m.index + m[0].length - 1 - name.length, end: at + m.index + m[0].length - 1 }] : []));
+  });
+  return place && name ? inDesigns.concat(usesOf(compilation, files.filter((f) => f.id !== file), [place], name.toLowerCase())) : [];
 }
 
 export function applied(files: SourceFile[], uses: Place[], to: string): SourceFile[] {

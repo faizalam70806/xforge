@@ -674,6 +674,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           const name = nameOf(fn.constants[code[ip]] as string);
           if (isRec(o)) {
             if (code[ip + 1]) fitRecord(o, name, program);
+            if (code[ip + 1] === 2 && o.b.listed) throw new RunError(`The select has read a list of fields of the base table, so this record has no fields of ${name}. Leave out the list.`);
             else if (!isInstance(o, name.toLowerCase(), program)) unsupported(`as ${name} with a record of the table ${className(o, program)}`);
           } else if (o !== null && !isInstance(o, name.toLowerCase(), program)) {
             // The reference: without as, the program ends with an InvalidCastException of .NET.

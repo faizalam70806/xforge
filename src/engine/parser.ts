@@ -979,6 +979,7 @@ class Parser {
     const { start } = this.token;
     let fields: FieldRef[] | undefined;
     if (this.accept('*')) this.expect('from', 'after the *');
+    else if (this.is('from')) this.next();
     else if (this.peek().word === 'from' || this.peek().word === ',' || (AGGREGATES.has(this.token.word) && this.peek().word === '(')) {
       fields = this.fieldList(true);
       this.expect('from', 'after the fields');

@@ -9,7 +9,7 @@ import {
   compareText, fromAny, RunError, toAny, truthOf, unsupported, type Con, type Context, type Cursor, type Rec, type Value,
 } from '../runtime.ts';
 import { DATAAREAID, fieldAt, RECID, RECVERSION, TABLEID, type TableCode } from '../tables.ts';
-import { clearRecord, realTable, rowsOf, type Row } from './store.ts';
+import { classOfTable, clearRecord, declaredOf, isKind, realTable, rowsOf, type Row } from './store.ts';
 
 /** A calculation over the rows of a search. Types are those of typeKey, without the length of a text. */
 export type Term =
@@ -39,7 +39,7 @@ export interface PlanField {
 }
 
 export interface QueryPlan {
-  sources: { join: JoinKind; /** The fields that the program reads. Missing for all. */ fields?: number[]; where?: Term }[];
+  sources: { join: JoinKind; /** The class of the variable, for a table of an inheritance. */ table?: number; /** The fields that the program reads. Missing for all. */ fields?: number[]; where?: Term }[];
   aggregates: (PlanField & { fn: Aggregate })[];
   group: PlanField[];
   order: (PlanField & { desc: boolean })[];
@@ -295,14 +295,23 @@ function lookup(term: Term, source: number): { at: number; type: string; other: 
 
 const hash = (v: Value): Value => (typeof v === 'string' ? v.toLowerCase() : v);
 
+/** The table that a select into this variable looks at. */
+function searched(program: Program, rec: Rec): TableCode {
+  return rec.b.declared === undefined ? realTable(program, rec) : program.classes[rec.b.declared].table!;
+}
+
 /** Finds all records that a plan wants, in their order. */
 export function search(plan: QueryPlan, params: Value[], buffers: Rec[], context: Context): Tuple[] {
   const { program, state } = context;
-  const tables = buffers.map((b) => realTable(program, b));
+  const tables = buffers.map((b) => searched(program, b));
+  plan.sources.forEach(({ table }, i) => {
+    if (table !== undefined && declaredOf(buffers[i]) !== table) unsupported(`a select into a variable of the table ${program.classes[table].name} that holds a record of ${tables[i].name}. Use another variable`);
+  });
   const { companies } = plan;
   const wanted = typeof companies === 'number' ? new Set((params[companies] as Con).items.map((v) => String(v).toLowerCase())) : undefined;
   const all = buffers.map((buffer, i): Row[] => {
-    const list = [...rowsOf(context, buffer).values()];
+    let list = [...rowsOf(context, buffer).values()];
+    if (tables[i].kinds) list = list.filter((row) => isKind(tables[i], row));
     if (!tables[i].company || companies === 'all') return list;
     return list.filter((row) => (wanted ? wanted.has(row[DATAAREAID] as string) : row[DATAAREAID] === state.company));
   });
@@ -373,7 +382,7 @@ export function search(plan: QueryPlan, params: Value[], buffers: Rec[], context
 
   const records = grouped ? aggregate(plan, found, buffers, tables, program) : found;
   if (plan.order.length) {
-    const order = plan.order.map((o) => ({ ...o, type: plain(fieldType(tables[o.source], o.at)), empty: program.classes[buffers[o.source].cls as number].fields[o.at] }));
+    const order = plan.order.map((o) => ({ ...o, type: plain(fieldType(tables[o.source], o.at)), empty: program.classes[declaredOf(buffers[o.source])].fields[o.at] }));
     records.sort((a, b) => {
       for (const { source, at, desc, type, empty } of order) {
         const [x, y] = [a[source], b[source]].map((row) => (row ? row[at] : empty));
@@ -402,7 +411,7 @@ function aggregate(plan: QueryPlan, found: Tuple[], buffers: Rec[], tables: Tabl
   // Without records, count still gives 0. The reference: the other functions then give no record.
   if (!found.length && !plan.group.length && plan.aggregates.some((a) => a.fn === 'count')) groups.set('', []);
   return [...groups.values()].map((list) => {
-    const result = buffers.map((b) => program.classes[b.cls as number].fields.slice());
+    const result = buffers.map((b) => program.classes[declaredOf(b)].fields.slice());
     for (const { source, at } of plan.group) result[source][at] = list[0]?.[source]?.[at] ?? result[source][at];
     for (const { source, at, fn } of plan.aggregates) {
       const values = list.flatMap((tuple) => (tuple[source] ? [tuple[source][at]] : []));
@@ -447,6 +456,15 @@ export function fetch(cursor: Cursor, { program, state }: Context): boolean {
     clearRecord(program, rec);
     if (row) {
       const fields = cursor.fields[i];
+      const { id, kinds } = realTable(program, rec);
+      if (kinds && row[TABLEID] !== id) {
+        // The record is of the table that its row belongs to (conformance pM32).
+        const declared = rec.cls as number;
+        rec.cls = classOfTable(program, row[TABLEID] as number);
+        rec.f = program.classes[rec.cls].fields.slice();
+        rec.b.declared = declared;
+        if (fields) rec.b.listed = true;
+      }
       if (fields) for (const at of [RECID, TABLEID, DATAAREAID, RECVERSION, ...fields]) rec.f[at] = row[at];
       else rec.f = row.slice();
       rec.b.orig = rec.f.slice();
@@ -463,9 +481,9 @@ export function fetch(cursor: Cursor, { program, state }: Context): boolean {
 
 /** The value of a term for a found record, for the statements that change many records at once. */
 export function evaluator(terms: Term[], params: Value[], buffers: Rec[], context: Context): (tuple: Tuple) => Value[] {
-  const tables = buffers.map((b) => realTable(context.program, b));
+  const tables = buffers.map((b) => searched(context.program, b));
   const list = terms.map((t) => prepare(t, params, tables, context.program));
-  const empty = buffers.map((b) => context.program.classes[b.cls as number].fields);
+  const empty = buffers.map((b) => context.program.classes[declaredOf(b)].fields);
   return (tuple) => {
     const rows = tuple.map((row, i) => row ?? empty[i]);
     return list.map((f) => f(rows));

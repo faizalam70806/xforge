@@ -46,8 +46,8 @@ const outputs = EXAMPLE_LIST.map(({ files }) => outputOf(files.map((f) => ({ nam
 if (process.argv.includes('--write')) writeFileSync(EXPECTED, EXAMPLE_LIST.map(({ title }, i) => `## ${title}\n${outputs[i]}\n`).join('\n'));
 const expected = new Map(readFileSync(EXPECTED, 'utf8').split(/^## /m).slice(1).map((part) => [part.slice(0, part.indexOf('\n')), part.slice(part.indexOf('\n') + 1).trim()]));
 
-test('there are 28 examples, and each has an expected output', () => {
-  assert.equal(EXAMPLE_LIST.length, 28);
+test('there are 29 examples, and each has an expected output', () => {
+  assert.equal(EXAMPLE_LIST.length, 29);
   assert.deepEqual([...expected.keys()], EXAMPLE_LIST.map((e) => e.title));
 });
 

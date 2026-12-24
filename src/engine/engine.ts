@@ -4,7 +4,7 @@ import { parseLabels } from './labels.ts';
 import type { MethodDecl } from './ast.ts';
 import { sourceOffset, type ClassInfo, type FunctionCode, type Program } from './bytecode.ts';
 import { checkProject, type FieldSymbol, type FileUnit, type ProjectSymbols } from './checker.ts';
-import { ancestors, dispatchTable, findAttribute, findField, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
+import { ancestors, derivesFrom, dispatchTable, findAttribute, findField, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
 import { arrayStart, calculation, constantValue, defaultValue, generate, maker, starter, staticsOf, testStarter } from './codegen.ts';
 import { showTable, type TableView } from './data/show.ts';
 import { Inspector, placeBreaks, stopLines, type Breakpoint, type Debugging, type Go, type OpenCall, type Shown, type Stop } from './debug.ts';
@@ -22,7 +22,7 @@ import { checkSql, type SqlHost } from './sql/session.ts';
 import { DiagnosticBag, positionAt, type Diagnostic, type SourceFile } from './source.ts';
 import { isSystemFile, systemFiles } from './system/files.ts';
 import { eventsOf, HANDLER_FILE, writeHandlers } from './system/handlers.ts';
-import { fieldId, parseTable, SYSTEM_FIELDS, TABLEID, type TableCode, type TableInfo } from './tables.ts';
+import { fieldId, parseTable, relationOf, SYSTEM_FIELDS, TABLEID, type TableCode, type TableInfo } from './tables.ts';
 import { isExtended, typeKey } from './types.ts';
 import { answer, goOn, runSlice, startState, type Frame, type StartOptions, type VmState } from './vm.ts';
 
@@ -65,7 +65,12 @@ export function compile(all: SourceFile[]): Compilation {
   const symbols = checkProject(units);
   handlers?.report(units.at(-1)!.bag);
   // Whoever uses a class or table with handlers also runs the handlers.
-  if (handlers) for (const cls of symbols.classes.values()) if (cls.file !== HANDLER_FILE && symbols.classes.has(eventsOf(cls.name).toLowerCase())) units.find((u) => u.id === cls.file)!.uses.add(HANDLER_FILE);
+  if (handlers) for (const cls of symbols.classes.values()) {
+    if (cls.file === HANDLER_FILE || !symbols.classes.has(eventsOf(cls.name).toLowerCase())) continue;
+    const unit = units.find((u) => u.id === cls.file)!;
+    unit.uses.add(HANDLER_FILE);
+    if (cls.isInherited && cls.table) unit.bag.unsupported(`handlers for the events of ${cls.name}, because it belongs to an inheritance of tables`, cls.table.settingsAt, unit.bag.file.text.length);
+  }
   const diagnostics = units.flatMap((unit) => unit.bag.items.sort((a, b) => a.start - b.start));
   return { symbols, diagnostics };
 }
@@ -143,7 +148,8 @@ export function startScript({ symbols }: Compilation, text: string, stored: Stor
 const SILENT: SqlHost = { show: () => undefined, now: () => 0, random: () => 0, company: 'dat', user: 'Admin' };
 
 function changesOf(program: Program, data: Data): StoredData | undefined {
-  const keys = Object.keys(data.changed);
+  // The rows of an inheritance are together, but each table is stored for itself.
+  const keys = program.classes.flatMap(({ table }) => (table && data.changed[table.name.toLowerCase()] ? [table.name.toLowerCase()] : []));
   const catalog = sessions.get(data)?.catalog;
   const sql = catalog?.isChanged ? catalog.store : undefined;
   const files = Object.values(data.disk).filter((f) => f.isChanged);
@@ -246,6 +252,7 @@ function link(symbols: ProjectSymbols, used: Set<FileUnit>, canPause = false): P
     used.has(unit) ? generate(method, owner ? `${owner.name}::${method.name}` : method.info!.isLocal ? method.name : '', unit.id, canPause && isStepped(method, unit.id)) : EMPTY,
   );
   const files = new Set([...used].map((u) => u.id));
+  const tables = [...symbols.classes.values()].filter((c) => c.table && c.name !== 'Common');
   const classes = [...symbols.classes.values()].map((cls) => {
     const usable = files.has(cls.file);
     const fields = usable || cls.table ? objectFields(cls) : [];
@@ -260,7 +267,7 @@ function link(symbols: ProjectSymbols, used: Set<FileUnit>, canPause = false): P
       statics: Object.fromEntries([...cls.methods].flatMap(([name, m]) => (m.info!.self || m.modifiers.some((w) => w === 'private' || w === 'protected') ? [] : [[name, m.info!.index]]))),
       kinds: ancestors(cls).map((c) => c.name.toLowerCase()),
       system: cls.system,
-      table: cls.table && tableCode(cls, cls.table),
+      table: cls.table && tableCode(cls, cls.table, tables),
       about: aboutClass(cls),
       events: files.has(HANDLER_FILE) && cls.table ? eventFunctions(symbols, cls) : undefined,
     };
@@ -314,16 +321,28 @@ function aboutClass(cls: ClassSymbol): ClassInfo {
   };
 }
 
-function tableCode(cls: ClassSymbol, table: TableInfo): TableCode {
+function tableCode(cls: ClassSymbol, table: TableInfo, tables: ClassSymbol[]): TableCode {
   const { type, company, created, modified, label } = table;
   const own = objectFields(cls).slice(SYSTEM_FIELDS.length);
+  const above = [cls];
+  while (above[0].base?.base) above.unshift(above[0].base);
+  const [root] = above;
+  const designs = above.flatMap((c) => c.table!.fields);
+  const kindsOf = (c: ClassSymbol): number[] | undefined => (cls.isInherited ? tables.filter((t) => derivesFrom(t, c)).map((t) => tableId(t.name, t.index)) : undefined);
+  const placed = (c: ClassSymbol): TableCode['indexes'] => c.table!.indexes.map((x) => ({ name: x.name, fields: x.fields.map((name) => findField(c, name)!.index), unique: x.unique }));
+  const relation = relationOf(root.table!);
   return {
     id: tableId(cls.name, cls.index), name: cls.name, label: label || cls.name, type, company, created, modified,
     fields: own.map((f, i) => {
-      const design = table.fields[i];
+      const design = designs[i];
       return { name: f.name, label: design.label || f.name, type: typeKey(f.type), mandatory: design.mandatory, id: fieldId(f.index), isExtended: isExtended(design.type) };
     }),
-    indexes: table.indexes.map((x) => ({ name: x.name, fields: x.fields.map((name) => findField(cls, name)!.index), unique: x.unique })),
+    indexes: above.flatMap(placed),
+    root: root.name.toLowerCase(),
+    kinds: kindsOf(cls),
+    unique: (cls.isInherited ? tables.filter((t) => derivesFrom(t, root)) : [cls]).flatMap((t) => placed(t).flatMap(({ name, fields, unique }) => (unique ? [{ name, fields, kinds: kindsOf(t) }] : []))),
+    relation: relation?.type.toLowerCase() === 'int64' ? findField(root, relation.name)!.index : undefined,
+    isAbstract: table.abstract === true,
   };
 }
 

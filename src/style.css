@@ -1973,6 +1973,16 @@ main {
   font-weight: 600;
 }
 
+.form-note {
+  margin: 0 10px 10px;
+  color: var(--muted);
+}
+
+.form-note b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .form-settings {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));

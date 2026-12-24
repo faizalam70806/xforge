@@ -72,13 +72,17 @@ export function loadData(program: Program, stored?: StoredData): Data {
       const at = table.fields.findIndex((f) => f.toLowerCase() === name);
       return at >= 0 && fits(table.types[at], types[i]) ? at : -1;
     });
-    const rows: Rows = new Map();
+    const { root, id, relation } = cls.table!;
+    const others = data.tables[root];
+    const rows: Rows = others ?? new Map();
     for (const old of table.rows) {
       const row = from.map((at, i) => (at < 0 ? cls.fields[i] : cut(old[at], types[i])));
-      row[TABLEID] = cls.table!.id;
+      row[TABLEID] = id;
+      if (relation !== undefined) row[relation] = BigInt(id);
       rows.set(row[RECID] as bigint, row);
     }
-    data.tables[key] = rows;
+    // Several tables have their rows here. RecIds grow, so they give back the old order.
+    data.tables[root] = others ? new Map([...rows].sort(([a], [b]) => (a < b ? -1 : 1))) : rows;
   }
   return data;
 }
@@ -89,10 +93,11 @@ const cut = (v: Value, type: string): Value => (typeof v === 'string' && type.st
 /** The rows of one table in the form for the browser. */
 export function storeTable(program: Program, data: Data, key: string): StoredTable {
   const table = program.classes.find((c) => c.table?.name.toLowerCase() === key)!.table!;
+  const rows = [...(data.before[table.root] ?? data.tables[table.root] ?? new Map<bigint, Row>()).values()];
   return {
     fields: [...SYSTEM_FIELDS.map((f) => f.name), ...table.fields.map((f) => f.name)],
     types: [...systemTypes, ...table.fields.map((f) => f.type)],
-    rows: [...(data.before[key] ?? data.tables[key] ?? new Map<bigint, Row>()).values()],
+    rows: table.kinds ? rows.filter((row) => row[TABLEID] === table.id) : rows,
   };
 }
 
@@ -109,6 +114,20 @@ export function realTable(program: Program, rec: Rec): TableCode {
   return table;
 }
 
+/** The class of the variable: a select into it searches in this table. */
+export const declaredOf = (rec: Rec): number => rec.b.declared ?? (rec.cls as number);
+
+/** The rows of this table and of those that extend it, out of all rows of the inheritance. */
+export const isKind = ({ kinds, root, name }: TableCode, row: Row): boolean => !kinds || root === name.toLowerCase() || kinds.includes(row[TABLEID] as number);
+
+const CLASS_OF = new WeakMap<Program, Map<number, number>>();
+/** The class for the number of a table. */
+export function classOfTable(program: Program, id: number): number {
+  let list = CLASS_OF.get(program);
+  if (!list) CLASS_OF.set(program, (list = new Map(program.classes.flatMap((c, i) => (c.table ? [[c.table.id, i]] : [])))));
+  return list.get(id)!;
+}
+
 export function newRecord(program: Program, cls: number): Rec {
   const { fields, arrays } = program.classes[cls];
   if (arrays.length) unsupported('a table with variables of its own');
@@ -117,12 +136,14 @@ export function newRecord(program: Program, cls: number): Rec {
 
 /** A record with the same values that shares nothing with the first one. */
 export function copyRecord(rec: Rec): Rec {
-  return { cls: rec.cls, f: rec.f.slice(), b: rec.b.temp ? { temp: rec.b.temp } : {} };
+  const { temp, declared, listed } = rec.b;
+  return { cls: rec.cls, f: rec.f.slice(), b: { ...(temp ? { temp } : {}), ...(declared === undefined ? {} : { declared, listed }) } };
 }
 
 /** Empties a record. What the program told the variable, such as setTmp, stays. */
 export function clearRecord(program: Program, rec: Rec): void {
   const { temp, forUpdate, skipMethods } = rec.b;
+  rec.cls = declaredOf(rec);
   rec.f = program.classes[rec.cls as number].fields.slice();
   rec.b = { temp, forUpdate, skipMethods };
 }
@@ -134,7 +155,7 @@ export function isTemporary(program: Program, rec: Rec): boolean {
 /** The rows that a record belongs to. Each variable of a temporary table has its own ones. */
 export function rowsOf({ program, state: { data } }: Context, rec: Rec): Rows {
   if (isTemporary(program, rec)) return (data.temporary[temporaryKey(data, rec)] ??= new Map());
-  return (data.tables[realTable(program, rec).name.toLowerCase()] ??= new Map());
+  return (data.tables[realTable(program, rec).root] ??= new Map());
 }
 
 export function temporaryKey(data: Data, rec: Rec): string {
@@ -144,6 +165,7 @@ export function temporaryKey(data: Data, rec: Rec): string {
 // ---- unique indexes
 
 type Unique = Map<string, bigint>;
+const looksAt = ({ kinds }: TableCode['unique'][number], row: Row): boolean => !kinds || kinds.includes(row[TABLEID] as number);
 /** Which values the unique indexes hold. This can always be made again, so it does not belong to the state. */
 const UNIQUE = new WeakMap<Rows, Unique[]>();
 
@@ -159,7 +181,7 @@ function keyOf(row: Row, fields: number[], company: boolean): string {
 function uniqueKeys(table: TableCode, rows: Rows): Unique[] {
   let keys = UNIQUE.get(rows);
   if (!keys) {
-    keys = table.indexes.map(({ unique, fields }) => new Map(unique ? [...rows].map(([id, row]) => [keyOf(row, fields, table.company), id]) : []));
+    keys = table.unique.map((index) => new Map([...rows].flatMap(([id, row]) => (looksAt(index, row) ? [[keyOf(row, index.fields, table.company), id]] : []))));
     UNIQUE.set(rows, keys);
   }
   return keys;
@@ -167,14 +189,15 @@ function uniqueKeys(table: TableCode, rows: Rows): Unique[] {
 
 /** Puts rows into a table, or none of them when one breaks a unique index. */
 export function putRows(table: TableCode, rows: Rows, list: Row[]): void {
-  const { indexes, company } = table;
+  const { unique, company } = table;
   const keys = uniqueKeys(table, rows);
   const ids = new Set(list.map((row) => row[RECID]));
   if (rows.size + list.length > MAX_ROWS + ids.size) throw new RunError(`The table ${table.name} is longer than the playground allows (100,000 rows).`, 'limit');
-  indexes.forEach(({ unique, fields, name }, i) => {
-    if (!unique) return;
+  unique.forEach((index, i) => {
+    const { fields, name } = index;
     const mine = new Set<string>();
     for (const row of list) {
+      if (!looksAt(index, row)) continue;
       const key = keyOf(row, fields, company);
       const other = keys[i].get(key);
       if (mine.has(key) || (other !== undefined && !ids.has(other))) {
@@ -187,12 +210,12 @@ export function putRows(table: TableCode, rows: Rows, list: Row[]): void {
   forget(table, keys, list.map((row) => rows.get(row[RECID] as bigint)).filter((row) => row !== undefined));
   for (const row of list) {
     rows.set(row[RECID] as bigint, row);
-    indexes.forEach(({ unique, fields }, i) => unique && keys[i].set(keyOf(row, fields, company), row[RECID] as bigint));
+    unique.forEach((index, i) => looksAt(index, row) && keys[i].set(keyOf(row, index.fields, company), row[RECID] as bigint));
   }
 }
 
 function forget(table: TableCode, keys: Unique[], list: Row[]): void {
-  for (const row of list) table.indexes.forEach(({ unique, fields }, i) => unique && keys[i].delete(keyOf(row, fields, table.company)));
+  for (const row of list) table.unique.forEach((index, i) => looksAt(index, row) && keys[i].delete(keyOf(row, index.fields, table.company)));
 }
 
 const fieldNames = (table: TableCode, fields: number[]): string => fields.map((at) => fieldName(table, at)).join(', ');
@@ -206,17 +229,19 @@ function fieldText(v: Value): string {
 // ---- transactions
 
 /** Remembers how a table is before the open transaction changes it for the first time. */
-function change({ state }: Context, table: TableCode, rec: Rec, program: Program): void {
+function change({ state }: Context, table: TableCode, rec: Rec, program: Program, rows?: Row[]): void {
   const { data } = state;
   if (isTemporary(program, rec)) {
     if (state.tts > 0) data.touched = true;
     return;
   }
-  touch(data, table.name.toLowerCase(), state.tts > 0);
+  // A statement for the base table can reach rows of the tables that extend it.
+  const names = table.kinds && rows ? new Set(rows.map((row) => program.classes[classOfTable(program, row[TABLEID] as number)].name.toLowerCase())) : [table.name.toLowerCase()];
+  touch(data, table.root, state.tts > 0, names);
 }
 
-export function touch(data: Data, key: string, isOpen: boolean): void {
-  data.changed[key] = true;
+export function touch(data: Data, key: string, isOpen: boolean, names: Iterable<string> = [key]): void {
+  for (const name of names) data.changed[name] = true;
   if (isOpen && !(key in data.before)) data.before[key] = new Map(data.tables[key]);
 }
 
@@ -260,8 +285,12 @@ export function insertRecords(context: Context, target: Rec, list: Row[]): Row[]
   const { program, state } = context;
   const table = realTable(program, target);
   const rows = rowsOf(context, target);
+  if (target.b.declared !== undefined) unsupported(`insert of a record that a select has found through ${program.classes[target.b.declared].name}. Use a new variable of the table ${table.name}`);
+  if (table.isAbstract) throw new RunError(`The table ${table.name} is abstract, so only the tables that extend it have rows.`);
   const added = list.map((values) => {
     const row = values.slice();
+    row[TABLEID] = table.id;
+    if (table.relation !== undefined) row[table.relation] = BigInt(table.id);
     row[RECID] = state.data.nextRecId++;
     row[DATAAREAID] = table.company ? state.company : '';
     row[RECVERSION] = 1;
@@ -338,12 +367,12 @@ export function updateRows(context: Context, target: Rec, list: Row[]): void {
     stamp(context, table, row, false);
     return row;
   });
-  change(context, table, target, context.program);
+  change(context, table, target, context.program, list);
   putRows(table, rowsOf(context, target), changed);
 }
 
 export function deleteRows(context: Context, target: Rec, list: Row[]): void {
   const table = realTable(context.program, target);
-  change(context, table, target, context.program);
+  change(context, table, target, context.program, list);
   removeRows(table, rowsOf(context, target), list);
 }
