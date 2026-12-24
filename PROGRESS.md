@@ -6,8 +6,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 
 1. **Done: a thin version of the whole thing.** Editor, Run, Stop, Infolog, Error List, files and folders, a small part of the language.
 2. **Done: the whole language.** 221 of the 229 cases that need neither D365 nor .NET pass, the other 8 are in the skip list with a reason.
-3. **Next: classes**, system classes, SysTestCase and the six rule tests from D365FO-Vendor-Delivery-Management. Start with extends, super, abstract, interfaces, is and as in `checker.ts`. An object already looks up its methods by name when the program runs (`SEND` in `vm.ts`).
-4. Tables and data, with the cases that need a few tables.
+3. **Done: classes**, system classes, SysTestCase. The six rule tests from D365FO-Vendor-Delivery-Management pass (`tests/rules.test.ts`).
+4. **Next: tables and data**, with the cases that need a few tables.
 5. Working versions, examples, .zip, README, COMPATIBILITY.md, CI. Look at the page in light, dark and at 375 px.
 6. Show everything. Only after a yes: public repo, push, GitHub Pages, check the live page.
 
@@ -27,6 +27,13 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - Classes, as far as the cases needed them: objects, new, this, variables and methods with and without static, const, default values, prmIsDefault.
 - 166 functions and methods of the system in `src/engine/library`. The examples of the reference are in `tests/library.test.ts`.
 - Enum files with a table for name, label and value.
+
+## State after step 3
+
+- Conformance: 352 pass, 12 skipped, 453 open, 0 wrong. Everything that needs neither D365 nor .NET passes or has a reason.
+- `hierarchy.ts` links the classes of a project and checks the rules between them. `classes.ts` answers which method or variable a name means.
+- Run on a class that extends SysTestCase starts each test method with an object of its own: new, setUp, test, tearDown.
+- A program that asks something with Dialog or Box waits (`waiting` in `vm.ts`). The state is plain data, so breakpoints can use the same way later.
 
 ## How it is built
 
@@ -50,7 +57,9 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - An error of the playground itself, such as "Not supported yet" or a limit, never reaches a catch. Otherwise a program could hide it and go on with a wrong result.
 - A function stops with "Not supported yet" for values whose result no source tells, such as `subStr` from position 0 or `strCmp("a", "B")`.
 - `retry` and `infolog.clear` take messages back, so the Infolog also removes them from the screen.
-- Start values of class variables are calculated once before the program starts. They can use other const values, but no functions yet.
+- Start values of class variables that call functions run in front of the constructor, those of the base class first. Static ones run before the program.
+- The Object variable of X++ finds methods while the program runs (`SEND_LATE`).
+- A constructor that takes values is not inherited, and a constructor without super() is refused when the base class has one. The documentation does not say what the real compiler does.
 - curUserId gives Admin and sessionId gives 1. The company is dat, the snippets run in usmf as the real ones did.
 - Limits of the playground: 5,000 open calls, 16 million characters in one text, 10,000 messages in the Infolog.
 - Fonts: Atkinson Hyperlegible Next and Mono (OFL), because 0, O, 1, l and I must look different to somebody who learns to code.
@@ -70,13 +79,17 @@ No source answers these. The behaviour here is an assumption:
 - ttsLevel while a finally block runs, and ttsabort inside of a second ttsbegin.
 - changecompany to a company that does not exist works here.
 - print calculates its values and shows nothing.
+- In a class with several extensions, the wrappers run in the order of the files. The documentation allows any order.
+- A failed assertion of SysTestCase ends the test method. The texts of the messages are those of the playground.
+- Changing a collection while an enumerator goes through it stops with "Not supported yet".
+- The time zone of the user is always UTC.
 - An array as a parameter is shared with the caller. For an assignment this is confirmed (case pH93).
 
 These stop with "Not supported yet" at run time, because the right result is unknown: the smallest int or int64 divided by -1, and a real that is too large for the int or int64 it goes into.
 
 ## Known gaps
 
-- Not there yet from the reference: setPrefix and getPrefix, intvMax, intvName, intvNo and intvNorm, the correction flag of a real, systemDateSet, and all functions for tables, fields and classes by number.
+- Not there yet from the reference: getPrefix, intvMax, intvName, intvNo and intvNorm, the correction flag of a real, systemDateSet, and all functions for tables, fields and classes by number.
 - datetime2Str has no text form, because the reference does not show one. strFmt and DateTimeUtil::toStr work.
 - Undo after a delete brings the files back, but not their open tabs. A reload ends the chance to undo.
 - On phones and tablets there is a plain text area: no colours, suggestions or underlines.
