@@ -1,0 +1,134 @@
+## Greeting
+i Good morning!
+i Mira drinks 3 cups of tea.
+i Mira has 2 cups left.
+w The pot is almost empty.
+
+## Price calculator
+i Net   90.65
+i Tax   17.22
+i Gross 107.87
+i 7 pieces fill 2 boxes of 3, and 1 stays over.
+i 7 / 2 is 3.50, but 7 div 2 is 3.
+
+## Season finder
+i Wednesday in spring.
+i Thursday in winter.
+i March has 31 days.
+
+## Thermometer
+i Day 2 was warm: 21.00
+i Day 3 was warm: 24.50
+i Day 5 was warm: 22.00
+i Average 21.00, warmest 24.50
+
+## Password check
+w tea is too short.
+w teatimeteatime needs a digit.
+i Tea4two-please is fine.
+
+## Shopping basket
+i 1 x Bread
+i 6 x Apple
+i 2 x Cheese
+i Total 14.10
+i 3 products, without bread 2
+
+## Careful division
+i Attempt 2
+i Everybody gets 0.25 of the cake.
+i The kitchen is open.
+i The kitchen closes.
+
+## Ask for input
+i 3.00 cups are on the way to Jon.
+
+## Shapes
+i Rectangle, a kind of Shape with an area of 10.00
+i Circle with an area of 3.14
+i Square with an area of 9.00
+i Together: 22.14
+
+## Bank account
+w Mira has only 70.00.
+i The second withdrawal was refused.
+e A deposit must be more than 0.
+i Mira still has 70.00.
+
+## Messengers
+i Letter: The tea has arrived.
+i Call: THE TEA HAS ARRIVED.
+i The call took 5 seconds.
+
+## Word count
+i dog: 2
+i sees: 2
+i the: 4
+i 3 words appear only once.
+i Is bird one of them? true
+
+## Order events
+i Order: green tea
+i Dear guest, 2 x green tea is on its way.
+i Order: black tea
+i Packed: 7
+
+## Shipping price
+i 2 kg: 5.00
+i 40 kg: 34.00
+i An empty parcel costs 4.00.
+
+## Customer list
+i C0003 Greenfield Garden Supplies: 20,000.00
+i C0007 Kestrel Outdoor: 9,500.00
+i C0008 Riverside School: 7,500.50
+i C0001 Harbour Bikes: 5,000.00
+i 4 customers
+i First online customer: Blue Door Books
+i There is no customer C9999.
+i All customers: 10
+
+## Order totals
+i Open orders
+i SO-1004 for C0007: 2,264.50
+i SO-1005 for C0001: 500.00
+i SO-1006 for C0008: 1,820.00
+i SO-1008 for C0003: 1,304.00
+i Customers with a canceled order
+i C0006
+i Large customers without an order
+i C0005
+
+## Library loans
+w Mira has this book already.
+i B1 Tea around the world: On the shelf 
+i B2 A garden in winter: Lent to Mira
+i B3 Birds of the north: On the shelf 
+
+## Customer search
+i Group '10', credit ''
+i C0009 Copper Kettle
+i C0004 Paper & Pine
+i C0002 Lumen Cafe
+i C0001 Harbour Bikes
+i Group '', credit '1000..6000'
+i C0010 Maple Street Market
+i C0009 Copper Kettle
+i C0002 Lumen Cafe
+i C0001 Harbour Bikes
+
+## All or nothing
+i At the start: 4 groups
+i Inside: 5 groups
+i After ttsabort: 4 groups
+e Something went wrong.
+i After the error: 4 groups
+i Group 10 exists already.
+i Changed customers: 2
+
+## Unit tests
+i testOneCup passed
+i testTenCupsAreCheaper passed
+e Order at least one cup.
+i testZeroCupsAreRefused passed
+i 3 of 3 tests passed

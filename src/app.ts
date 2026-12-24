@@ -668,7 +668,8 @@ export class App {
     const copy = workspace.copy(folder, target.id);
     const files = workspace.tree(copy.id).filter(isFile);
     this.expanded.add(target.id);
-    this.open((files.find((f) => f.name === item.copyAs) ?? files[0]).id);
+    const starts = (f: Item): boolean => /\bmain\s*\(|\bextends\s+SysTestCase\b/i.test(f.text ?? '');
+    this.open((files.find((f) => f.name === item.copyAs) ?? files.find(starts) ?? files[0]).id);
     this.editor?.focus();
     showToast(`Copied to ${target.name}`);
   }

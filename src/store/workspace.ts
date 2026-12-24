@@ -78,7 +78,8 @@ export class Workspace {
   }
 
   private sorted(items: Item[]): Item[] {
-    const rank = (i: Item): number => (i.kind === 'folder' ? 0 : 1);
+    // The examples go from easy to hard, so their folders stay in the order of their numbers.
+    const rank = (i: Item): number => (i.kind === 'folder' || i.fixed ? 0 : 1);
     return items.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
   }
 
