@@ -14,8 +14,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 8. **Done: published.** Repo https://github.com/faizalam70806/xforge, page https://faizalam70806.github.io/xforge/. Each push to main runs all tests and then updates the page.
 
 9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
-   - Done: the debugger, exercises that check themselves.
-   - Next: share links, F&O XML, offline use, a better editor for phones, more of X++, simple forms.
+   - Done: the debugger, exercises that check themselves, share links.
+   - Next: F&O XML, offline use, a better editor for phones, more of X++, simple forms.
    - Not started, needs a decision: accounts and cloud storage. They need a server.
 
 ## State of step 9
@@ -26,6 +26,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 
 - Exercises: `src/exercises.ts` has the tasks, `src/engine/judge.ts` checks an answer (output, calls with expected values, small programs that look closer, words that the code must have; 3 seconds at most), `ui/task-view.ts` is the sheet beside the code. In the tree they are items with `task`: the text can change and is stored, the name and the place cannot. Each one runs alone, on fresh practice rows.
 - `tests/exercises.test.ts` solves each exercise and checks that nobody passes with the first code. To add one, add it to the list; its `id` must never change, because the answers are stored with it.
+
+- Share links: `src/store/share.ts` packs the files (`#program=1.` and base64url of a checksum and the deflated JSON) and checks what comes in, because anybody can write a link. `ui/links.ts` copies and opens them. A link to a file takes along what `neededFiles` finds. Rows and folders are not in it. Longer than 60,000 characters is refused, from 8,000 on the page warns.
 
 ## State of step 7
 

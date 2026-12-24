@@ -55,6 +55,11 @@ export class Language {
     return reply.t === 'look' ? reply : {};
   }
 
+  async needs(files: SourceFile[], file: string): Promise<string[]> {
+    const reply = await this.ask({ t: 'needs', id: ++this.id, files, file });
+    return reply.t === 'needs' ? reply.needs : [file];
+  }
+
   async rename(files: SourceFile[], file: string, to: string, offset?: number): Promise<Renamed> {
     const reply = await this.ask({ t: 'rename', id: ++this.id, files, file, offset, to });
     return reply.t === 'renamed' ? reply.result : { ok: false, reason: '' };

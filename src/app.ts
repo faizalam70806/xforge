@@ -22,6 +22,7 @@ import { addTaps, h, icon, iconButton, press, slidePlate, splitter, tap } from '
 import { createEditor, type CodeEditor } from './ui/editor.ts';
 import { EnumEditor } from './ui/enum-editor.ts';
 import { Explorer } from './ui/explorer.ts';
+import { Links } from './ui/links.ts';
 import { logo } from './ui/logo.ts';
 import { askQuestion } from './ui/question.ts';
 import { showMenuAt, showToast } from './ui/overlay.ts';
@@ -69,6 +70,7 @@ export class App {
   private readonly versions: Versions;
   private readonly dataView: DataView;
   private readonly transfer: Transfer;
+  private readonly links: Links;
   private readonly versionList: VersionList;
   /** A version that covers the editor. */
   private version: { shown: Version; part: VersionPart } | undefined;
@@ -94,6 +96,7 @@ export class App {
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
   private readonly tabBar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Open files' });
+  private readonly shareButton = iconButton('link', 'Copy a link to this program', () => this.view.active && void this.links.shareFile(this.view.active), 'share');
   private readonly bar = h('div', { class: 'editor-bar', hidden: true });
   private readonly versionHost = h('div', { class: 'version-host', hidden: true });
   private readonly editorHost = h('div', { class: 'editor-host' });
@@ -123,6 +126,7 @@ export class App {
     if (!items.length) app.firstVisit();
     app.restore();
     await app.loadEditor();
+    await app.links.receive();
     // Versions, rows and folders of projects that are gone for good only take space.
     await db?.cleanUp().catch(console.error);
     await app.transfer.load().catch(console.error);
@@ -156,6 +160,17 @@ export class App {
       openFile: (id) => this.open(id),
     });
 
+    this.links = new Links({
+      workspace,
+      sources: (file) => this.sources(file),
+      needs: (files, file) => this.language.needs(files, file),
+      firstFile: (project) => (this.view.active && workspace.projectOf(this.view.active)?.id === project ? this.view.active : Transfer.firstFile(workspace, project)),
+      hasRows: (project) => this.rows.isChanged(project),
+      download: (project) => void this.transfer.download(project),
+      open: (file) => (this.open(file), this.editor?.focus()),
+      remove: (project) => this.remove(project),
+    });
+
     this.explorer = new Explorer({
       workspace,
       expanded: this.expanded,
@@ -179,6 +194,7 @@ export class App {
       copy: (id) => this.copy(id),
       folder: (project) => this.transfer.folder(project),
       connect: (project) => void this.transfer.connect(project),
+      share: (item) => void (isFile(item) ? this.links.shareFile(item.id) : this.links.shareProject(item.id)),
       projectMenu: (project) => this.transfer.menu(project),
       openFolder: () => void this.transfer.openFolder(),
       upload: () => this.transfer.upload(),
@@ -302,7 +318,7 @@ export class App {
       ),
       this.explorer.element,
       splitter({ label: 'Width of the file list', direction: 'vertical', get: () => view.sidebar, set: setSidebar, sign: 1 }),
-      h('main', {}, h('div', { class: 'editor-top' }, this.tabBar, this.bar), h('div', { class: 'stage' }, this.task.element, this.editorHost), splitter({ label: 'Height of the results', direction: 'horizontal', get: () => view.panel, set: setPanel, sign: -1 }), this.panel.element),
+      h('main', {}, h('div', { class: 'editor-top' }, this.tabBar, this.shareButton, this.bar), h('div', { class: 'stage' }, this.task.element, this.editorHost), splitter({ label: 'Height of the results', direction: 'horizontal', get: () => view.panel, set: setPanel, sign: -1 }), this.panel.element),
       h('footer', {}, this.statusText, this.cursorText, this.savedText),
       h('div', { class: 'shade', onclick: () => root.classList.remove('files-open') }),
     );
@@ -549,6 +565,7 @@ export class App {
     if (!this.runner.running) this.runButton.disabled = !item;
     this.stepButton.disabled = !this.canStep;
     this.buildButton.disabled = !item;
+    this.shareButton.hidden = !item;
   }
 
   private closeTab(id: string): void {
@@ -1065,6 +1082,8 @@ export class App {
       { label: 'Open a folder of this computer', icon: 'drive', keys: `${ctrl}O`, run: () => void this.transfer.openFolder() },
       { label: 'Upload a .zip file', icon: 'upload', run: () => this.transfer.upload() },
       ...(project ? this.transfer.menu(project.id).map(({ label, icon: sign, run }): PaletteItem => ({ label, icon: sign, run })) : []),
+      ...(this.activeItem ? [{ label: 'Copy a link to the open file', icon: 'link', run: () => void this.links.shareFile(this.view.active!) } as const] : []),
+      ...(project ? [{ label: `Copy a link to the project ${project.name}`, icon: 'link', run: () => void this.links.shareProject(project.id) } as const] : []),
       { label: 'Save now', icon: 'check', keys: `${ctrl}S`, run: () => void this.saveNow() },
       ...views.map(([view, name]): PaletteItem => ({ label: `Show ${name}`, icon: 'table', run: () => this.panel.show(view) })),
       ...THEMES.filter(({ theme }) => theme !== this.theme).map(({ theme, name, sign }): PaletteItem => ({ label: `Use the ${name.toLowerCase()} theme`, icon: sign, run: () => this.useTheme(theme) })),

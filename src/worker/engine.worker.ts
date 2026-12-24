@@ -2,7 +2,7 @@
 // while somebody types, the other one runs programs and can be thrown away.
 
 import { suggest } from '../engine/complete.ts';
-import { checkScript, compile as compileFresh, linesToStop, start, startScript, suggestInScript, viewTable, type Breakpoint, type Compilation, type Go, type Shown, type Stop, type StoredData } from '../engine/engine.ts';
+import { checkScript, compile as compileFresh, linesToStop, neededFiles, start, startScript, suggestInScript, viewTable, type Breakpoint, type Compilation, type Go, type Shown, type Stop, type StoredData } from '../engine/engine.ts';
 import { format } from '../engine/format.ts';
 import { Scene } from '../engine/insight.ts';
 import type { Answer, Question } from '../engine/library/dialogs.ts';
@@ -64,6 +64,8 @@ scope.onmessage = ({ data }) => {
       const result = offset === undefined ? { ok: true as const, old: '', uses: usesOfType(files, file), isClass: true } : rename(files, file, offset, to);
       return scope.postMessage({ t: 'renamed', id: data.id, result });
     }
+    case 'needs':
+      return scope.postMessage({ t: 'needs', id: data.id, needs: neededFiles(compile(data.files), data.file) });
     case 'format':
       return scope.postMessage({ t: 'formatted', id: data.id, text: format(data.text) });
     case 'view':

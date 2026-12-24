@@ -47,6 +47,8 @@ export type Request =
   | { t: 'look'; id: number; files: SourceFile[]; file: string; offset: number; what: 'hint' | 'call' | 'same' }
   /** The changes for a new name. Without an offset: the uses of the class, table or enum of this file. */
   | { t: 'rename'; id: number; files: SourceFile[]; file: string; offset?: number; to: string }
+  /** Which files a file needs. */
+  | { t: 'needs'; id: number; files: SourceFile[]; file: string }
   | { t: 'format'; id: number; text: string }
   | { t: 'view'; id: number; files: SourceFile[]; table: string; data: StoredData }
   /** The lines of a file at which a program can pause. */
@@ -71,6 +73,7 @@ export type Reply =
   | { t: 'formatted'; id: number; text?: string }
   | { t: 'view'; id: number; view?: TableView }
   | { t: 'log'; id: number; update: LogUpdate }
+  | { t: 'needs'; id: number; needs: string[] }
   | { t: 'judged'; id: number; verdict: Verdict }
   | { t: 'lines'; id: number; lines?: number[] }
   | { t: 'paused'; id: number; stop: Stop }

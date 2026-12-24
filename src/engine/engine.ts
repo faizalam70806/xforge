@@ -156,10 +156,13 @@ export type StartResult =
 
 export type StartPoint = { cls: string; method: string } | undefined;
 
+/** The file and all others that it needs, as somebody wrote them. */
+export const neededFiles = ({ symbols }: Compilation, file: string): string[] => withDependencies(symbols, file).filter((u) => isOwnFile(u.id)).map((u) => u.id);
+
 /** Prepares a file to run: main(Args _args) of a class, or loose statements. */
 export function start(compilation: Compilation, file: string, host: Host, entry?: StartPoint, options?: StartOptions): StartResult {
   const started = prepare(compilation, file, host, entry, options);
-  if (started.ok) started.execution.files = withDependencies(compilation.symbols, file).filter((u) => isOwnFile(u.id)).map((u) => u.id);
+  if (started.ok) started.execution.files = neededFiles(compilation, file);
   return started;
 }
 

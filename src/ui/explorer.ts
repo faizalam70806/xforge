@@ -21,6 +21,8 @@ export interface ExplorerHost {
   /** The folder on the computer that holds a project. */
   folder(project: string): { name: string; status: 'connected' | 'waiting' | 'lost' } | undefined;
   connect(project: string): void;
+  /** Makes a link to a file or a project. */
+  share(item: Item): void;
   /** What somebody can do with a whole project. */
   projectMenu(project: string): MenuEntry[];
   openFolder(): void;
@@ -336,6 +338,7 @@ export class Explorer {
       return [
         ...(isFile(item) ? [{ label: 'Open', run: () => this.host.open(item.id) }] : []),
         ...(item.copyAs !== undefined ? [{ label: 'Copy to my files', run: () => this.host.copy(item.id) }] : []),
+        ...(isFile(item) && item.copyAs !== undefined ? [{ label: 'Copy a link', run: () => this.host.share(item) }] : []),
       ];
     }
     const movable = item.kind !== 'project' && workspace.projects.flatMap((p) => workspace.tree(p.id)).some((i) => workspace.canMove(item.id, i.id));
@@ -343,6 +346,7 @@ export class Explorer {
       ...(isFile(item) ? [{ label: 'Open', run: () => this.host.open(item.id) }] : this.newMenu(item.id)),
       { label: 'Rename', keys: 'F2', run: () => this.startRename(item.id) },
       ...(item.kind === 'project' ? [] : [{ label: 'Move to…', disabled: !movable, run: () => void this.askMove(item) }]),
+      ...(item.kind === 'folder' ? [] : [{ label: 'Copy a link', run: () => this.host.share(item) }]),
       ...(item.kind === 'project' ? this.host.projectMenu(item.id) : []),
       { label: item.kind === 'project' && this.host.folder(item.id) ? 'Take off the list' : 'Delete', keys: 'Del', run: () => this.host.remove(item.id) },
     ];

@@ -844,7 +844,18 @@ main {
 }
 
 .editor-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   min-width: 0;
+}
+
+.editor-top .editor-bar {
+  grid-column: 1 / -1;
+}
+
+.share {
+  margin-right: 4px;
 }
 
 .tabs {
@@ -2329,6 +2340,19 @@ footer {
 
 .dialog option:checked {
   background: linear-gradient(var(--chosen), var(--chosen));
+}
+
+.dialog textarea {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  resize: none;
+  background: var(--well);
+  color: var(--ink);
+  font: 13px/1.5 var(--code);
+  overflow-wrap: anywhere;
 }
 
 .dialog-buttons {
