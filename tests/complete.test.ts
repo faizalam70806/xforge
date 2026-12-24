@@ -24,4 +24,5 @@ test('functions, classes and keywords are suggested', () => {
 
 test('after :: come the methods of the class', () => {
   assert.deepEqual(at('Car::|', { Car: 'class Car { static void go() { } static int size() { return 1; } }' }), ['go', 'size']);
+  assert.deepEqual(at('Car::|', { Car: 'class Car { static void go() { } private static void hidden() { } }' }), ['go']);
 });

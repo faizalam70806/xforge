@@ -27,7 +27,9 @@ export function suggest(compilation: Compilation, file: string, text: string, of
   if (member) {
     const cls = symbols.classes.get(member[1].toLowerCase());
     if (!cls) return [];
-    return [...cls.methods.values()].map((m) => ({ label: m.name, kind: 'method', detail: methodSignature(m) }));
+    // Only the class itself sees its private methods, and one file holds one class.
+    const visible = [...cls.methods.values()].filter((m) => cls.file === file || !m.modifiers.some((w) => w === 'private' || w === 'protected'));
+    return visible.map((m) => ({ label: m.name, kind: 'method', detail: methodSignature(m) }));
   }
   if (/\.\s*\w*$/.test(before) || /(^|[^\w])\d\w*$/.test(before)) return [];
 
