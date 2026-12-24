@@ -1,12 +1,12 @@
 // Finds out which classes belong together and checks the rules between them.
 
 import type { Expr, MethodDecl, Stmt } from './ast.ts';
-import { memberIndex, SYSTEM_CLASSES } from './builtins.ts';
+import { BUILTINS, builtinSignature, memberIndex, SYSTEM_CLASSES } from './builtins.ts';
 import { sameParameters, type FileUnit, type ProjectSymbols } from './checker.ts';
 import {
-  ancestors, attributeFlag, EXTENDABLE, findAttribute, findMethod, nameArgument, originalMethod, systemAttribute, type ClassSymbol, type Found,
+  ancestors, attributeFlag, EXTENDABLE, findAttribute, findMethod, nameArgument, originalMethod, systemAttribute, systemMember, type ClassSymbol, type Found,
 } from './classes.ts';
-import { sameType, typeName } from './types.ts';
+import { sameType, typeName, type Type } from './types.ts';
 
 interface Entry {
   cls: ClassSymbol;
@@ -26,7 +26,13 @@ export function linkClasses(symbols: ProjectSymbols): void {
     const { decl } = cls;
     const { bag } = unit;
     const { base, interfaces } = decl;
-    if (base) {
+    const common = symbols.classes.get('common');
+    if (cls.table) {
+      if (cls === common) cls.system = 'Common';
+      else cls.base = common;
+    } else if (base && symbols.classes.get(base.name.toLowerCase())?.table) {
+      bag.add('name', `${base.name} is a table, so a class cannot extend it. Make a table file for a new table.`, base.start, base.end);
+    } else if (base) {
       const found = symbols.classes.get(base.name.toLowerCase());
       const system = SYSTEM_CLASSES.get(base.name.toLowerCase());
       const report = (message: string): void => bag.add('name', message, base.start, base.end);
@@ -92,13 +98,19 @@ function extension(symbols: ProjectSymbols, cls: ClassSymbol, { bag, uses }: Fil
   const target = nameArgument(attribute.args[0]);
   const at = attribute.args[0] ?? attribute;
   if (!target) return bag.add('syntax', 'ExtensionOf needs the name of a class, such as ExtensionOf(classStr(Shop)).', at.start, at.end);
-  if (target.by !== 'classstr') return bag.unsupported(`ExtensionOf(${target.by}(...))`, at.start, at.end);
+  if (target.by !== 'classstr' && target.by !== 'tablestr') return bag.unsupported(`ExtensionOf(${target.by}(...))`, at.start, at.end);
   if (!decl.modifiers.includes('final')) bag.add('name', 'A class with ExtensionOf must be final.', decl.nameStart, decl.nameEnd);
   if (!/_Extension$/i.test(decl.name)) bag.add('name', 'The name of a class with ExtensionOf must end with _Extension.', decl.nameStart, decl.nameEnd);
   if (decl.base) bag.add('name', 'A class with ExtensionOf cannot extend another class.', decl.base.start, decl.base.end);
   const found = symbols.classes.get(target.name.toLowerCase());
+  const kind = target.by === 'tablestr' ? 'table' : 'class';
+  if (found && Boolean(found.table) !== (kind === 'table')) {
+    return bag.add('name', `${found.name} is a ${found.table ? 'table. Use tableStr' : 'class. Use classStr'}(${found.name}).`, at.start, at.end);
+  }
   if (found) {
     uses.add(found.file);
+    if (found.name === 'Common') return bag.unsupported('an extension of Common', at.start, at.end);
+    if (found.table && decl.fields.length) return bag.unsupported('variables in an extension of a table', decl.fields[0].start, decl.fields[0].end);
     if (found === cls || found.decl.attributes.some((a) => systemAttribute(a.name) === 'ExtensionOf')) {
       return bag.add('name', `${found.name} is an extension itself.`, at.start, at.end);
     }
@@ -108,7 +120,7 @@ function extension(symbols: ProjectSymbols, cls: ClassSymbol, { bag, uses }: Fil
     return;
   }
   const system = SYSTEM_CLASSES.get(target.name.toLowerCase());
-  if (!system) return bag.add('unknown', missing(`class ${target.name}`), at.start, at.end);
+  if (!system || kind === 'table') return bag.add('unknown', missing(`${kind} ${target.name}`), at.start, at.end);
   if (decl.fields.length) return bag.unsupported(`variables in an extension of ${system}`, decl.fields[0].start, decl.fields[0].end);
   cls.systemTarget = system;
   const key = system.toLowerCase();
@@ -170,7 +182,7 @@ function differences(method: MethodDecl, other: Found): string | undefined {
 function override(cls: ClassSymbol, method: MethodDecl, { bag }: FileUnit): void {
   const report = (message: string): void => bag.add('name', message, method.nameStart, method.nameEnd);
   const other = cls.base && originalMethod(cls.base, method.name);
-  if (!other) return;
+  if (!other) return likeSystem(cls.system, method, report);
   const { method: above, owner } = other;
   if (above.modifiers.includes('private')) return bag.unsupported(`a method with the name of a private method of ${owner.name}`, method.nameStart, method.nameEnd);
   // Each class has its own static methods.
@@ -179,6 +191,21 @@ function override(cls: ClassSymbol, method: MethodDecl, { bag }: FileUnit): void
   const problem = differences(method, other);
   if (problem) return report(problem);
   if (level(method) < level(above)) report(`${method.name} must be ${LEVEL[level(above)]}, as in ${owner.name}.`);
+}
+
+/** A method such as insert replaces the one of the system only with the same parameters. */
+function likeSystem(system: string, method: MethodDecl, report: (message: string) => void): void {
+  const index = system === 'Object' ? undefined : systemMember(system, method.name);
+  if (index === undefined || !BUILTINS[index].instance) return;
+  const { params, returns, name } = BUILTINS[index];
+  const info = method.info!;
+  const title = `${system}.${name}`;
+  const same = (a: Type | undefined, b: Type): boolean => a === undefined || sameType(a, b) || b.k === 'error';
+  if (!info.self) return report(`${title} is not static, so this method must be the same.`);
+  if (info.params.length !== params.length || !params.every((p, i) => same(p.type, info.params[i]))) {
+    return report(`${method.name} needs the same parameters as ${title}: ${builtinSignature(BUILTINS[index])}.`);
+  }
+  if (typeof returns !== 'function' && !same(returns, info.returns)) report(`${method.name} must return the same type as ${title}: ${typeName(returns)}.`);
 }
 
 /** Every method of an interface and every abstract method needs code. */
@@ -205,6 +232,10 @@ function complete(cls: ClassSymbol, { bag }: FileUnit): void {
 function wrapper(cls: ClassSymbol, method: MethodDecl, { bag }: FileUnit): void {
   const report = (message: string): void => bag.add('name', message, method.nameStart, method.nameEnd);
   const other = originalMethod(cls.target!, method.name);
+  if ((!other || other.owner.target) && cls.target!.table && systemMember('Common', method.name) !== undefined) {
+    likeSystem('Common', method, report);
+    return callsNext(method, bag);
+  }
   if (!other || other.owner.target) {
     const twin = other && other.owner !== cls && other.method.info!.self === method.info!.self;
     if (twin && level(method) > 0) bag.unsupported(`the same new method in two extensions of ${cls.target!.name}`, method.nameStart, method.nameEnd);

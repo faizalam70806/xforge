@@ -1,0 +1,45 @@
+// Tables outside of the practice tables that some snippets use. Each one has only the fields of the snippets, with made-up rows.
+
+import { practiceData } from '../../src/engine/practice/rows.ts';
+import type { StoredData } from '../../src/engine/data/store.ts';
+import type { SourceFile } from '../../src/engine/source.ts';
+import { DATAAREAID, SYSTEM_FIELDS, writeTableFile, type TableDesign, type TableKind } from '../../src/engine/tables.ts';
+import { typeKey } from '../../src/engine/types.ts';
+
+const table = (name: string, fields: [string, string][], type: TableKind = 'Regular', code = ''): SourceFile => {
+  const design: TableDesign = {
+    label: '', type, company: true, created: true, modified: false, indexes: [],
+    fields: fields.map(([field, of]) => ({ name: field, type: of, label: '', mandatory: false })),
+  };
+  return { id: name, name, kind: 'table', text: writeTableFile(code, design) };
+};
+
+const TABLES: SourceFile[] = [
+  table('TmpRecIdFilter', [['RefRecId', 'int64']], 'TempDB'),
+  table('CustTrans', [['AccountNum', 'CustAccount'], ['TransDate', 'TransDate']]),
+  table('SysLastValue', [['Value', 'container']]),
+  table('CustParameters', [['Key', 'int']], 'Regular', 'public class CustParameters extends common\n{\n  public static CustParameters find()\n  {\n    CustParameters p;\n    select firstonly p;\n    return p;\n  }\n}\n'),
+];
+
+export const tablesFor = (source: string): SourceFile[] => TABLES.filter((t) => new RegExp(`\\b${t.name}\\b`, 'i').test(source));
+
+/** The snippets ran in the company USMF. One of them changes to USRT. */
+export function rowsFor(files: SourceFile[]): StoredData {
+  const data = practiceData(['usmf', 'usrt']);
+  // pM43 counts the rows of PaymTerm: the real company had ten of them.
+  const terms = data.tables.paymterm;
+  const [first] = terms.rows;
+  while (terms.rows.filter((row) => row[DATAAREAID] === 'usmf').length < 10) {
+    terms.rows.push([data.nextRecId++, ...first.slice(1, SYSTEM_FIELDS.length), `T${terms.rows.length}`, ...first.slice(SYSTEM_FIELDS.length + 1)]);
+  }
+  if (files.some((f) => f.name === 'CustTrans')) {
+    const stamp = 3_900_000_000;
+    data.tables.custtrans = {
+      fields: [...SYSTEM_FIELDS.map((f) => f.name), 'AccountNum', 'TransDate'],
+      types: [...SYSTEM_FIELDS.map((f) => typeKey(f.type)), 'str:20', 'date'],
+      // Days before and after 1 January 2015.
+      rows: [41_000, 41_999, 42_003, 45_000].map((day) => [data.nextRecId++, 0, 'usmf', 1, stamp, 'Admin', 0, '', 'C0001', day]),
+    };
+  }
+  return data;
+}

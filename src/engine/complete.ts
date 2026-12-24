@@ -5,6 +5,7 @@ import { BUILTINS, builtinSignature, SYSTEM_CLASSES, SYSTEM_OBJECTS, type Builti
 import type { ProjectSymbols } from './checker.ts';
 import { findField, type ClassSymbol } from './classes.ts';
 import type { Compilation } from './engine.ts';
+import { isOff, type TableInfo } from './tables.ts';
 import { EXTENDED, typeName, type Type } from './types.ts';
 import { SUPPORTED_KEYWORDS } from './words.ts';
 
@@ -33,16 +34,19 @@ function members(cls: ClassSymbol, isStatic: boolean, inside: boolean): Suggesti
   const start = cls.target ?? cls;
   for (let c: ClassSymbol | undefined = start; c; c = isStatic ? undefined : c.base) {
     for (const part of new Set([...(c === start ? [cls] : []), c, ...c.extensions])) {
-      for (const s of ownMembers(part, isStatic, inside)) if (!found.has(s.label.toLowerCase())) found.set(s.label.toLowerCase(), s);
+      for (const s of ownMembers(part, isStatic, inside, start.table)) if (!found.has(s.label.toLowerCase())) found.set(s.label.toLowerCase(), s);
     }
   }
-  const system = isStatic ? [] : BUILTINS.filter((b) => b.instance && b.cls === start.system).map(ofBuiltin);
+  const system = isStatic ? [] : BUILTINS.filter((b) => b.instance && b.cls === (start.table ? 'Common' : start.system)).map(ofBuiltin);
   return [...found.values(), ...system.filter((s) => !found.has(s.label.toLowerCase()))];
 }
 
-function ownMembers(cls: ClassSymbol, isStatic: boolean, inside: boolean): Suggestion[] {
+function ownMembers(cls: ClassSymbol, isStatic: boolean, inside: boolean, table?: TableInfo): Suggestion[] {
   const isPrivate = (modifiers: string[]): boolean => modifiers.some((w) => w === 'private' || w === 'protected');
-  const fields = [...cls.fields.entries()].filter(([key]) => !key.includes(' ')).map(([, f]) => f).filter((f) => f.isStatic === isStatic && (inside || f.decl.modifiers.includes('public')));
+  const fields = [...cls.fields.entries()]
+    .filter(([key]) => !key.includes(' '))
+    .map(([, f]) => f)
+    .filter((f) => f.isStatic === isStatic && (inside || f.decl.modifiers.includes('public')) && !(table && isOff(table, f.index)));
   const methods = [...cls.methods.values()].filter(
     (m) => m.modifiers.includes('static') === isStatic && m.name.toLowerCase() !== 'new' && (inside || !isPrivate(m.modifiers)),
   );
@@ -67,7 +71,7 @@ function afterColons(symbols: ProjectSymbols, name: string, file: string): Sugge
 
 /** What comes after object. */
 function afterPoint(symbols: ProjectSymbols, type: Type | undefined, file: string): Suggestion[] {
-  if (type?.k !== 'class') return [];
+  if (type?.k !== 'class' && type?.k !== 'record') return [];
   const cls = symbols.classes.get(type.name.toLowerCase());
   if (cls) return members(cls, false, cls.file === file);
   return BUILTINS.filter((b) => b.instance && b.cls === type.name).map(ofBuiltin);
@@ -109,7 +113,7 @@ export function suggest(compilation: Compilation, file: string, text: string, of
     ...[...locals.values()].map(({ type: _, ...local }) => local),
     ...(own ? [...members(own, false, true), ...members(own, true, true)].filter((m) => m.kind === 'field' && !locals.has(m.label.toLowerCase())) : []),
     ...BUILTINS.filter((b) => !b.cls).map(ofBuiltin),
-    ...[...symbols.classes.values()].map((c): Suggestion => ({ label: c.name, kind: 'class', detail: 'class' })),
+    ...[...symbols.classes.values()].map((c): Suggestion => ({ label: c.name, kind: 'class', detail: c.table ? 'table' : 'class', help: c.table?.label || undefined })),
     ...[...SYSTEM_CLASSES.values()].map((label): Suggestion => ({ label, kind: 'class', detail: 'class of the system' })),
     ...[...symbols.enums.values()].map((e): Suggestion => ({ label: e.name, kind: 'enum', detail: e.file ? 'enum' : 'enum of the system' })),
     ...EXTENDED.map((t): Suggestion => ({ label: t.name, kind: 'class', detail: typeName(t.type) })),

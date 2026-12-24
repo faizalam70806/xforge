@@ -1,8 +1,13 @@
-// The numbers of classes and enums. In a real environment each installation has its own ones, so only
+// The numbers of classes, tables, enums and extended data types. In a real environment each installation has its own ones, so only
 // their differences mean something. They start high, so that nobody mistakes one for a count.
 
 export const FIRST_CLASS = 50_000;
 export const FIRST_ENUM = 80_000;
+export const FIRST_EXTENDED = 70_000;
+export const FIRST_TABLE = 90_000;
+
+/** Conformance pI26. */
+const TABLES: Record<string, number> = { custtable: 10_347, common: 0 };
 
 const NAMES: string[] = [];
 
@@ -21,4 +26,8 @@ export function systemClassOf(id: number): string | undefined {
 
 export function enumId(name: string, enums: Map<string, unknown>): number {
   return FIRST_ENUM + [...enums.keys()].indexOf(name.toLowerCase());
+}
+
+export function tableId(name: string, index: number): number {
+  return TABLES[name.toLowerCase()] ?? FIRST_TABLE + index;
 }

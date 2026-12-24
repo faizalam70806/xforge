@@ -2,14 +2,22 @@
 
 import type { FunctionCode, Program } from './bytecode.ts';
 import { checkProject, type FieldSymbol, type FileUnit, type ProjectSymbols } from './checker.ts';
-import { ancestors, dispatchTable, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
+import { ancestors, dispatchTable, findField, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
 import { arrayStart, calculation, constantValue, defaultValue, generate, starter, staticsOf, testStarter } from './codegen.ts';
+import { showTable, type TableView } from './data/show.ts';
+import { storeTable, type StoredData } from './data/store.ts';
 import { parseEnum } from './enums.ts';
+import { tableId } from './ids.ts';
 import type { Answer, Question } from './library/dialogs.ts';
 import { parseFile } from './parser.ts';
+import { CACHED, PRACTICE_TABLES } from './practice/tables.ts';
 import { formatValue, type Host, type Value } from './runtime.ts';
 import { DiagnosticBag, positionAt, type Diagnostic, type SourceFile } from './source.ts';
+import { fieldId, parseTable, SYSTEM_FIELDS, TABLEID, type TableCode, type TableInfo } from './tables.ts';
+import { isExtended, typeKey } from './types.ts';
 import { answer, runSlice, startState, type StartOptions, type VmState } from './vm.ts';
+
+export type { StartOptions, StoredData, TableView };
 
 export interface Compilation {
   symbols: ProjectSymbols;
@@ -18,14 +26,17 @@ export interface Compilation {
 
 /** Reads and checks all files of a project together. */
 export function compile(files: SourceFile[]): Compilation {
-  const units: FileUnit[] = files.map((file) => {
+  const units: FileUnit[] = [...files, ...PRACTICE_TABLES].map((file): FileUnit => {
     const bag = new DiagnosticBag(file);
     const isEnum = file.kind === 'enum';
+    const table = file.kind === 'table' ? parseTable(file, bag) : undefined;
+    const practice = PRACTICE_TABLES.includes(file);
     return {
       id: file.id,
       name: file.name,
       ast: isEnum ? { classes: [], macros: [] } : parseFile(file.text, bag),
       enum: isEnum ? parseEnum(file, bag) : undefined,
+      table: table && (practice ? { ...table, practice, cached: CACHED.has(file.name) } : table),
       bag,
       locals: [],
       uses: new Set(),
@@ -49,6 +60,13 @@ function withDependencies({ units }: ProjectSymbols, file: string): FileUnit[] {
   return [...found.values()];
 }
 
+/** The rows of a table for the Data panel, or nothing while the table has mistakes. */
+export function viewTable({ symbols }: Compilation, name: string, stored: StoredData, limit: number): TableView | undefined {
+  const cls = symbols.classes.get(name.toLowerCase());
+  const unit = cls?.table && symbols.units.find((u) => u.id === cls.file);
+  return unit && !unit.bag.items.length ? showTable(link(symbols, new Set()), name, stored, limit) : undefined;
+}
+
 export type StartResult =
   | { ok: true; execution: Execution }
   /** The code has errors, in this file or in one that it uses. */
@@ -60,6 +78,12 @@ export type StartPoint = { cls: string; method: string } | undefined;
 
 /** Prepares a file to run: main(Args _args) of a class, or loose statements. */
 export function start(compilation: Compilation, file: string, host: Host, entry?: StartPoint, options?: StartOptions): StartResult {
+  const started = prepare(compilation, file, host, entry, options);
+  if (started.ok) started.execution.files = withDependencies(compilation.symbols, file).filter((u) => !PRACTICE_TABLES.some((p) => p.id === u.id)).map((u) => u.id);
+  return started;
+}
+
+function prepare(compilation: Compilation, file: string, host: Host, entry?: StartPoint, options?: StartOptions): StartResult {
   const { symbols } = compilation;
   const used = withDependencies(symbols, file);
   const diagnostics = used.flatMap((unit) => unit.bag.items);
@@ -68,6 +92,7 @@ export function start(compilation: Compilation, file: string, host: Host, entry?
   const unit = used[0];
   if (!unit) return { ok: false, reason: 'This file does not exist any more.' };
   if (unit.enum) return { ok: false, reason: 'An enum cannot run. Open a class to start it.' };
+  if (unit.table && !entry) return { ok: false, reason: 'A table cannot run. Open a class to start it.' };
   const candidates = unit.ast.classes.map((c) => symbols.classes.get(c.name.toLowerCase())!);
   const tested = candidates.find((c) => isTestClass(c) && !c.methods.has('main'));
   let index = unit.ast.loose?.info!.index;
@@ -121,15 +146,17 @@ function link(symbols: ProjectSymbols, used: Set<FileUnit>): Program {
   const files = new Set([...used].map((u) => u.id));
   const classes = [...symbols.classes.values()].map((cls) => {
     const usable = files.has(cls.file);
-    const fields = usable ? objectFields(cls) : [];
+    const fields = usable || cls.table ? objectFields(cls) : [];
     return {
       name: cls.name,
-      fields: fields.map((f) => startValue(f)),
+      // Each record knows its table.
+      fields: fields.map((f, i) => (cls.table && i === TABLEID ? tableId(cls.name, cls.index) : startValue(f))),
       arrays: fields.flatMap((f) => arrayStart(f.decl.variable, f.index) ?? []),
       methods: usable ? dispatchTable(cls) : {},
       statics: Object.fromEntries([...cls.methods].flatMap(([name, m]) => (m.info!.self || m.modifiers.some((w) => w === 'private' || w === 'protected') ? [] : [[name, m.info!.index]]))),
       kinds: ancestors(cls).map((c) => c.name.toLowerCase()),
       system: cls.system,
+      table: cls.table && tableCode(cls, cls.table),
     };
   });
   return {
@@ -138,6 +165,19 @@ function link(symbols: ProjectSymbols, used: Set<FileUnit>): Program {
     enums: Object.fromEntries(symbols.enums),
     statics: symbols.statics.map((f) => startValue(f)),
     staticArrays: symbols.statics.flatMap((f) => arrayStart(f.decl.variable, f.index) ?? []),
+  };
+}
+
+function tableCode(cls: ClassSymbol, table: TableInfo): TableCode {
+  const { type, company, created, modified, label } = table;
+  const own = objectFields(cls).slice(SYSTEM_FIELDS.length);
+  return {
+    id: tableId(cls.name, cls.index), name: cls.name, label: label || cls.name, type, company, created, modified,
+    fields: own.map((f, i) => {
+      const design = table.fields[i];
+      return { name: f.name, label: design.label || f.name, type: typeKey(f.type), mandatory: design.mandatory, id: fieldId(f.index), isExtended: isExtended(design.type) };
+    }),
+    indexes: table.indexes.map((x) => ({ name: x.name, fields: x.fields.map((name) => findField(cls, name)!.index), unique: x.unique })),
   };
 }
 
@@ -189,7 +229,7 @@ function fillStartValues(program: Program, symbols: ProjectSymbols, used: Set<Fi
 }
 
 const EMPTY: FunctionCode = {
-  name: '', file: '', code: new Int32Array(), constants: [], initial: [], variables: [], params: 0, types: [], returns: 'void', tries: [], positions: new Int32Array(),
+  name: '', file: '', code: new Int32Array(), constants: [], initial: [], variables: [], params: 0, types: [], returns: 'void', tries: [], searches: [], positions: new Int32Array(),
 };
 
 export interface RunFailure {
@@ -202,6 +242,8 @@ export interface RunFailure {
 
 export class Execution {
   state: VmState;
+  /** The files that the program consists of, without the practice tables. */
+  files: string[] = [];
   private readonly symbols: ProjectSymbols;
   private readonly program: Program;
   private readonly host: Host;
@@ -264,6 +306,22 @@ export class Execution {
 
   answer(given: Answer): void {
     answer(this.state, given);
+  }
+
+  /**
+   * The tables that the program changed so far, for the database of the project. What an open transaction did is not in them.
+   * Test methods work on a copy of the data, so nothing of them stays.
+   */
+  get changes(): StoredData | undefined {
+    const { data } = this.state;
+    const keys = Object.keys(data.changed);
+    if (this.tests || !keys.length) return undefined;
+    return { nextRecId: data.nextRecId, tables: Object.fromEntries(keys.map((key) => [key, storeTable(this.program, data, key)])) };
+  }
+
+  /** Did the program end without an error, or did all of its tests pass? */
+  get isClean(): boolean {
+    return this.tests ? this.tests.passed === this.tests.names.length : this.state.status === 'done';
   }
 
   get result(): Value {

@@ -8,10 +8,12 @@ import {
 } from './classes.ts';
 import { linkClasses, checkMembers } from './hierarchy.ts';
 import { findElement, SYSTEM_ENUMS, type EnumInfo } from './enums.ts';
-import { classId, enumId } from './ids.ts';
-import type { DiagnosticBag } from './source.ts';
+import { classId, enumId, FIRST_EXTENDED, tableId } from './ids.ts';
+import { QueryChecker } from './select.ts';
+import type { DiagnosticBag, DiagnosticCode } from './source.ts';
+import { endOfLine, fieldDecl, fieldId, isOff, SYSTEM_FIELDS, tableDecl, type TableInfo } from './tables.ts';
 import {
-  ANYTYPE, aType, BOOLEAN, CONTAINER, DATE, ERROR, EXTENDED, EXTENDED_TYPES, GUID, INT, INT64, isNumber, isWhole, NULL, REAL, sameType, STR,
+  ANYTYPE, aType, BOOLEAN, CONTAINER, DATE, ERROR, EXTENDED, EXTENDED_TYPES, GUID, INT, INT64, isMembered, isNumber, isWhole, NULL, REAL, sameType, STR,
   typeKey, typeName, UTCDATETIME, VOID, type Type,
 } from './types.ts';
 import { runtimeFunctionName } from './words.ts';
@@ -32,6 +34,8 @@ export interface FileUnit {
   ast: FileAst;
   /** Set for an enum file. */
   enum?: EnumInfo;
+  /** Set for a table file. */
+  table?: TableInfo;
   bag: DiagnosticBag;
   locals: LocalInfo[];
   /** Ids of the files whose classes and enums this file uses. */
@@ -70,7 +74,9 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
     staticInits: [],
     systemExtensions: new Map(),
   };
+  const practice = new Set(units.flatMap((u) => (u.table?.practice ? u.name.toLowerCase() : [])));
   const taken = (key: string, unit: FileUnit): string | undefined => {
+    if (practice.has(key) && !unit.table?.practice) return 'the practice tables';
     const file = symbols.classes.get(key)?.file ?? symbols.enums.get(key)?.file;
     if (file) return file === unit.id ? 'this file' : units.find((u) => u.id === file)!.name;
     if (symbols.enums.has(key) || SYSTEM_CLASSES.has(key)) return 'Dynamics 365';
@@ -86,11 +92,13 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
     }
   }
   for (const unit of units) {
+    const { table } = unit;
+    if (table) unit.ast.classes = [tableDecl(unit.bag.file, unit.ast.classes, unit.bag)];
     for (const decl of unit.ast.classes) {
       const key = decl.name.toLowerCase();
       const where = taken(key, unit);
       if (where) {
-        unit.bag.add('name', `The class ${decl.name} already exists in ${where}.`, decl.nameStart, decl.nameEnd);
+        unit.bag.add('name', `${table ? `The name ${decl.name}` : `The class ${decl.name}`} already exists in ${where}.`, decl.nameStart, decl.nameEnd);
         continue;
       }
       const methods = new Map<string, MethodDecl>();
@@ -103,7 +111,7 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
         }
       }
       symbols.classes.set(key, {
-        name: decl.name, file: unit.id, decl, index: symbols.classes.size, methods, fields: new Map(), system: 'Object', interfaces: [], extensions: [], size: 0, starters: [],
+        name: decl.name, file: unit.id, decl, index: symbols.classes.size, methods, fields: new Map(), system: 'Object', interfaces: [], extensions: [], size: 0, starters: [], table,
       });
     }
   }
@@ -195,17 +203,22 @@ function isLiteral(e: Expr): boolean {
 
 /** Inside of an extension, this is an object of the class that it extends. */
 export function thisType(cls: ClassSymbol): Type {
-  return { k: 'class', name: cls.target?.name ?? cls.systemTarget ?? cls.name };
+  const target = cls.target ?? cls;
+  return target.table ? recordType(target) : { k: 'class', name: cls.systemTarget ?? target.name };
 }
+
+const recordType = (cls: ClassSymbol): Type => ({ k: 'record', name: cls.name, cls: cls.index });
 
 export function sameParameters(a: MethodDecl, b: MethodDecl): boolean {
   const [x, y] = [a.info!.params, b.info!.params];
   return x.length === y.length && x.every((t, i) => sameType(t, y[i]) || t.k === 'error' || y[i].k === 'error');
 }
 
+type Member = Extract<Type, { k: 'class' | 'record' }>;
+
 export const delegateKey = (name: string): string => `delegate ${name.toLowerCase()}`;
 
-class FileChecker {
+export class FileChecker {
   private readonly unit: FileUnit;
   private readonly bag: DiagnosticBag;
   private readonly symbols: ProjectSymbols;
@@ -218,11 +231,61 @@ class FileChecker {
   private context = newContext();
   /** The constructors in which super() was found. */
   private readonly callsSuper = new Set<MethodDecl>();
+  private readonly queries = new QueryChecker(this);
 
   constructor(unit: FileUnit, symbols: ProjectSymbols) {
     this.unit = unit;
     this.bag = unit.bag;
     this.symbols = symbols;
+  }
+
+  // ---- what the checks of a select need
+
+  report(code: DiagnosticCode, message: string, at: { start: number; end: number }): void {
+    this.bag.add(code, message, at.start, at.end);
+  }
+
+  unsupported(feature: string, at: { start: number; end: number }): void {
+    this.bag.unsupported(feature, at.start, at.end);
+  }
+
+  /** The table with this name. */
+  tableOf(name: string): ClassSymbol | undefined {
+    const cls = this.classOf(name);
+    if (!cls?.table) return undefined;
+    this.use(cls);
+    return cls;
+  }
+
+  recordType(cls: ClassSymbol): Type {
+    return recordType(cls);
+  }
+
+  isVariable(name: string): boolean {
+    return this.find(name) !== undefined || this.ownField(name.toLowerCase()) !== undefined;
+  }
+
+  /** The table of a variable. */
+  recordOf(name: string): ClassSymbol | undefined {
+    const type = this.find(name)?.type ?? this.ownField(name.toLowerCase())?.type;
+    return type?.k === 'record' ? this.classOf(type.name) : undefined;
+  }
+
+  hiddenSlot(type: Type): number {
+    return this.slot('', type);
+  }
+
+  /** Does the enum have values whose number no source confirms? */
+  numbersUnknown(type: Type): boolean {
+    return type.k === 'enum' && (this.symbols.enums.get(type.name.toLowerCase())?.elements.some((e) => e.numberUnknown) ?? false);
+  }
+
+  /** A field of a table, or nothing after an error. */
+  tableField(cls: ClassSymbol, name: string, at: { start: number; end: number }): FieldSymbol | undefined {
+    const field = findField(cls, name);
+    if (field && (!isOff(cls.table!, field.index) || cls.name === 'Common')) return field;
+    this.report('name', field ? `The table ${cls.name} does not keep ${field.name}. Its table file can switch that on.` : `The table ${cls.name} has no field ${name}.`, at);
+    return undefined;
   }
 
   private symbolOf(decl: ClassDecl): ClassSymbol | undefined {
@@ -234,6 +297,7 @@ class FileChecker {
     for (const decl of this.unit.ast.classes) {
       const symbol = this.symbolOf(decl);
       if (symbol) this.fields(symbol);
+      if (symbol?.table) this.tableFields(symbol, symbol.table);
       for (const method of decl.methods) {
         this.signature(method, symbol, decl);
         if (method.isDelegate && symbol) this.delegate(symbol, method);
@@ -263,6 +327,29 @@ class FileChecker {
       if (isStatic) this.symbols.statics.push(field);
       cls.fields.set(variable.name.toLowerCase(), field);
     }
+  }
+
+  /** The fields of a table are what the variables are for a class. Common has those of the system. */
+  private tableFields(cls: ClassSymbol, table: TableInfo): void {
+    const add = (name: string, type: Type, start = 0, end = 0): void => {
+      const decl = fieldDecl(name, start, end);
+      decl.variable.type = type;
+      cls.fields.set(name.toLowerCase(), { name, owner: cls, decl, type, isStatic: false, isConst: false, index: -1 });
+    };
+    if (!cls.base) for (const { name, type } of SYSTEM_FIELDS) add(name, type);
+    table.fields.forEach((f, i) => {
+      const start = table.fieldAt[i];
+      const end = endOfLine(this.bag.file.text, start);
+      const [, name, length] = /^\s*(\w+)(?:\s+(\d+))?\s*$/.exec(f.type) ?? [];
+      if (!name || (length && (name.toLowerCase() !== 'str' || Number(length) < 1))) {
+        this.bag.add('type', `The field ${f.name} needs a type, such as int, real, str 20, date, NoYes or CustAccount.`, start, end);
+        return add(f.name, ERROR, start, end);
+      }
+      const type = this.resolve({ name, length: length ? Number(length) : undefined, start, end });
+      const fits = ['int', 'int64', 'real', 'str', 'date', 'utcdatetime', 'enum', 'guid', 'container', 'error'].includes(type.k);
+      if (!fits) this.bag.add('type', `A field cannot be ${aType(type)}.${type.k === 'boolean' ? ' Use the enum NoYes.' : ''}`, start, end);
+      add(f.name, fits ? type : ERROR, start, end);
+    });
   }
 
   private signature(method: MethodDecl, cls?: ClassSymbol, owner?: ClassDecl): void {
@@ -388,7 +475,6 @@ class FileChecker {
       this.bag.add('type', 'void is only for a method that returns nothing.', ref.start, ref.end);
       return ERROR;
     }
-    if (Object.hasOwn(EXTENDED_TYPES, word)) return EXTENDED_TYPES[word];
     const found = this.symbols.enums.get(word);
     if (found) {
       if (found.file) this.unit.uses.add(found.file);
@@ -397,8 +483,9 @@ class FileChecker {
     const cls = this.symbols.classes.get(word);
     if (cls) {
       this.unit.uses.add(cls.file);
-      return { k: 'class', name: cls.name };
+      return cls.table ? recordType(cls) : { k: 'class', name: cls.name };
     }
+    if (Object.hasOwn(EXTENDED_TYPES, word)) return EXTENDED_TYPES[word];
     const system = SYSTEM_CLASSES.get(word);
     if (system) return { k: 'class', name: system };
     this.unknown(`type ${ref.name}`, ref.start, ref.end);
@@ -501,9 +588,10 @@ class FileChecker {
         s.target = this.target(s.target);
         const type = s.target.type!;
         if (type.k === 'error') return;
-        if (type.k === 'real' || type.k === 'enum' || type.k === 'anytype') {
+        // Conformance pG75: ++ works on a real.
+        if (type.k === 'enum' || type.k === 'anytype') {
           this.bag.unsupported(`++ and -- on ${aType(type)}`, s.start, s.end);
-        } else if (!isWhole(type) && type.k !== 'date') {
+        } else if (!isNumber(type) && type.k !== 'date') {
           this.bag.add('type', `++ and -- need a number, but this is ${aType(type)}.`, s.start, s.end);
         }
         return;
@@ -570,6 +658,21 @@ class FileChecker {
         }
         return;
       }
+      case 'select':
+        this.queries.query(s.query);
+        return;
+      case 'whileSelect':
+        this.queries.query(s.query);
+        s.slot = this.slot('', NULL);
+        return this.loop(s.body);
+      case 'nextRecord':
+        s.buffer = this.value(s.buffer);
+        if (s.buffer.type!.k !== 'record' && s.buffer.type!.k !== 'error') this.bag.add('type', `next needs a variable of a table, but this is ${aType(s.buffer.type!)}.`, s.buffer.start, s.buffer.end);
+        return;
+      case 'change':
+        this.queries.change(s.change);
+        s.slot = this.slot('', NULL);
+        return;
       case 'tts':
         return;
       case 'company':
@@ -741,13 +844,16 @@ class FileChecker {
       if ((found.k === 'name' || found.k === 'static') && found.constant) {
         this.bag.add('name', `${name} is a const, so its value cannot change.`, start, end);
         found.type = ERROR;
+      } else if (found.k === 'field' && found.x.type?.k === 'record' && found.index < SYSTEM_FIELDS.length) {
+        this.bag.unsupported(`a value for the field ${name}, which the system fills`, start, end);
+        found.type = ERROR;
       } else if (found.k !== 'name' && found.k !== 'static' && found.k !== 'field') {
         this.bag.add('name', `${name} cannot get a value.`, start, end);
         found.type = ERROR;
       }
       return found;
     }
-    if (e.k === 'index') return this.expr(e);
+    if (e.k === 'index' || e.k === 'fieldById') return this.expr(e);
     this.bag.add('syntax', 'Only a variable can get a value.', e.start, e.end);
     e.type = ERROR;
     return e;
@@ -756,7 +862,7 @@ class FileChecker {
   // ---- values
 
   /** Checks an expression whose value is used. */
-  private value(e: Expr): Expr {
+  value(e: Expr): Expr {
     const checked = this.expr(e);
     if (checked.type!.k === 'void') {
       this.bag.add('type', 'This method returns nothing, so there is no value to use.', e.start, e.end);
@@ -774,7 +880,7 @@ class FileChecker {
    * Makes a value fit a variable, parameter or result of the given type.
    * "what" starts the message, up to the type: "The variable total is".
    */
-  private assignable(x: Expr, type: Type, what: string): Expr {
+  assignable(x: Expr, type: Type, what: string): Expr {
     const from = x.type!;
     if (from.k === 'error' || type.k === 'error') return x;
     const refuse = (): Expr => this.refuse(`${aType(from)} as the value of ${aType(type)}`, { ...x });
@@ -789,7 +895,9 @@ class FileChecker {
     if (type.k === 'anytype') return from.k === 'null' || (from.k === 'enum' && !from.name) ? refuse() : this.convert(x, type);
     if (from.k === 'anytype') return this.convert(x, type);
     if (from.k === 'null' && type.k === 'class') return x;
-    if (from.k === 'class' && type.k === 'class') return this.castTo(x, from.name, type.name, what);
+    // Conformance pN02 and pN07: null is an empty record.
+    if (from.k === 'null' && type.k === 'record') return { k: 'newRecord', type, start: x.start, end: x.end };
+    if (isMembered(from) && isMembered(type)) return this.castTo(x, from, type, what);
     if (from.k === 'enum' && type.k === 'enum') return from.name === '' || type.name === '' ? this.convert(x, type) : refuse();
     if (isNumber(from) && (isNumber(type) || type.k === 'boolean' || type.k === 'enum')) return this.convert(x, type);
     if (from.k === 'enum' && (isNumber(type) || type.k === 'boolean')) return this.convert(x, type);
@@ -800,7 +908,7 @@ class FileChecker {
       let hint = '';
       if (type.k === 'str') {
         const by: Partial<Record<Type['k'], string>> = { int: 'int2Str', int64: 'int642Str', enum: 'enum2Str', container: 'con2Str' };
-        hint = by[from.k] ? ` Use ${by[from.k]} or strFmt.` : from.k === 'class' || from.k === 'null' ? '' : ' Use strFmt.';
+        hint = by[from.k] ? ` Use ${by[from.k]} or strFmt.` : isMembered(from) || from.k === 'null' ? '' : ' Use strFmt.';
       }
       // The reference: there are no automatic conversions for these types.
       this.bag.add('type', `${what} ${aType(type)}, but this value is ${aType(from)}.${hint}`, x.start, x.end);
@@ -816,25 +924,25 @@ class FileChecker {
 
   /** Is each object of the class "name" also one of "other"? */
   private isKind(name: string, other: string): boolean {
-    if (other.toLowerCase() === 'object' || name.toLowerCase() === other.toLowerCase()) return true;
+    if ((other.toLowerCase() === 'object' && !this.classOf(name)?.table) || name.toLowerCase() === other.toLowerCase()) return true;
     const [cls, above] = [this.classOf(name), this.classOf(other)];
     if (!cls) return false;
     return above ? derivesFrom(cls, above) : cls.system.toLowerCase() === other.toLowerCase();
   }
 
-  private castTo(x: Expr, from: string, to: string, what: string): Expr {
+  private castTo(x: Expr, { name: from, k }: Member, type: Member, what: string): Expr {
+    const to = type.name;
     if (this.isKind(from, to)) return x;
-    const type: Type = { k: 'class', name: to };
     // The reference: this compiles when one class comes from the other one, and the program checks the object.
     if (this.isKind(to, from)) return { k: 'asA', x, key: typeKey(type), strict: true, type, start: x.start, end: x.end };
     if (this.classOf(from)?.decl.isInterface || this.classOf(to)?.decl.isInterface) {
       return this.refuse(`${aType({ k: 'class', name: from })} as the value of ${aType(type)}. Use as`, { ...x });
     }
-    this.bag.add('type', `${what} ${aType(type)}, but this value is ${aType({ k: 'class', name: from })}.`, x.start, x.end);
+    this.bag.add('type', `${what} ${aType(type)}, but this value is ${k === 'record' ? `a record of ${from}` : aType({ k: 'class', name: from })}.`, x.start, x.end);
     return x;
   }
 
-  private condition(e: Expr): Expr {
+  condition(e: Expr): Expr {
     return this.truth(this.value(e));
   }
 
@@ -928,6 +1036,7 @@ class FileChecker {
         return this.unary(e);
       case 'binary':
         if (e.op === 'is' || e.op === 'as') return this.kindTest(e);
+        if (e.op === 'in') return this.queries.isIn(e);
         e.left = this.value(e.left);
         e.right = this.value(e.right);
         return this.binary(e);
@@ -969,6 +1078,19 @@ class FileChecker {
         return this.super(e);
       case 'next':
         return this.next(e);
+      case 'fieldById': {
+        const id = this.assignable(this.value(e.id), INT, 'The number of a field is');
+        const column = this.queries.columnById(e.x, id, e);
+        if (column) return column;
+        e.id = id;
+        e.x = this.value(e.x);
+        const type = e.x.type!;
+        e.type = type.k === 'record' ? ANYTYPE : ERROR;
+        if (type.k !== 'record' && type.k !== 'error') this.bag.add('type', `.( ) needs a record of a table, but this is ${aType(type)}.`, e.x.start, e.x.end);
+        return e;
+      }
+      case 'selectExpr':
+        return this.queries.expression(e);
       case 'handler':
         return this.refuse('eventhandler outside of += and -=', e);
       default:
@@ -997,6 +1119,11 @@ class FileChecker {
     }
     const key = e.name.toLowerCase();
     const field = this.ownField(key);
+    if (field?.owner.table) {
+      this.bag.add('name', `${field.name} is a field of the table. Write this.${field.name}.`, e.start, e.end);
+      e.type = ERROR;
+      return e;
+    }
     if (field) {
       if (field.owner !== this.cls) this.access(field.decl.modifiers, field.owner, field.name, e.start, e.end);
       this.obsolete(field.decl.attributes, field.name, e);
@@ -1079,11 +1206,13 @@ class FileChecker {
   }
 
   private member(e: Extract<Expr, { k: 'member' }>): Expr {
+    const column = this.queries.column(e);
+    if (column) return column;
     e.x = this.value(e.x);
     const type = e.x.type!;
     e.type = ERROR;
     if (type.k === 'error') return e;
-    if (type.k !== 'class') {
+    if (!isMembered(type)) {
       this.bag.add('type', `${aType(type)} has no variables, so .${e.name} does not work.`.replace(/^a/, 'A'), e.nameStart, e.end);
       return e;
     }
@@ -1093,6 +1222,7 @@ class FileChecker {
       return e;
     }
     const field = this.cls && (this.cls === cls || this.cls.target === cls) ? this.ownField(e.name.toLowerCase()) : findField(cls, e.name);
+    if (cls.table && !this.tableField(cls, e.name, { start: e.nameStart, end: e.end })) return e;
     if (!field || field.isStatic) {
       const problem = field ? `${field.name} is static. Write ${cls.name}::${field.name}.` : `The class ${cls.name} has no variable ${e.name}.`;
       this.bag.add('name', problem, e.nameStart, e.end);
@@ -1121,7 +1251,7 @@ class FileChecker {
       e.type = STR;
     } else if (sameType(a, b) && a.k !== 'array') {
       e.type = a;
-    } else if (a.k === 'class' && b.k === 'class' && (this.isKind(a.name, b.name) || this.isKind(b.name, a.name))) {
+    } else if (isMembered(a) && a.k === b.k && (this.isKind(a.name, b.name) || this.isKind(b.name, a.name))) {
       e.type = this.isKind(a.name, b.name) ? b : a;
     } else if (a.k === 'class' && b.k === 'null') {
       e.type = a;
@@ -1162,11 +1292,11 @@ class FileChecker {
     }
     const type = this.resolve({ name: right.name, start: right.start, end: right.end });
     if (type.k === 'error' || x.type!.k === 'error') return e;
-    if (type.k !== 'class') {
-      this.bag.add('type', `${op} needs the name of a class, but ${right.name} is ${aType(type)}.`, right.start, right.end);
+    if (!isMembered(type)) {
+      this.bag.add('type', `${op} needs the name of a class or table, but ${right.name} is ${aType(type)}.`, right.start, right.end);
       return e;
     }
-    if (x.type!.k !== 'class') return this.refuse(`${op} with ${aType(x.type!)}`, e);
+    if (!isMembered(x.type!)) return this.refuse(`${op} with ${aType(x.type!)}`, e);
     const [a, b] = [this.classOf(x.type!.name), this.classOf(type.name)];
     if (!this.isKind(x.type!.name, type.name) && !this.isKind(type.name, x.type!.name) && !a?.decl.isInterface && !b?.decl.isInterface) {
       return this.refuse(`${op} between ${typeName(x.type!)} and ${type.name}, which have nothing to do with each other`, e);
@@ -1358,21 +1488,53 @@ class FileChecker {
         const sample: Expr = { k: 'int', value: info.elements[0]?.value ?? 0, type: { k: 'enum', name: info.name }, start, end };
         return this.builtin(builtinIndex('symbol2Enum')!, [sample, this.value(symbol)], e);
       }
+      case 'tablestr':
+      case 'tablenum': {
+        const cls = first?.k === 'name' && e.args.length === 1 ? this.tableOf(first.name) : undefined;
+        if (!cls) return this.noTable(e, first) ?? wrong('the name of a table');
+        return word === 'tablestr' ? text(cls.name) : { k: 'int', value: tableId(cls.name, cls.index), type: INT, start, end };
+      }
+      case 'fieldstr':
+      case 'fieldnum':
+      case 'indexstr': {
+        const [, member] = e.args;
+        if (first?.k !== 'name' || member?.k !== 'name' || e.args.length !== 2) return wrong(`the names of a table and ${word === 'indexstr' ? 'an index' : 'a field'}`);
+        const cls = this.tableOf(first.name);
+        if (!cls) return this.noTable(e, first)!;
+        if (word === 'indexstr') {
+          const index = cls.table!.indexes.find((x) => x.name.toLowerCase() === member.name.toLowerCase());
+          return index ? text(index.name) : wrong(`an index of ${cls.name}, but there is no ${member.name}`);
+        }
+        const field = this.tableField(cls, member.name, member);
+        if (!field) return { ...e, type: ERROR };
+        return word === 'fieldstr' ? text(field.name) : { k: 'int', value: fieldId(field.index), type: INT, start, end };
+      }
+      case 'extendedtypenum': {
+        const at = first?.k === 'name' && e.args.length === 1 ? EXTENDED.findIndex((t) => t.name.toLowerCase() === first.name.toLowerCase()) : -1;
+        if (at >= 0) return { k: 'int', value: FIRST_EXTENDED + at, type: INT, start, end };
+        return first?.k === 'name' ? (this.unknown(`extended data type ${first.name}`, first.start, first.end), { ...e, type: ERROR }) : wrong('the name of an extended data type');
+      }
+      case 'querystr':
+        return this.refuse('queryStr, because the playground has no query files', e);
       case 'classstr':
       case 'classnum': {
+        if (first?.k === 'name' && this.classOf(first.name)?.table) return wrong(`the name of a class, but ${first.name} is a table. Use ${word === 'classstr' ? 'tableStr' : 'tableNum'}`);
         const name = first?.k === 'name' && e.args.length === 1 ? (this.classOf(first.name)?.name ?? SYSTEM_CLASSES.get(first.name.toLowerCase())) : undefined;
         if (!name) return first?.k === 'name' ? (this.unknown(`class ${first.name}`, first.start, first.end), { ...e, type: ERROR }) : wrong('the name of a class');
         const cls = this.classOf(name);
         if (cls) this.use(cls);
         return word === 'classstr' ? text(name) : { k: 'int', value: classId(name, this.symbols.classes), type: INT, start, end };
       }
+      case 'tablemethodstr':
+      case 'tablestaticmethodstr':
       case 'methodstr':
       case 'staticmethodstr':
       case 'delegatestr': {
         const [, member] = e.args;
         if (first?.k !== 'name' || member?.k !== 'name' || e.args.length !== 2) return wrong('the names of a class and a method');
         const cls = this.classOf(first.name);
-        const isStatic = word === 'staticmethodstr';
+        if (word.startsWith('table') && !cls?.table) return this.noTable(e, first)!;
+        const isStatic = word.endsWith('staticmethodstr');
         const method = cls && originalMethod(cls, member.name)?.method;
         const index = systemMember(cls?.system ?? first.name, member.name);
         if (cls) this.use(cls);
@@ -1408,6 +1570,14 @@ class FileChecker {
     return undefined;
   }
 
+  /** Reports a name that belongs to no table. */
+  private noTable(e: Expr, name: Expr | undefined): Expr | undefined {
+    if (name?.k !== 'name') return undefined;
+    if (this.classOf(name.name) || this.symbols.enums.has(name.name.toLowerCase())) this.bag.add('name', `${name.name} is not a table.`, name.start, name.end);
+    else this.unknown(`table ${name.name}`, name.start, name.end);
+    return { ...e, type: ERROR };
+  }
+
   /** The values are checked already. For a method, the first one is the object. */
   private builtin(index: number, given: Expr[], at: Expr): Expr {
     const builtin: Builtin = BUILTINS[index];
@@ -1441,13 +1611,13 @@ class FileChecker {
           this.bag.add('type', `${title} needs the value of an enum, but this is ${aType(v.type!)}.`, v.start, v.end);
           return v;
         }
-        if (!parameter && ['class', 'container', 'array', 'null'].includes(v.type!.k) && !builtin.elements) {
+        if (!parameter && ['class', 'record', 'container', 'array', 'null'].includes(v.type!.k) && !builtin.elements) {
           return this.refuse(`${aType(v.type!)} in ${title}`, v);
         }
         return this.assignable(v, parameter?.type ?? ANYTYPE, `${title} needs`);
       }),
     ];
-    node.type = typeof builtin.returns === 'function' ? builtin.returns(values.map((v) => v.type!)) : builtin.returns;
+    node.type = typeof builtin.returns === 'function' ? builtin.returns(given.map((v) => v.type!)) : builtin.returns;
     return node;
   }
 
@@ -1519,7 +1689,7 @@ class FileChecker {
     e.type = ERROR;
     if (type.k === 'error') return e;
     if (type.k === 'anytype') return this.refuse('a method of an anytype', e);
-    if (type.k !== 'class') {
+    if (!isMembered(type)) {
       const extended = this.extensionCall(e, type);
       if (extended) return extended;
       this.bag.add('type', `${aType(type)} has no methods, so .${e.name}() does not work.`.replace(/^a/, 'A'), nameStart, nameEnd);
@@ -1562,7 +1732,9 @@ class FileChecker {
     }
     const extended = this.extensionCall(e, type);
     if (extended) return extended;
-    if (cls && system === 'Object') this.bag.add('name', `The class ${cls.name} has no method ${e.name}.`, nameStart, nameEnd);
+    // Conformance pI28.
+    if (cls?.table && e.name.toLowerCase() === 'tostring') this.bag.add('name', `The table ${cls.name} has no method ${e.name}.`, nameStart, nameEnd);
+    else if (cls && system === 'Object') this.bag.add('name', `The class ${cls.name} has no method ${e.name}.`, nameStart, nameEnd);
     else this.unknown(`method ${system}.${e.name}`, nameStart, nameEnd);
     return e;
   }
@@ -1580,7 +1752,7 @@ class FileChecker {
     }
     const found = this.symbols.staticExtensions.get(key)?.find(({ method }) => {
       const [first] = method.info!.params;
-      return first && (sameType(first, type) || (first.k === 'class' && type.k === 'class' && this.isKind(type.name, first.name)));
+      return first && (sameType(first, type) || (isMembered(first) && first.k === type.k && this.isKind(type.name, first.name)));
     });
     if (!found) return undefined;
     this.use(found.owner);
@@ -1602,6 +1774,10 @@ class FileChecker {
     }
     this.use(cls);
     this.obsolete(cls.decl.attributes, cls.name, e);
+    if (cls.table) {
+      this.bag.add('name', `${cls.name} is a table. Its records need no new, only a variable: ${cls.name} record;`, e.start, e.end);
+      return e;
+    }
     const problem = cls.decl.isInterface ? 'an interface' : cls.decl.modifiers.includes('abstract') ? 'abstract' : cls.target || cls.systemTarget ? 'an extension' : '';
     if (problem) {
       const hint = problem === 'an extension' ? '' : ` Use a class that ${problem === 'abstract' ? 'extends' : 'implements'} it.`;

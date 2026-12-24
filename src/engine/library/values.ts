@@ -3,7 +3,7 @@
 import { decToFixed } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import {
-  anyToInt, anyToInt64, anyToReal, anyToText, EMPTY_CON, EMPTY_GUID, enumInfo, enumLabel, enumNumber, isBox, kindOf, parseGuid, sameElement,
+  anyToInt, anyToInt64, anyToReal, anyToText, element, EMPTY_CON, EMPTY_GUID, enumInfo, enumLabel, enumNumber, isBox, kindOf, parseGuid, sameElement,
   textToReal, toInt32, unsupported, type Arr, type Box, type Con, type Context, type Kind, type Value,
 } from '../runtime.ts';
 import { ANYTYPE, CONTAINER, DATE, GUID, INT, INT64, REAL, STR, type Type } from '../types.ts';
@@ -234,7 +234,7 @@ export const VALUES: Builtin[] = [
     returns: ANYTYPE,
     help: 'Gives one element of a container. The first one is 1.',
     // Outside of the container there is an empty value (conformance pF12).
-    run: ([c, n]) => items(c)[int(n) - 1] ?? null,
+    run: ([c, n]) => element(items(c)[int(n) - 1] ?? null),
   },
   {
     name: 'conFind',
@@ -252,7 +252,7 @@ export const VALUES: Builtin[] = [
     help: 'Puts elements into a container at a position.',
     run: ([c, start, ...elements]) => {
       const at = insideOf(c, start, 'conIns', 1) - 1;
-      return { items: [...items(c).slice(0, at), ...elements, ...items(c).slice(at)] };
+      return { items: [...items(c).slice(0, at), ...elements.map(element), ...items(c).slice(at)] };
     },
   },
   {
@@ -264,7 +264,7 @@ export const VALUES: Builtin[] = [
     help: 'Replaces elements of a container from a position on.',
     run: ([c, start, ...elements]) => {
       const at = insideOf(c, start, 'conPoke', 1 - elements.length) - 1;
-      return { items: [...items(c).slice(0, at), ...elements, ...items(c).slice(at + elements.length)] };
+      return { items: [...items(c).slice(0, at), ...elements.map(element), ...items(c).slice(at + elements.length)] };
     },
   },
   {

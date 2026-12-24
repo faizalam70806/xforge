@@ -5,6 +5,8 @@ import { dateText, dateTimeText } from './dates.ts';
 import { decCompare, decFromInt, decIsWhole, decParse, decToFixed, decToText, decTruncate, type Dec } from './decimal.ts';
 import { SYSTEM_ENUM, type EnumInfo } from './enums.ts';
 import type { Question } from './library/dialogs.ts';
+import { copyRecord, newRecord } from './data/store.ts';
+import { RECID } from './tables.ts';
 import type { VmState } from './vm.ts';
 
 /** A value of an anytype whose form alone does not tell its type: a date is a plain number, for example. */
@@ -37,6 +39,45 @@ export interface Obj {
   f: Value[];
 }
 
+/** What a record knows besides its values. */
+export interface Buffer {
+  /** The values as they were read. */
+  orig?: Value[];
+  /** The transaction in which the record was selected for update. */
+  update?: number;
+  pessimistic?: boolean;
+  /** Only some of its fields were read. */
+  partial?: boolean;
+  /** It came into the table through insert, not through a select. */
+  inserted?: boolean;
+  /** selectForUpdate(true): every select into this variable is one for update. */
+  forUpdate?: boolean;
+  /** The key of its rows, for a temporary table. */
+  temp?: string;
+  /** Where next goes on. */
+  cursor?: Cursor;
+  /** The records that the last statement for many records changed. */
+  count?: number;
+  /** skipDataMethods(true) */
+  skipMethods?: boolean;
+}
+
+/** A record of a table. cls is always a number, and f has the fields of the system first. */
+export interface Rec extends Obj {
+  b: Buffer;
+}
+
+/** The records that a select statement found, and how far the program is. */
+export interface Cursor {
+  rows: (Value[] | null)[][];
+  at: number;
+  buffers: Rec[];
+  /** The fields that each variable gets. Missing for all. */
+  fields: (number[] | undefined)[];
+  update: boolean;
+  pessimistic: boolean;
+}
+
 /** An exception on its way to a catch. */
 export interface Thrown {
   /** The value of the enum Exception, or UNKNOWN_EXCEPTION. */
@@ -51,7 +92,7 @@ export interface Thrown {
  * and null stands for an object that is not set or an anytype without a value.
  * Everything is plain data: the state of a program can be copied, stored and inspected.
  */
-export type Value = number | bigint | string | boolean | Dec | Box | Con | Arr | Obj | Thrown | null;
+export type Value = number | bigint | string | boolean | Dec | Box | Con | Arr | Obj | Cursor | Thrown | null;
 
 export type RunErrorKind =
   /** An error of the program, such as a division by zero. A catch can handle it. */
@@ -159,7 +200,8 @@ export function checkLength(length: number): void {
 export const isDec = (v: Value): v is Dec => typeof v === 'object' && v !== null && 'm' in v;
 export const isBox = (v: Value): v is Box => typeof v === 'object' && v !== null && 't' in v;
 export const isCon = (v: Value): v is Con => typeof v === 'object' && v !== null && 'items' in v;
-export const isObj = (v: Value): v is Obj => typeof v === 'object' && v !== null && 'f' in v;
+export const isObj = (v: Value): v is Obj => typeof v === 'object' && v !== null && 'f' in v && !('b' in v);
+export const isRec = (v: Value): v is Rec => typeof v === 'object' && v !== null && 'b' in v;
 
 export const EMPTY_CON: Con = { items: [] };
 export const EMPTY_GUID = '00000000-0000-0000-0000-000000000000';
@@ -182,7 +224,7 @@ export function kindOf(v: Value): Kind {
   if ('m' in v) return 'real';
   if ('t' in v) return v.t;
   if ('items' in v) return 'container';
-  return 'object';
+  return 'b' in v ? 'record' : 'object';
 }
 
 const KIND_NAMES: Partial<Record<Kind, string>> = { null: 'an empty anytype', object: 'an object' };
@@ -242,7 +284,7 @@ export function formatValue(value: Value, program: Program): string {
         return enumLabel(program, value.e!, value.v as number);
     }
   }
-  return unsupported('items' in value ? 'a container in strFmt' : 'an object in strFmt');
+  return unsupported(`${aKind(value)} in strFmt`);
 }
 
 /** X++ compares text without case. */
@@ -371,7 +413,8 @@ export function truthOf(v: Value): boolean {
       if ('m' in v) return v.m !== 0n;
       if ('t' in v) return v.v !== 0 && v.v !== EMPTY_GUID;
       if ('items' in v) return v.items.length > 0;
-      return true;
+      // A record is true when it is one of a table (conformance pG90).
+      return isRec(v) ? v.f[RECID] !== 0n : true;
     default:
       return Boolean(v);
   }
@@ -431,12 +474,29 @@ export function fromAny(v: Value, key: string, program: Program): Value {
       if (v === null) return EMPTY_CON;
       if (isCon(v)) return v;
       break;
+    case 'record':
+      if (v === null) return newRecord(program, program.classes.findIndex((c) => c.name === detail));
+      if (isRec(v)) return fitRecord(v, detail, program);
+      break;
     case 'class':
       if (v === null) return null;
       if (isObj(v) && isInstance(v, detail.toLowerCase(), program)) return v;
       break;
   }
   return unsupported(`${aKind(v)} as the value of ${detail || `a ${kind}`}`);
+}
+
+/** The value of a variable of a table. A record of another table is an error (conformance pJ19). */
+export function fitRecord(rec: Rec, name: string, program: Program): Rec {
+  if (name === 'Common' || isInstance(rec, name.toLowerCase(), program)) return rec;
+  throw new RunError(`This is a record of the table ${className(rec, program)}, so it does not fit a variable of the table ${name}.`);
+}
+
+/** The form a value has in an anytype. */
+export function toAny(value: Value, key: string): Value {
+  const [t, e] = key.split(':');
+  if (t !== 'date' && t !== 'utcdatetime' && t !== 'guid' && t !== 'enum') return value;
+  return e ? { t, v: value as number, e } : { t, v: value as number | string };
 }
 
 /** Is this object of the class with this name, or of one that comes from it? The name is in lower case. */
@@ -450,6 +510,9 @@ export function isInstance(o: Obj, name: string, program: Program): boolean {
 export function className(o: Obj, program: Program): string {
   return typeof o.cls === 'string' ? o.cls : program.classes[o.cls].name;
 }
+
+/** A container keeps a copy of a record (conformance pM88). */
+export const element = (v: Value): Value => (isRec(v) ? copyRecord(v) : v);
 
 // ---- comparing anytypes and containers
 
@@ -477,6 +540,8 @@ export function sameElement(a: Value, b: Value, program: Program): boolean {
       return (a as Box).v === (b as Box).v;
     case 'enum':
       return (a as Box).v === (b as Box).v && (a as Box).e === (b as Box).e;
+    case 'record':
+      return unsupported('comparing records in a container');
     default:
       return a === b;
   }

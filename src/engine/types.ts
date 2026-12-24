@@ -17,6 +17,8 @@ export type Type =
   | { k: 'array'; of: Type; size?: number }
   /** A class of the system or of the project. */
   | { k: 'class'; name: string }
+  /** A record of a table. Common fits every table. cls is the position in the class table. */
+  | { k: 'record'; name: string; cls: number }
   /** The word null. It fits every class. */
   | { k: 'null' }
   | { k: 'void' }
@@ -42,6 +44,7 @@ export function typeName(t: Type): string {
     case 'str':
       return t.length ? `str ${t.length}` : 'str';
     case 'class':
+    case 'record':
       return t.name;
     case 'enum':
       return t.name || 'enum';
@@ -57,6 +60,7 @@ export function typeName(t: Type): string {
 /** "an int", "a str" */
 export function aType(t: Type): string {
   if (t.k === 'null') return 'null';
+  if (t.k === 'record') return `a record of ${t.name}`;
   const name = typeName(t);
   return `${/^([aeio]|un)/i.test(name) ? 'an' : 'a'} ${name}`;
 }
@@ -64,29 +68,58 @@ export function aType(t: Type): string {
 /** The form a type has in the bytecode. */
 export function typeKey(t: Type): string {
   if (t.k === 'str') return t.length ? `str:${t.length}` : 'str';
-  if (t.k === 'enum' || t.k === 'class') return `${t.k}:${t.name}`;
+  if (t.k === 'enum' || t.k === 'class' || t.k === 'record') return `${t.k}:${t.name}`;
   return t.k;
 }
 
 export function sameType(a: Type, b: Type): boolean {
   if (a.k !== b.k) return false;
-  if (a.k === 'enum' || a.k === 'class') return a.name.toLowerCase() === (b as { name: string }).name.toLowerCase();
+  if (a.k === 'enum' || a.k === 'class' || a.k === 'record') return a.name.toLowerCase() === (b as { name: string }).name.toLowerCase();
   if (a.k === 'array') return sameType(a.of, (b as { of: Type }).of);
   return true;
 }
 
+/** An object or a record: it has members, and one type can come from another one. */
+export const isMembered = (t: Type): t is Extract<Type, { k: 'class' | 'record' }> => t.k === 'class' || t.k === 'record';
 export const isWhole = (t: Type): boolean => t.k === 'int' || t.k === 'int64';
 export const isNumber = (t: Type): boolean => isWhole(t) || t.k === 'real';
 
-/**
- * Extended data types whose base type a source confirms (conformance pG31 and pG32).
- * The length of a text type cannot be guessed, so all others are unknown.
- */
-export const EXTENDED: { name: string; type: Type }[] = [
-  { name: 'CustAccount', type: { k: 'str', length: 20 } },
+const text = (length: number): Type => ({ k: 'str', length });
+
+export interface ExtendedType {
+  name: string;
+  type: Type;
+  /** Belongs to the practice tables. No source here confirms its length or base type. */
+  practice?: boolean;
+}
+
+/** Extended data types. Conformance pG31, pG32, pG33, pI84 and pM46 confirm the ones without "practice". */
+export const EXTENDED: ExtendedType[] = [
+  { name: 'CustAccount', type: text(20) },
+  { name: 'CustGroupId', type: text(10) },
   { name: 'AmountMST', type: REAL },
   { name: 'TransDate', type: DATE },
   { name: 'PurchQty', type: REAL },
   { name: 'RecId', type: INT64 },
+  { name: 'FieldId', type: INT },
+  { name: 'Name', type: text(60), practice: true },
+  { name: 'Description', type: text(60), practice: true },
+  { name: 'VendAccount', type: text(20), practice: true },
+  { name: 'VendGroupId', type: text(10), practice: true },
+  { name: 'PaymTermId', type: text(10), practice: true },
+  { name: 'ItemId', type: text(20), practice: true },
+  { name: 'SalesId', type: text(20), practice: true },
+  { name: 'PurchId', type: text(20), practice: true },
+  { name: 'CurrencyCode', type: text(3), practice: true },
+  { name: 'RefRecId', type: INT64, practice: true },
+  { name: 'TableId', type: INT, practice: true },
+  { name: 'LineNum', type: REAL, practice: true },
+  { name: 'Price', type: REAL, practice: true },
+  { name: 'Qty', type: REAL, practice: true },
+  { name: 'SalesQty', type: REAL, practice: true },
+  { name: 'AmountCur', type: REAL, practice: true },
+  { name: 'NoYesId', type: { k: 'enum', name: 'NoYes' }, practice: true },
 ];
 export const EXTENDED_TYPES: Record<string, Type> = Object.fromEntries(EXTENDED.map((t) => [t.name.toLowerCase(), t.type]));
+
+export const isExtended = (name: string): boolean => Object.hasOwn(EXTENDED_TYPES, name.trim().toLowerCase());

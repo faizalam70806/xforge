@@ -3,6 +3,7 @@
 
 import { readFileSync } from 'node:fs';
 import { compile, start } from '../../src/engine/engine.ts';
+import { rowsFor, tablesFor } from './tables.ts';
 
 export interface Case {
   name: string;
@@ -52,6 +53,11 @@ const LIMIT = 5_000_000;
 
 const LABELS = 'The texts behind @SYS1 are in label files of Microsoft, which do not belong into this project. The engine says so.';
 
+const MAPS = 'CustVendTable is a table map of Microsoft. Table maps are not part of the playground, and the engine says so.';
+const INHERITED = 'DirPerson and its relatives are tables that extend another table. The playground has no table inheritance, and the engine says so.';
+const VALID_TIME = 'The table keeps records with a validity period (validTimeState). The playground has none of these, and the engine says so.';
+const ENTITY = 'CustCustomerGroupEntity is a data entity. The playground has no data entities, and the engine says so.';
+
 /** Cases that cannot pass here, and why. */
 export const SKIPPED: Record<string, string> = {
   pB03_usingDirective: 'Path is the .NET class System.IO.Path. The test only looks like X++ because its using line is not part of the snippet.',
@@ -64,8 +70,32 @@ export const SKIPPED: Record<string, string> = {
   pH56_labelNewFormat: LABELS,
   pH57_labelUnknown: LABELS,
   pH58_labelConcat: LABELS,
+  pH59_labelInSelect: LABELS,
   pH60_labelInSwitch: LABELS,
   pI19_applCompany: 'The case only shows that appl.company() is an object. Which one is not known.',
+  pG23_mapMethod: MAPS,
+  pG24_mapAssignment: MAPS,
+  pI76_mapToMethod: MAPS,
+  pI78_mapBackToTable: MAPS,
+  pI79_mapInLocalFunction: MAPS,
+  pI80_mapWithArgument: MAPS,
+  pH07_queryRange: 'The query Cust is a query file of Microsoft. The playground has no query files, and the engine says so.',
+  pH08_sysDa: 'The SysDa classes are not part of the playground, and the engine says so.',
+  pH71_selectGenerateOnly: 'The case shows the SQL text that goes to the database server. The playground has no SQL, and the engine says so.',
+  pM32_polymorphicBuffer: INHERITED,
+  pM33_validTimeStateEqualsRangeWhere: VALID_TIME,
+  pM87_validTimeStateDateCounts: VALID_TIME,
+  pM53_modInWhere: 'The real kernel ends with an internal error, so there is no value to compare. The engine says that it does not support this.',
+  pN01_derivedTableNullAssign: INHERITED,
+  pN03_derivedTableFieldsOfBase: INHERITED,
+  pN04_derivedTableFieldWrite: INHERITED,
+  pN05_derivedTablePassedAsBase: INHERITED,
+  pN06_derivedTableAsCommon: INHERITED,
+  pN07_derivedTableNullArgument: INHERITED,
+  pN08_derivedTableMethods: INHERITED,
+  pN15_selectFromView: 'DirPartyView is a view. The playground has no views, and the engine says so.',
+  pN17_selectFromEntity: ENTITY,
+  pN18_countFromEntity: ENTITY,
   pK31_retryThroughFinallyInCatch: 'The real compiler crashes, so there is no value to compare. The engine says that it does not support this.',
 };
 
@@ -109,7 +139,8 @@ export function runCase(c: Case): Outcome {
   if (DOT_NET_PROBE.test(c.source)) return { status: 'open', detail: 'needs a .NET object' };
 
   const text = `public class DEVXppProbe { public static str run() {\n${c.source}\n}\n${PROBE}`;
-  const compilation = compile([{ id: 'case', name: c.name, text }]);
+  const tables = tablesFor(c.source);
+  const compilation = compile([{ id: 'case', name: c.name, text }, ...tables]);
   const errors = compilation.diagnostics;
   const open = errors.find((d) => d.code === 'unsupported' || d.code === 'unknown');
   if (open) return { status: 'open', detail: open.message };
@@ -121,8 +152,7 @@ export function runCase(c: Case): Outcome {
   }
   if (refused) return { status: 'wrong', detail: 'compiles here, but the real compiler refuses it' };
 
-  // The snippets ran in the company USMF.
-  const started = start(compilation, 'case', { log: () => {} }, { cls: 'DEVXppProbe', method: 'run' }, { company: 'usmf' });
+  const started = start(compilation, 'case', { log: () => {} }, { cls: 'DEVXppProbe', method: 'run' }, { company: 'usmf', data: rowsFor(tables) });
   if (!started.ok) return { status: 'wrong', detail: 'did not start' };
   const { execution } = started;
   if (execution.run(LIMIT) === 'running') return { status: 'wrong', detail: 'does not end' };

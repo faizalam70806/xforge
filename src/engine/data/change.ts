@@ -1,0 +1,56 @@
+// insert_recordset, update_recordset and delete_from: statements that change many records at once.
+
+import { RunError, type Context, type Rec, type Value } from '../runtime.ts';
+import { RECID } from '../tables.ts';
+import { evaluator, search, type QueryPlan, type Term } from './query.ts';
+import { deleteRows, insertRecords, newRecord, updateRows, type Row } from './store.ts';
+
+export interface ChangePlan {
+  kind: 'insert' | 'update' | 'delete';
+  /** The fields that get a value, and the values. */
+  fields: number[];
+  values: Term[];
+}
+
+/**
+ * Changes all records that the plan finds. The first buffer is the one of the table that changes.
+ * When the table has its own method insert, update or delete, the program has to call it for each
+ * record (reference). Then nothing changes here, and the result has these records.
+ */
+export function changeRecords(change: ChangePlan, plan: QueryPlan, params: Value[], buffers: Rec[], context: Context): Rec[] {
+  const { program, state } = context;
+  const [target] = buffers;
+  const { kind, fields } = change;
+  const cls = target.cls as number;
+  const sources = kind === 'insert' ? buffers.slice(1) : buffers;
+  const values = evaluator(change.values, params, sources, context);
+  let found = search(plan, params, sources, context);
+  if (kind !== 'insert') {
+    // A join can find the same record more than once.
+    const seen = new Set<Value>();
+    found = found.filter(([row]) => !seen.has(row![RECID]) && seen.add(row![RECID]));
+  }
+  const rows = found.map((tuple): Row => {
+    const row = (kind === 'insert' ? program.classes[cls].fields : tuple[0]!).slice();
+    if (fields.length) values(tuple).forEach((v, i) => (row[fields[i]] = v));
+    return row;
+  });
+  target.b.count = rows.length;
+  if (program.classes[cls].methods[kind] === undefined || target.b.skipMethods) {
+    if (!rows.length) return [];
+    if (kind === 'insert') insertRecords(context, target, rows);
+    else if (kind === 'update') updateRows(context, target, rows);
+    else deleteRows(context, target, rows);
+    return [];
+  }
+  if (kind !== 'insert' && state.tts === 0) {
+    throw new RunError(`${program.classes[cls].name}: The table has its own method ${kind}, which needs ttsbegin and ttscommit around this statement.`);
+  }
+  return rows.map((row, i) => {
+    const rec = newRecord(program, cls);
+    rec.f = row;
+    if (target.b.temp) rec.b.temp = target.b.temp;
+    if (kind !== 'insert') Object.assign(rec.b, { orig: found[i][0]!.slice(), update: state.data.transaction });
+    return rec;
+  });
+}

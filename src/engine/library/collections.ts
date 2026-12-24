@@ -293,6 +293,8 @@ const MAP: Builtin[] = [
     return true;
   }),
   method('Map', 'elements', [], INT, 'Counts the keys.', (o) => list(o, 2).length),
+  // Conformance pI27. How the pairs of a full map look is not shown there.
+  method('Map', 'toString', [], STR, 'Gives a text for an empty map: [].', (o) => (list(o, 2).length ? unsupported('toString of a map that is not empty') : '[]')),
   method('Map', 'empty', [], BOOLEAN, 'Tells whether there are no keys.', (o) => list(o, 2).length === 0),
   method('Map', 'keyType', [], TYPES, 'Gives the type of the keys.', (o) => o.f[0]),
   method('Map', 'valueType', [], TYPES, 'Gives the type of the values.', (o) => o.f[1]),

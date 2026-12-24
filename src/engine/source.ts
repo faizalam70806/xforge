@@ -6,7 +6,7 @@ export interface SourceFile {
   name: string;
   text: string;
   /** Without a kind it is a file with X++ code. */
-  kind?: 'class' | 'enum';
+  kind?: 'class' | 'enum' | 'table';
 }
 
 export interface Position {

@@ -70,6 +70,14 @@ export const SYSTEM_ENUMS: EnumInfo[] = [
   // The playground knows only this zone. All dates with time are in it.
   names('Timezone', ['GMTCOORDINATEDUNIVERSALTIME']),
   names('PurchStatus', ['Backorder', 'Received', 'Invoiced', 'Canceled']),
+  // Conformance pM17: CurrentMth is 1 and the empty value is another one.
+  known('NetCurrent', { Net: 0, CurrentMth: 1 }),
+  // The first element is the empty value of a field. The other numbers are not confirmed.
+  names('CustVendorBlocked', ['No', 'Invoice', 'All']),
+  names('ItemType', ['Item', 'BOM', 'Service']),
+  names('SortOrder', ['Ascending', 'Descending']),
+  names('JoinMode', ['InnerJoin', 'OuterJoin', 'ExistsJoin', 'NoExistsJoin']),
+  names('QueryFetchMode', ['One2One', 'One2Many']),
   names('Uncheck', ['XDS', 'TableSecurityPermission']),
 ];
 

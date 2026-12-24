@@ -1,8 +1,6 @@
 // Date and time functions.
 
-import {
-  addMonths, DAY_NAMES, DAY_SECONDS, dayNumber, daysInMonth, isoText, isoWeek, MAX_DATE, MONTH_NAMES, timeText, two, weekDay, ymd,
-} from '../dates.ts';
+import { addMonths, DAY_NAMES, DAY_SECONDS, dayNumber, daysInMonth, isoText, isoWeek, MAX_DATE, MONTH_NAMES, secondsNow, timeText, two, weekDay, ymd } from '../dates.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import { unsupported, type Context, type Value } from '../runtime.ts';
 import { DATE, INT, INT64, STR, UTCDATETIME, type Type } from '../types.ts';
@@ -239,6 +237,14 @@ export const DATES: Builtin[] = [
     returns: DATE,
     help: 'Gives the date of today in a time zone.',
     run: (_, context) => Math.floor(clock(context).getTime() / 86_400_000) + UNIX_DAY,
+  },
+  {
+    name: 'utcNow',
+    cls: 'DateTimeUtil',
+    params: [],
+    returns: UTCDATETIME,
+    help: 'Gives the date and time of now, in UTC.',
+    run: (_, context) => secondsNow(clock(context).getTime()),
   },
   {
     name: 'getUserPreferredTimeZone',

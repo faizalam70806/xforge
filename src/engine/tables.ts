@@ -1,0 +1,212 @@
+// Table files: what a table looks like, how its file is written, and the fields that every table has.
+
+import type { ClassDecl, FieldDecl } from './ast.ts';
+import type { DiagnosticBag, SourceFile } from './source.ts';
+import { INT, INT64, UTCDATETIME, type Type } from './types.ts';
+
+/** Regular rows stay after the program ends. The other two belong to a variable. */
+export type TableKind = 'Regular' | 'InMemory' | 'TempDB';
+export const TABLE_KINDS: TableKind[] = ['Regular', 'InMemory', 'TempDB'];
+
+export interface FieldDesign {
+  name: string;
+  /** As in the code: str 20, int, NoYes, CustAccount. */
+  type: string;
+  label: string;
+  mandatory: boolean;
+}
+
+export interface IndexDesign {
+  name: string;
+  fields: string[];
+  /** Two rows cannot have the same values in the fields of a unique index. */
+  unique: boolean;
+}
+
+/** The part of a table file that is not code. */
+export interface TableDesign {
+  label: string;
+  type: TableKind;
+  /** Each company has its own rows. */
+  company: boolean;
+  /** Does the table have CreatedDateTime and CreatedBy, ModifiedDateTime and ModifiedBy? */
+  created: boolean;
+  modified: boolean;
+  fields: FieldDesign[];
+  indexes: IndexDesign[];
+}
+
+/** A table as the checker knows it. */
+export interface TableInfo extends TableDesign {
+  /** One of the tables that come with the playground. */
+  practice?: boolean;
+  /** A search over a unique index gives all fields, even with a field list: the record comes from the cache (conformance pM24). */
+  cached?: boolean;
+  /** Where the lines of the fields and indexes start in the file. */
+  fieldAt: number[];
+  indexAt: number[];
+}
+
+/** What the running program knows about a table. */
+export interface TableCode {
+  id: number;
+  name: string;
+  label: string;
+  type: TableKind;
+  company: boolean;
+  created: boolean;
+  modified: boolean;
+  fields: { name: string; label: string; type: string; mandatory: boolean; id: number; isExtended: boolean }[];
+  indexes: { name: string; fields: number[]; unique: boolean }[];
+}
+
+// ---- fields of the system
+
+/** Every record starts with these, so they have the same place in all tables. */
+export const RECID = 0;
+export const TABLEID = 1;
+export const DATAAREAID = 2;
+export const RECVERSION = 3;
+export const CREATEDDATETIME = 4;
+export const CREATEDBY = 5;
+export const MODIFIEDDATETIME = 6;
+export const MODIFIEDBY = 7;
+
+export const SYSTEM_FIELDS: { name: string; type: Type }[] = [
+  { name: 'RecId', type: INT64 },
+  { name: 'TableId', type: INT },
+  { name: 'DataAreaId', type: { k: 'str', length: 4 } },
+  { name: 'RecVersion', type: INT },
+  { name: 'CreatedDateTime', type: UTCDATETIME },
+  { name: 'CreatedBy', type: { k: 'str', length: 20 } },
+  { name: 'ModifiedDateTime', type: UTCDATETIME },
+  { name: 'ModifiedBy', type: { k: 'str', length: 20 } },
+];
+
+/** A field of the system that this table does not keep. */
+export const isOff = ({ created, modified }: Pick<TableDesign, 'created' | 'modified'>, at: number): boolean =>
+  (!created && (at === CREATEDDATETIME || at === CREATEDBY)) || (!modified && (at === MODIFIEDDATETIME || at === MODIFIEDBY));
+
+/** The number of a field, as fieldNum gives it. Only equality means something: a real environment has other numbers. */
+export const FIRST_SYSTEM_FIELD = 60_000;
+export const fieldId = (at: number): number => (at < SYSTEM_FIELDS.length ? FIRST_SYSTEM_FIELD + at : at - SYSTEM_FIELDS.length + 1);
+
+/** The place of a field in the record, or -1. */
+export function fieldAt(id: number, count: number): number {
+  const at = id >= FIRST_SYSTEM_FIELD ? id - FIRST_SYSTEM_FIELD : id + SYSTEM_FIELDS.length - 1;
+  return (id >= FIRST_SYSTEM_FIELD ? at < SYSTEM_FIELDS.length : id > 0 && at < count) ? at : -1;
+}
+
+/** A field looks like a public variable of a class to the checker. */
+export function fieldDecl(name: string, start = 0, end = 0): FieldDecl {
+  return {
+    modifiers: ['public'], attributes: [], type: { name: '', start, end }, variable: { name, isArray: false, start, end }, start, end,
+  };
+}
+
+// ---- table files
+
+const MARK = '\n/*@table\n';
+const END = '\n*/\n';
+
+/** The code comes first, so that its lines have the same numbers in the file and in the editor. */
+export function splitTableFile(text: string): { code: string; design: string; at: number } {
+  const at = text.lastIndexOf(MARK);
+  if (at < 0) return { code: text, design: '', at: text.length };
+  return { code: text.slice(0, at + 1), design: text.slice(at + MARK.length).replace(/\n\*\/\s*$/, ''), at: at + MARK.length };
+}
+
+/** The file with other code and the same design. */
+export function withCode(text: string, code: string): string {
+  return `${code.replace(/\n*$/, '')}${MARK}${splitTableFile(text).design}${END}`;
+}
+
+/** One field or index per line. The messages about them and the comparison of versions need that. */
+export function writeTableFile(code: string, d: TableDesign): string {
+  const { fields, indexes, ...rest } = d;
+  const head = JSON.stringify({ label: rest.label, type: rest.type, company: rest.company, created: rest.created, modified: rest.modified }).slice(0, -1);
+  const lines = (list: object[]): string => (list.length ? `${list.map((x) => JSON.stringify(x)).join(',\n')}\n` : '');
+  // A label with */ would end the comment.
+  const design = (text: string): string => text.replaceAll('*/', '*\\/');
+  const f = fields.map(({ name, type, label, mandatory }) => ({ name, type, label, mandatory }));
+  const i = indexes.map(({ name, fields: list, unique }) => ({ name, fields: list, unique }));
+  return `${code.replace(/\n*$/, '')}${MARK}${design(`${head},"fields":[\n${lines(f)}],"indexes":[\n${lines(i)}]}`)}${END}`;
+}
+
+export function readDesign(design: string): TableDesign | undefined {
+  try {
+    const data = JSON.parse(design) as Partial<TableDesign>;
+    if (!Array.isArray(data.fields) || !Array.isArray(data.indexes)) return undefined;
+    return {
+      label: String(data.label ?? ''),
+      type: TABLE_KINDS.find((k) => k === data.type) ?? 'Regular',
+      company: data.company !== false,
+      created: data.created === true,
+      modified: data.modified === true,
+      fields: data.fields.map((f) => ({ name: String(f.name ?? ''), type: String(f.type ?? ''), label: String(f.label ?? ''), mandatory: f.mandatory === true })),
+      indexes: data.indexes.map((i) => ({ name: String(i.name ?? ''), fields: (Array.isArray(i.fields) ? i.fields : []).map(String), unique: i.unique === true })),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads the design of a table file and reports what is wrong with the names. The checker looks at the types. */
+export function parseTable(file: SourceFile, bag: DiagnosticBag): TableInfo {
+  const { design, at } = splitTableFile(file.text);
+  const data = readDesign(design);
+  const empty: TableDesign = { label: '', type: 'Regular', company: true, created: false, modified: false, fields: [], indexes: [] };
+  if (!data) {
+    bag.add('syntax', 'This table file is damaged. Its fields and indexes cannot be read.', Math.min(at, file.text.length - 1), file.text.length);
+    return { ...empty, fieldAt: [], indexAt: [] };
+  }
+  const first = bag.lineOf(at);
+  const start = (line: number): number => bag.starts[line] ?? 0;
+  const fieldLines = data.fields.map((_, i) => start(first + i));
+  const indexLines = data.indexes.map((_, i) => start(first + data.fields.length + 1 + i));
+  const info: TableInfo = { ...data, fields: [], indexes: [], fieldAt: [], indexAt: [] };
+  const report = (message: string, from: number): void => bag.add('name', message, from, endOfLine(file.text, from));
+  const taken = new Set(SYSTEM_FIELDS.map((f) => f.name.toLowerCase()));
+  data.fields.forEach((f, i) => {
+    const key = f.name.toLowerCase();
+    if (!/^[A-Za-z_]\w*$/.test(f.name)) return report(f.name ? `${f.name} cannot be the name of a field. Use letters, digits and _.` : 'This field has no name.', fieldLines[i]);
+    if (SYSTEM_FIELDS.some((s) => s.name.toLowerCase() === key)) return report(`${f.name} is a field of the system. Every table has it already.`, fieldLines[i]);
+    if (taken.has(key)) return report(`There are two fields with the name ${f.name}.`, fieldLines[i]);
+    taken.add(key);
+    info.fields.push(f);
+    info.fieldAt.push(fieldLines[i]);
+  });
+  const names = new Set<string>();
+  data.indexes.forEach((x, i) => {
+    if (!/^[A-Za-z_]\w*$/.test(x.name)) return report(x.name ? `${x.name} cannot be the name of an index. Use letters, digits and _.` : 'This index has no name.', indexLines[i]);
+    if (names.has(x.name.toLowerCase())) return report(`There are two indexes with the name ${x.name}.`, indexLines[i]);
+    if (!x.fields.length) return report(`The index ${x.name} has no fields.`, indexLines[i]);
+    const wrong = x.fields.find((f) => !taken.has(f.toLowerCase()));
+    if (wrong !== undefined) return report(`The index ${x.name} has the field ${wrong}, but the table does not.`, indexLines[i]);
+    names.add(x.name.toLowerCase());
+    info.indexes.push(x);
+    info.indexAt.push(indexLines[i]);
+  });
+  return info;
+}
+
+export function endOfLine(text: string, from: number): number {
+  const at = text.indexOf('\n', from);
+  return at < 0 ? text.length : at;
+}
+
+/** The code of a table is a class with the name of the table. Without code, the table has only its fields. */
+export function tableDecl(file: SourceFile, classes: ClassDecl[], bag: DiagnosticBag): ClassDecl {
+  const [decl, second] = classes;
+  if (second) bag.add('syntax', `A table file has only the class ${file.name}.`, second.nameStart, second.nameEnd);
+  if (decl) {
+    if (decl.name.toLowerCase() !== file.name.toLowerCase()) bag.add('name', `The code of this table must be the class ${file.name}.`, decl.nameStart, decl.nameEnd);
+    if (decl.base?.name.toLowerCase() !== 'common') bag.add('name', `Write public class ${file.name} extends common.`, decl.nameStart, decl.nameEnd);
+    if (decl.interfaces.length) bag.unsupported('a table that implements an interface', decl.interfaces[0].start, decl.interfaces[0].end);
+    if (decl.fields.length) bag.unsupported('variables in the code of a table', decl.fields[0].start, decl.fields[0].end);
+    return { ...decl, base: undefined, interfaces: [], fields: [] };
+  }
+  return {
+    name: file.name, nameStart: 0, nameEnd: 1, isInterface: false, modifiers: ['public'], attributes: [], interfaces: [], fields: [], methods: [], start: 0, end: 1,
+  };
+}

@@ -1,10 +1,10 @@
 // Turns a checked method into bytecode. It only sees methods of files without an error.
 
-import type { BinaryOp, Expr, MethodDecl, Stmt, Variable } from './ast.ts';
-import { ANY_OPERATORS, GOES_ON_THROWING, Op, type ArrayStart, type FunctionCode, type TryCode } from './bytecode.ts';
+import type { BinaryOp, Expr, MethodDecl, Query, Stmt, Variable } from './ast.ts';
+import { ANY_OPERATORS, GOES_ON_THROWING, Op, type ArrayStart, type FunctionCode, type SearchCode, type TryCode } from './bytecode.ts';
 import { memberIndex } from './builtins.ts';
 import { findMethod, initializers, type ClassSymbol } from './classes.ts';
-import { DEC_ZERO } from './decimal.ts';
+import { DEC_ZERO, decFromInt } from './decimal.ts';
 import { SYSTEM_ENUMS } from './enums.ts';
 import { EMPTY_CON, EMPTY_GUID, type Value } from './runtime.ts';
 import { typeKey, type Type } from './types.ts';
@@ -35,6 +35,7 @@ export function defaultValue(type: Type): Value {
 
 /** The array a variable of a class starts with, or nothing for a plain variable. */
 export function arrayStart(v: Variable, index: number): ArrayStart | undefined {
+  if (v.type!.k === 'record') return { index, size: 0, zero: null, record: v.type!.cls };
   if (v.type!.k !== 'array') return undefined;
   return { index, size: v.type!.size ?? 0, zero: defaultValue(v.type!.of) };
 }
@@ -88,6 +89,7 @@ const CONVERSIONS: Record<string, number> = {
   'guid>boolean': Op.TRUTH,
   'container>boolean': Op.TRUTH,
   'class>boolean': Op.TRUTH,
+  'record>boolean': Op.TRUTH,
 };
 
 /** The enums of the system with values whose number no source confirms. */
@@ -127,7 +129,7 @@ export function starter(method: MethodDecl, file: string, inits: MethodDecl[] = 
   // The only parameter that a started method can have is the Args of main.
   for (let i = 0; i < info.params.length; i++) code.push(Op.CALL_BUILTIN, memberIndex('args', 'new')!, 0);
   code.push(Op.CALL, info.index, info.params.length, Op.RETURN);
-  return { name: '', file, code: Int32Array.from(code), constants: [], initial: [], variables: [], params: 0, types: [], returns: 'anytype', tries: [], positions: Int32Array.of(0, method.start) };
+  return { name: '', file, code: Int32Array.from(code), constants: [], initial: [], variables: [], params: 0, types: [], returns: 'anytype', tries: [], searches: [], positions: Int32Array.of(0, method.start) };
 }
 
 /** Runs one test method with an object of its own: new, setUp, the test and tearDown, even after an error. */
@@ -185,6 +187,7 @@ class Generator {
   private readonly constantIndex = new Map<string, number>();
   private readonly positions: number[] = [];
   private readonly tries: TryCode[] = [];
+  private readonly searches: SearchCode[] = [];
   private regions: Region[] = [];
 
   constructor(method: MethodDecl) {
@@ -214,7 +217,7 @@ class Generator {
     for (const s of method.body) this.statement(s);
     // A method that ends without return gives the empty value of its type.
     this.at(Math.max(method.start, method.end - 1));
-    this.constant(defaultValue(info.returns));
+    this.empty(info.returns);
     this.emit(Op.RETURN);
     return this.finish(name, file);
   }
@@ -255,6 +258,7 @@ class Generator {
       types: info.params.map(typeKey),
       returns: typeKey(info.returns),
       tries: this.tries,
+      searches: this.searches,
       positions: Int32Array.from(this.positions),
     };
   }
@@ -287,6 +291,20 @@ class Generator {
     else this.emit(Op.CONST, this.pool(value));
   }
 
+  /** The value of a variable that has no start value. */
+  private empty(type: Type): void {
+    if (type.k === 'record') this.emit(Op.NEW_RECORD, type.cls);
+    else this.constant(defaultValue(type));
+  }
+
+  /** The variables and values of a select, and the instruction that uses them. */
+  private search(op: number, q: Query, change?: SearchCode['change']): void {
+    this.values(q.buffers!);
+    this.values(q.params!);
+    this.at(q.start);
+    this.emit(op, this.searches.push({ plan: q.plan!, change, buffers: q.buffers!.length }) - 1, q.params!.length);
+  }
+
   /** The position of a value in the list of constants. */
   private pool(value: Value): number {
     const key = value !== null && typeof value === 'object' && 'm' in value ? `real ${value.m} ${value.s}` : typeof value === 'object' ? JSON.stringify(value) : `${typeof value} ${value}`;
@@ -314,7 +332,7 @@ class Generator {
           this.at(v.start);
           if (v.type!.k === 'array') this.emit(Op.NEW_ARRAY, v.type!.size ?? 0, this.pool(defaultValue(v.type!.of)));
           else if (v.init) this.expr(v.init);
-          else this.constant(defaultValue(v.type!));
+          else this.empty(v.type!);
           this.emit(Op.STORE, v.slot!);
         }
         return;
@@ -327,14 +345,14 @@ class Generator {
         return;
       case 'step': {
         const type = s.target.type!;
-        if (s.target.k === 'name' && !s.target.outer) {
+        if (s.target.k === 'name' && !s.target.outer && type.k !== 'real') {
           this.emit(type.k === 'int64' ? Op.STEP_LONG : Op.STEP_INT, s.target.slot!, s.by);
           return;
         }
         this.address(s.target);
         this.current(s.target);
-        this.constant(type.k === 'int64' ? BigInt(s.by) : s.by);
-        this.emit(type.k === 'int64' ? Op.ADD_LONG : Op.ADD_INT);
+        this.constant(type.k === 'int64' ? BigInt(s.by) : type.k === 'real' ? decFromInt(s.by) : s.by);
+        this.emit(type.k === 'int64' ? Op.ADD_LONG : type.k === 'real' ? Op.ADD_REAL : Op.ADD_INT);
         this.store(s.target);
         return;
       }
@@ -424,6 +442,40 @@ class Generator {
         return;
       case 'retry':
         return this.retry();
+      case 'select':
+        this.search(Op.SEARCH, s.query);
+        if (!s.query.noFetch) this.emit(Op.FETCH, 0);
+        this.emit(Op.POP);
+        return;
+      case 'whileSelect': {
+        this.search(Op.SEARCH, s.query);
+        this.emit(Op.STORE, s.slot!);
+        const top = this.code.length;
+        this.at(s.query.start);
+        this.emit(Op.LOAD, s.slot!, Op.FETCH, 1);
+        const out = this.jump(Op.JUMP_FALSE);
+        const loop = this.loop(s.body);
+        this.land(...loop.continues);
+        this.emit(Op.JUMP, top);
+        this.land(out, ...loop.breaks);
+        return;
+      }
+      case 'nextRecord':
+        this.expr(s.buffer);
+        this.emit(Op.NEXT_RECORD);
+        return;
+      case 'change': {
+        const { query, plan, kind } = s.change;
+        this.search(Op.CHANGE, query, plan);
+        this.emit(Op.STORE, s.slot!);
+        // A table with its own method insert, update or delete gets a call for each record.
+        const top = this.code.length;
+        this.emit(Op.NEXT_CHANGE, s.slot!, -1);
+        const done = this.code.length - 1;
+        this.emit(Op.SEND, this.pool(kind), 0, Op.POP, Op.JUMP, top);
+        this.land(done);
+        return;
+      }
       case 'tts':
         this.emit(Op.TTS, s.op === 'begin' ? 0 : s.op === 'commit' ? 1 : 2);
         return;
@@ -580,6 +632,9 @@ class Generator {
   private address(e: Expr): void {
     if (e.k === 'field') {
       this.expr(e.x);
+    } else if (e.k === 'fieldById') {
+      this.expr(e.x);
+      this.expr(e.id);
     } else if (e.k === 'index') {
       this.expr(e.x);
       this.expr(e.index);
@@ -590,6 +645,7 @@ class Generator {
   private current(e: Expr): void {
     if (e.k === 'field') this.emit(Op.DUP, Op.LOAD_FIELD, e.index);
     else if (e.k === 'index') this.emit(Op.DUP2, Op.LOAD_INDEX);
+    else if (e.k === 'fieldById') this.emit(Op.DUP2, Op.LOAD_ID);
     else this.expr(e);
   }
 
@@ -606,6 +662,9 @@ class Generator {
         return;
       case 'index':
         this.emit(Op.STORE_INDEX);
+        return;
+      case 'fieldById':
+        this.emit(Op.STORE_ID);
         return;
       default:
         throw new Error(`Cannot store into ${e.k}`);
@@ -671,7 +730,28 @@ class Generator {
         this.expr(e.index);
         this.at(e.start);
         this.emit(Op.LOAD_INDEX);
+        if (e.type!.k === 'record') this.emit(Op.RECORD, e.type!.cls);
         return;
+      case 'fieldById':
+        this.expr(e.x);
+        this.expr(e.id);
+        this.at(e.start);
+        this.emit(Op.LOAD_ID);
+        return;
+      case 'newRecord':
+        this.empty(e.type!);
+        return;
+      case 'selectExpr': {
+        const { buffers } = e.query;
+        for (const b of buffers!) {
+          this.empty(b.type!);
+          this.store(b);
+        }
+        this.search(Op.SEARCH, e.query);
+        this.emit(Op.FETCH, 0, Op.POP);
+        this.expr(buffers![0]);
+        return;
+      }
       case 'unary':
         if (e.op === '-' && e.x.k === 'int') {
           this.constant(-e.x.value | 0);

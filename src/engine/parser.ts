@@ -2,8 +2,10 @@
 // so that the Error List shows more than the first mistake.
 
 import type {
-  AssignOp, Attribute, BinaryOp, CatchBlock, ClassDecl, Expr, FieldDecl, FileAst, MethodDecl, Parameter, Stmt, SwitchCase, TypeRef, Variable,
+  AssignOp, Attribute, BinaryOp, CatchBlock, Change, ClassDecl, Expr, FieldDecl, FieldRef, FileAst, MethodDecl, Parameter, Query, Source, Stmt,
+  SwitchCase, TypeRef, Variable,
 } from './ast.ts';
+import type { Aggregate, JoinKind } from './data/query.ts';
 import type { Dec } from './decimal.ts';
 import { tokenize, type Token } from './lexer.ts';
 import type { DiagnosticBag } from './source.ts';
@@ -17,8 +19,16 @@ const MODIFIERS = new Set(['public', 'private', 'protected', 'internal', 'static
 // X++ has its own levels: & ^ and shifts bind like *, | binds like +, && and || are equal.
 const MULTIPLICATIVE = new Set(['*', '/', 'div', 'mod', '<<', '>>', '&', '^']);
 const ADDITIVE = new Set(['+', '-', '|']);
-const RELATIONAL = new Set(['<', '<=', '==', '!=', '>', '>=', 'like', 'as', 'is']);
+const RELATIONAL = new Set(['<', '<=', '==', '!=', '>', '>=', 'like', 'as', 'is', 'in']);
 const LOGICAL = new Set(['&&', '||']);
+
+/** Words between select and the fields that only tell a database how to work. The result stays the same. */
+const HINTS = new Set(['firstfast', 'forceplaceholders', 'forceliterals', 'forceselectorder', 'forcenestedloop', 'repeatableread', 'optimisticlock', 'generateonly']);
+const FIRST: Record<string, number> = { firstonly: 1, firstonly1: 1, firstonly10: 10, firstonly100: 100, firstonly1000: 1000 };
+const AGGREGATES = new Set(['count', 'sum', 'avg', 'minof', 'maxof']);
+/** Words that can follow a field in a statement for tables. */
+const BEHIND_FIELDS = new Set(['where', 'join', 'outer', 'exists', 'notexists', 'order', 'group', 'index', 'in', 'setting', 'from', 'asc', 'desc', 'having']);
+const JOINS = new Set(['join', 'outer', 'exists', 'notexists']);
 
 const MAX_NESTING = 200;
 
@@ -388,7 +398,7 @@ class Parser {
     if (t.kind !== 'id') return false;
     const after = this.peek();
     if (after.kind === 'id') {
-      return !['like', 'is', 'as', 'div', 'mod'].includes(after.word) && (!RESERVED.has(t.word) || PRIMITIVE_TYPES.includes(t.word));
+      return !['like', 'is', 'as', 'in', 'div', 'mod'].includes(after.word) && (!RESERVED.has(t.word) || PRIMITIVE_TYPES.includes(t.word));
     }
     if (t.word === 'str' && after.kind === 'int') return true;
     return PRIMITIVE_TYPES.includes(t.word) && !RESERVED.has(after.word) && after.word !== '(' && after.word !== '=' && RESERVED.has(t.word);
@@ -400,7 +410,12 @@ class Parser {
     while (this.peek(i).kind === 'id' && this.peek(i + 1).word === '.') i += 2;
     if (this.peek(i).kind !== 'id') return;
     const after = this.peek(i + 1);
-    const dotted = i > 0 && (after.word === '::' || (after.kind === 'id' && !RESERVED.has(after.word)) || after.word === '<');
+    // List<System.Int32> has only names between < and >, a comparison such as a.b < 3 does not.
+    let j = i + 2;
+    while (this.peek(j).kind === 'id' && this.peek(j + 1).word === '.') j += 2;
+    const isGeneric = after.word === '<' && this.peek(j).kind === 'id' && this.peek(j + 1).word === '>';
+    const isName = after.kind === 'id' && !RESERVED.has(after.word) && !BEHIND_FIELDS.has(after.word);
+    const dotted = i > 0 && (after.word === '::' || isName || isGeneric);
     if (dotted || (after.word === '[' && [']', ','].includes(this.peek(i + 2).word))) {
       this.unsupported('.NET types', this.token.start, this.peek(i).end);
     }
@@ -440,9 +455,34 @@ class Parser {
       }
       case 'while': {
         this.next();
-        if (this.is('select')) this.unsupported('while select');
+        if (this.is('select')) {
+          this.next();
+          const query = this.query(start);
+          return done({ k: 'whileSelect' as const, query, body: this.body('while select') });
+        }
         const test = this.condition('while');
         return done({ k: 'while' as const, test, body: this.body('while') });
+      }
+      case 'select': {
+        this.next();
+        const query = this.query(start);
+        this.expect(';', 'after this select');
+        return done({ k: 'select' as const, query });
+      }
+      case 'next': {
+        if (this.peek().kind !== 'id' || this.peek(2).word !== ';') break;
+        this.next();
+        const { text: name, start: from, end } = this.next();
+        this.expect(';', 'after next');
+        return done({ k: 'nextRecord' as const, buffer: { k: 'name' as const, name, start: from, end } });
+      }
+      case 'insert_recordset':
+      case 'update_recordset':
+      case 'delete_from': {
+        this.next();
+        const change = t.word === 'insert_recordset' ? this.insertRecordset(start) : this.changeRecordset(start, t.word === 'delete_from' ? 'delete' : 'update');
+        this.expect(';', `after this ${t.word}`);
+        return done({ k: 'change' as const, change });
       }
       case 'do': {
         this.next();
@@ -731,6 +771,140 @@ class Parser {
     return { k: 'switch', value, cases, start, end: this.previousEnd };
   }
 
+  // ---- tables
+
+  /** Everything behind the word select. */
+  private query(start: number): Query {
+    const query: Query = { sources: [], forUpdate: false, pessimistic: false, reverse: false, noFetch: false, start, end: start };
+    for (;;) {
+      const { word } = this.token;
+      // A variable can have the name of one of these words.
+      const after = this.peek();
+      const isOption = after.kind === 'id' ? !['where', 'join', 'order', 'group', 'index', 'exists', 'notexists', 'outer'].includes(after.word) || after.word === word : ['*', ':', '('].includes(after.word);
+      if (!isOption) break;
+      if (HINTS.has(word)) this.next();
+      else if (Object.hasOwn(FIRST, word)) query.first = FIRST[this.next().word];
+      else if (word === 'forupdate') query.forUpdate = Boolean(this.next());
+      else if (word === 'pessimisticlock') query.forUpdate = query.pessimistic = Boolean(this.next());
+      else if (word === 'reverse') query.reverse = Boolean(this.next());
+      else if (word === 'nofetch') query.noFetch = Boolean(this.next());
+      else if (word === 'crosscompany') {
+        this.next();
+        query.companies = this.accept(':') ? this.unary() : true;
+      } else if (word === 'validtimestate') this.unsupported('validTimeState');
+      else break;
+    }
+    query.sources.push(this.source('inner'));
+    while (JOINS.has(this.token.word)) {
+      const { word } = this.token;
+      if (word !== 'join') {
+        this.next();
+        if (!this.is('join')) this.fail(`${this.describe()}, but join belongs after ${word}.`);
+      }
+      this.next();
+      query.sources.push(this.source(word === 'join' ? 'inner' : (word as JoinKind)));
+    }
+    query.end = this.previousEnd;
+    return query;
+  }
+
+  /** The fields and the variable of one table, with its index, order by, group by and where. */
+  private source(join: JoinKind): Source {
+    const { start } = this.token;
+    let fields: FieldRef[] | undefined;
+    if (this.accept('*')) this.expect('from', 'after the *');
+    else if (this.peek().word === 'from' || this.peek().word === ',' || (AGGREGATES.has(this.token.word) && this.peek().word === '(')) {
+      fields = this.fieldList(true);
+      this.expect('from', 'after the fields');
+    }
+    const name = this.name('a variable of a table');
+    if (this.is('.') || this.is('(')) this.fail('Only the name of a variable belongs here.', name.start, this.token.end);
+    const source: Source = { join, name: name.text, fields, order: [], group: [], start: name.start, end: name.end };
+    for (;;) {
+      if (this.is('index')) {
+        this.next();
+        this.accept('hint');
+        const index = this.name('an index');
+        source.index = { name: index.text, start: index.start, end: index.end };
+      } else if (this.is('order') || this.is('group')) {
+        const { word } = this.next();
+        this.accept('by');
+        source[word as 'order' | 'group'].push(...this.fieldList(false));
+      } else break;
+    }
+    if (this.accept('where')) source.where = this.expression();
+    if (this.is('order') || this.is('group') || this.is('index')) this.fail(`${this.token.text} belongs in front of where.`);
+    if (this.is('having')) this.fail('X++ has no having.');
+    if (this.is('where')) this.fail('There is one where already. Combine the conditions with &&.');
+    source.end = name.end;
+    if (start < source.start && fields) source.start = name.start;
+    return source;
+  }
+
+  private fieldList(aggregates: boolean): FieldRef[] {
+    const list: FieldRef[] = [];
+    do {
+      const { start, word } = this.token;
+      if (AGGREGATES.has(word) && this.peek().word === '(') {
+        if (!aggregates) this.fail(`${this.token.text} belongs between select and from.`);
+        this.next();
+        this.next();
+        const field = this.name('a field');
+        this.expect(')', 'after the field');
+        list.push({ name: field.text, aggregate: word as Aggregate, start, end: this.previousEnd });
+        continue;
+      }
+      let field = this.name('a field');
+      let buffer: string | undefined;
+      if (this.accept('.')) {
+        buffer = field.text;
+        field = this.name('a field');
+      }
+      const ref: FieldRef = { name: field.text, buffer, start, end: field.end };
+      if (!aggregates && (this.is('asc') || this.is('desc'))) ref.desc = this.next().word === 'desc';
+      list.push(ref);
+    } while (this.accept(','));
+    return list;
+  }
+
+  /** insert_recordset target (A, B) select A, B from source ... */
+  private insertRecordset(start: number): Change {
+    const name = this.name('a variable of a table');
+    this.expect('(', 'before the fields');
+    const fields = this.fieldList(false);
+    this.expect(')', 'after the fields');
+    if (!this.is('select')) this.fail(`${this.describe()}, but select belongs here.`);
+    const query = this.query(this.next().start);
+    return { kind: 'insert', query, target: { name: name.text, start: name.start, end: name.end }, fields, values: [], start, end: this.previousEnd };
+  }
+
+  /** update_recordset buffer setting A = 1 where ...   delete_from buffer where ... */
+  private changeRecordset(start: number, kind: 'update' | 'delete'): Change {
+    const fields: FieldRef[] = [];
+    const values: Expr[] = [];
+    const name = this.name('a variable of a table');
+    if (kind === 'update') {
+      this.expect('setting', 'after the variable');
+      do {
+        const field = this.name('a field');
+        this.expect('=', 'after the field');
+        fields.push({ name: field.text, start: field.start, end: field.end });
+        values.push(this.expression());
+      } while (this.accept(','));
+    }
+    const first: Source = { join: 'inner', name: name.text, order: [], group: [], start: name.start, end: name.end };
+    if (this.accept('where')) first.where = this.expression();
+    const query: Query = { sources: [first], forUpdate: false, pessimistic: false, reverse: false, noFetch: false, start, end: start };
+    while (JOINS.has(this.token.word)) {
+      const { word } = this.token;
+      if (word !== 'join') this.next();
+      this.expect('join', `after ${word}`);
+      query.sources.push(this.source(word === 'join' ? 'inner' : (word as JoinKind)));
+    }
+    query.end = this.previousEnd;
+    return { kind, query, fields, values, start, end: this.previousEnd };
+  }
+
   // ---- expressions
 
   private expression(): Expr {
@@ -789,8 +963,15 @@ class Parser {
     let x = this.primary();
     for (;;) {
       if (this.is('.')) {
+        // Conformance pI60: "Invalid token '.'"
+        if (x.k === 'index') this.fail('A point cannot follow an element of an array. Put the element into a variable first.');
         this.next();
-        if (this.is('(')) this.unsupported('fields by number');
+        if (this.accept('(')) {
+          const id = this.expression();
+          this.expect(')', 'after the number of the field');
+          x = { k: 'fieldById', x, id, start: x.start, end: this.previousEnd };
+          continue;
+        }
         const name = this.token;
         if (name.kind !== 'id') this.fail(`${this.describe()}, but a name belongs after the point.`);
         this.next();
@@ -835,6 +1016,12 @@ class Parser {
         throw new Abandon();
       case 'op':
         if (this.accept('(')) {
+          if (this.is('select')) {
+            const from = this.next().start;
+            const query = this.query(from);
+            this.expect(')', 'after this select');
+            return { k: 'selectExpr', query, start, end: this.previousEnd };
+          }
           const inner = this.expression();
           if (this.is('=')) this.fail('One = gives a variable a value. Use == to compare.');
           this.expect(')', 'to close the (');
@@ -895,7 +1082,7 @@ class Parser {
       const args = this.args();
       return { k: 'super', args, start, end: this.previousEnd };
     }
-    if (t.word === 'select') this.unsupported('select');
+    if (t.word === 'select') this.fail('A select that gives a value stands in ( ), such as (select CustTable).Name.');
     if (t.word === 'next' && this.peek().kind === 'id' && this.peek(2).word === '(') {
       this.next();
       const name = this.next();

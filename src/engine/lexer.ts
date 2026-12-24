@@ -36,6 +36,9 @@ const INT_MAX = 0x7fffffffn;
 const INT64_MAX = 0x7fffffffffffffffn;
 /** Macros that use macros. A macro that uses itself ends here. */
 const MAX_MACRO_DEPTH = 40;
+
+/** The macro libraries of the system, as far as conformance pG43 and pH27 show them. */
+const LIBRARIES: Record<string, Record<string, string>> = { aot: { TablesPath: "'\\\\Data Dictionary\\\\Tables'" } };
 /** Macros can multiply themselves. No honest file gets near this. */
 const MAX_TOKENS = 500_000;
 
@@ -355,7 +358,7 @@ class Lexer {
           return at;
         }
         case 'macrolib':
-          this.unknown(name, report, start, at);
+          if (!this.library(name)) this.unknown(name, report, start, at);
           return at;
         default: {
           const macro = this.macros.get(key);
@@ -385,6 +388,8 @@ class Lexer {
     }
 
     const macro = this.macros.get(directive);
+    // #AOT alone means #macrolib.AOT (conformance pG43 and pH27).
+    if (!macro && this.library(directive)) return at;
     if (!macro) {
       if (!directive) report('syntax', 'The name of a macro belongs after #.', start, at);
       else if (directive === 'else') notYet('#else', start, at);
@@ -418,6 +423,13 @@ class Lexer {
     this.run(macro.body.replace(/%(\d+)/g, (_, n: string) => args[Number(n) - 1] ?? ''), site ?? { start, end: at });
     this.depth--;
     return at;
+  }
+
+  /** Takes over the macros of a library that the engine knows. */
+  private library(name: string): boolean {
+    const macros = Object.entries(LIBRARIES[name.toLowerCase()] ?? {});
+    for (const [macro, body] of macros) this.set(macro, body);
+    return macros.length > 0;
   }
 
   private set(name: string, body: string): void {

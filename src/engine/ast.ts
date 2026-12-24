@@ -1,5 +1,7 @@
 // The syntax tree. The parser creates it and the checker fills in the fields marked "checker".
 
+import type { ChangePlan } from './data/change.ts';
+import type { Aggregate, JoinKind, QueryPlan } from './data/query.ts';
 import type { Dec } from './decimal.ts';
 import type { Type } from './types.ts';
 
@@ -15,7 +17,7 @@ interface ExprNode extends Node {
 
 export type BinaryOp =
   | '+' | '-' | '*' | '/' | 'div' | 'mod' | '&' | '|' | '^' | '<<' | '>>'
-  | '==' | '!=' | '<' | '<=' | '>' | '>=' | 'like' | 'as' | 'is' | '&&' | '||';
+  | '==' | '!=' | '<' | '<=' | '>' | '>=' | 'like' | 'as' | 'is' | 'in' | '&&' | '||';
 
 export type Expr = ExprNode &
   (
@@ -45,9 +47,20 @@ export type Expr = ExprNode &
     | { k: 'super'; args: Expr[] }
     /** next name(...) in a method that wraps another one */
     | { k: 'next'; name: string; nameStart: number; args: Expr[] }
+    /** record.(number) */
+    | { k: 'fieldById'; x: Expr; id: Expr }
+    /** (select CustGroup from CustGroup), a record without a variable. */
+    | { k: 'selectExpr'; query: Query }
     /** eventhandler(this.method) or eventhandler(Class::method) */
     | { k: 'handler'; x?: Expr; cls?: string; name: string; nameStart: number; /** checker */ method?: MethodDecl }
     // The checker puts the following ones into the tree.
+    /** An empty record of a table. */
+    | { k: 'newRecord' }
+    /** Inside of a where: a field of a record that the search looks at. */
+    | { k: 'column'; source: number; at: number }
+    | { k: 'columnById'; source: number; id: Expr }
+    /** Inside of a where: enum field in container */
+    | { k: 'inList'; x: Expr; list: Expr }
     /** A value that changes its type. */
     | { k: 'convert'; x: Expr }
     /** The value that lies on the stack already: the x in x += 1. */
@@ -129,6 +142,11 @@ export type Stmt = Node &
     | { k: 'retry' }
     | { k: 'tts'; op: 'begin' | 'commit' | 'abort' }
     | { k: 'company'; company: Expr; body: Stmt; /** checker */ slot?: number }
+    | { k: 'select'; query: Query }
+    | { k: 'whileSelect'; query: Query; body: Stmt; /** checker */ slot?: number }
+    /** next buffer; */
+    | { k: 'nextRecord'; buffer: Expr }
+    | { k: 'change'; change: Change; /** checker */ slot?: number }
     | { k: 'print'; args: Expr[] }
     | { k: 'break' }
     | { k: 'continue' }
@@ -136,6 +154,55 @@ export type Stmt = Node &
     | { k: 'block'; body: Stmt[] }
     | { k: 'empty' }
   );
+
+/** A field in the list of a select, or behind order by and group by. */
+export interface FieldRef extends Node {
+  name: string;
+  /** The variable in front of the point. */
+  buffer?: string;
+  aggregate?: Aggregate;
+  desc?: boolean;
+}
+
+/** One table of a select statement: the first one, or one behind join. */
+export interface Source extends Node {
+  join: JoinKind;
+  name: string;
+  /** Missing for all fields. */
+  fields?: FieldRef[];
+  index?: FieldRef;
+  order: FieldRef[];
+  group: FieldRef[];
+  where?: Expr;
+}
+
+export interface Query extends Node {
+  sources: Source[];
+  first?: number;
+  forUpdate: boolean;
+  pessimistic: boolean;
+  reverse: boolean;
+  noFetch: boolean;
+  /** true, or the container with the names of the companies. */
+  companies?: true | Expr;
+  /** checker */
+  plan?: QueryPlan;
+  buffers?: Expr[];
+  params?: Expr[];
+}
+
+/** insert_recordset, update_recordset and delete_from */
+export interface Change extends Node {
+  kind: 'insert' | 'update' | 'delete';
+  query: Query;
+  /** For insert: the variable of the table, and its fields. */
+  target?: { name: string; start: number; end: number };
+  fields: FieldRef[];
+  /** For update: the new values. */
+  values: Expr[];
+  /** checker */
+  plan?: ChangePlan;
+}
 
 export interface Parameter extends Node {
   type: TypeRef;

@@ -1,0 +1,44 @@
+// The rows of a table as text, for the Data panel.
+
+import type { Program } from '../bytecode.ts';
+import { decToText, type Dec } from '../decimal.ts';
+import { formatValue, isRec, toAny, type Value } from '../runtime.ts';
+import { DATAAREAID, RECID, SYSTEM_FIELDS } from '../tables.ts';
+import { loadData, type Row, type StoredData } from './store.ts';
+
+export interface TableView {
+  label: string;
+  columns: { name: string; label: string; isNumber: boolean }[];
+  rows: string[][];
+  /** Rows of the table. The list above can be shorter. */
+  total: number;
+}
+
+const NUMBERS = ['int', 'int64', 'real'];
+
+export function showTable(program: Program, name: string, stored: StoredData, limit: number): TableView | undefined {
+  const key = name.toLowerCase();
+  const table = program.classes.find((c) => c.table?.name.toLowerCase() === key)?.table;
+  if (!table) return undefined;
+  const rows = loadData(program, stored).tables[key] ?? new Map<bigint, Row>();
+  const columns = [
+    ...table.fields.map((f, i) => ({ name: f.name, label: f.label, type: f.type, at: SYSTEM_FIELDS.length + i })),
+    ...(table.company ? [{ name: 'DataAreaId', label: 'Company', type: 'str', at: DATAAREAID }] : []),
+    { name: 'RecId', label: 'Record number', type: 'int64', at: RECID },
+  ];
+  return {
+    label: table.label,
+    columns: columns.map(({ name: column, label, type }) => ({ name: column, label, isNumber: NUMBERS.includes(type.split(':')[0]) })),
+    rows: [...rows.values()].slice(0, limit).map((row) => columns.map(({ at, type }) => cell(row[at], type, program))),
+    total: rows.size,
+  };
+}
+
+function cell(value: Value, type: string, program: Program): string {
+  if (type.startsWith('real')) return decToText(value as Dec);
+  if (type.startsWith('container')) {
+    const { items } = value as { items: Value[] };
+    return `[${items.map((x) => (x !== null && typeof x === 'object' && ('items' in x || isRec(x) || 'f' in x) ? '…' : formatValue(x, program))).join(', ')}]`;
+  }
+  return formatValue(toAny(value, type), program);
+}

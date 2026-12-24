@@ -6,13 +6,17 @@ import { anyBinary, divisionByZero } from './anytype.ts';
 import { BUILTINS, type Builtin } from './builtins.ts';
 import { ANY_OPERATORS, GOES_ON_THROWING, sourceOffset, type ArrayStart, type FunctionCode, type Program } from './bytecode.ts';
 import { systemMember } from './classes.ts';
+import { changeRecords } from './data/change.ts';
+import { fetch, fieldNumber, fieldType, openCursor } from './data/query.ts';
+import { abortTransaction, beginTransaction, commitTransaction, loadData, newRecord, realTable, type Data, type StoredData } from './data/store.ts';
 import { answerValue, type Answer, type Question } from './library/dialogs.ts';
 import { decAdd, decCompare, decDiv, decFromInt, DecimalOverflow, decMul, decNeg, decSub, decTruncate, type Dec } from './decimal.ts';
 import { SYSTEM_ENUM } from './enums.ts';
 import {
-  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, EMPTY_GUID, enumNumber, fromAny, Invoke, isInstance, isLike, numberToEnum, RunError, there, sameContainer, truthOf, UNKNOWN_EXCEPTION,
-  unsupported, type Arr, type Box, type Con, type Context, type Host, type Obj, type RunErrorKind, type Thrown, type Value,
+  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, element, EMPTY_GUID, enumNumber, fitRecord, fromAny, Invoke, isInstance, isLike, isRec, numberToEnum, RunError, there, sameContainer, toAny, truthOf, UNKNOWN_EXCEPTION,
+  unsupported, type Arr, type Box, type Con, type Context, type Cursor, type Host, type Obj, type Rec, type RunErrorKind, type Thrown, type Value,
 } from './runtime.ts';
+import { SYSTEM_FIELDS } from './tables.ts';
 import { typeKey } from './types.ts';
 
 export interface Frame {
@@ -68,6 +72,8 @@ export interface VmState {
   company: string;
   /** The messages of this run: how many, and the texts of the latest ones. */
   messages: { count: number; texts: string[] };
+  /** The rows of all tables. */
+  data: Data;
   /** Objects that belong to the session, such as the global cache. */
   shared: { cache?: Obj; prefix?: boolean };
   /** What the program wants to know while it waits, and the object for the answer. */
@@ -77,6 +83,8 @@ export interface VmState {
 export interface StartOptions {
   /** The company the program starts in. */
   company?: string;
+  /** The rows that the tables start with. */
+  data?: StoredData;
 }
 
 const MAX_CALLS = 5000;
@@ -86,10 +94,11 @@ const INT64_MIN = -(1n << 63n);
 
 export function startState(program: Program, fn: number, options: StartOptions = {}): VmState {
   const statics = program.statics.slice();
-  for (const array of program.staticArrays) statics[array.index] = newArray(array);
+  for (const array of program.staticArrays) statics[array.index] = fresh(program, array);
   return {
     status: 'running', frames: [{ fn, ip: 0, base: 0, passed: 0, outer: 0 }], stack: program.functions[fn].initial.slice(), steps: 0,
     result: null, handlers: [], statics, tts: 0, company: options.company ?? 'dat', messages: { count: 0, texts: [] }, shared: {},
+    data: loadData(program, options.data),
   };
 }
 
@@ -105,8 +114,8 @@ function open(program: Program, frames: Frame[], stack: Value[], height: number,
   return frame;
 }
 
-function newArray({ size, zero }: ArrayStart): Arr {
-  return { a: [], size, zero };
+function fresh(program: Program, { size, zero, record }: ArrayStart): Value {
+  return record === undefined ? { a: [], size, zero } : newRecord(program, record);
 }
 
 /** Runs up to the given number of instructions. The status tells whether there is more to do. */
@@ -482,7 +491,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         case 79 /* NEW_OBJECT */: {
           const cls = code[ip++];
           const f = program.classes[cls].fields.slice();
-          for (const array of program.classes[cls].arrays) f[array.index] = newArray(array);
+          for (const array of program.classes[cls].arrays) f[array.index] = fresh(program, array);
           stack[sp++] = { cls, f };
           break;
         }
@@ -490,12 +499,12 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         case 80 /* CONTAINER */: {
           const count = code[ip++];
           sp -= count;
-          stack[sp] = { items: stack.slice(sp, sp + count) };
+          stack[sp] = { items: stack.slice(sp, sp + count).map(element) };
           sp++;
           break;
         }
         case 81 /* ELEMENT */:
-          stack[sp - 1] = (stack[sp - 1] as Con).items[code[ip++] - 1] ?? null;
+          stack[sp - 1] = element((stack[sp - 1] as Con).items[code[ip++] - 1] ?? null);
           break;
         case 82 /* JOIN */: {
           sp--;
@@ -585,11 +594,16 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         case 96 /* TTS */: {
           const kind = code[ip++];
           if (kind === 0) {
-            if (state.tts++ === 0) state.ttsAt = { file: fn.file, offset: sourceOffset(fn, ip - 1) };
+            if (state.tts++ === 0) {
+              state.ttsAt = { file: fn.file, offset: sourceOffset(fn, ip - 1) };
+              beginTransaction(state.data);
+            }
           } else if (kind === 2) {
+            if (state.tts > 0 && state.data.touched) unsupported(ABORT_TEMPORARY);
+            if (state.tts > 0) abortTransaction(state.data);
             state.tts = 0;
           } else if (state.tts > 0) {
-            state.tts--;
+            if (--state.tts === 0) commitTransaction(state.data);
           } else {
             throw new RunError('This ttscommit has no ttsbegin.');
           }
@@ -640,13 +654,16 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         }
         case 100 /* IS_A */: {
           const o = stack[sp - 1] as Obj | null;
-          stack[sp - 1] = o !== null && isInstance(o, (fn.constants[code[ip++]] as string).slice(6).toLowerCase(), program);
+          stack[sp - 1] = o !== null && isInstance(o, nameOf(fn.constants[code[ip++]] as string).toLowerCase(), program);
           break;
         }
         case 101 /* AS_A */: {
           const o = stack[sp - 1] as Obj | null;
-          const name = (fn.constants[code[ip]] as string).slice(6);
-          if (o !== null && !isInstance(o, name.toLowerCase(), program)) {
+          const name = nameOf(fn.constants[code[ip]] as string);
+          if (isRec(o)) {
+            if (code[ip + 1]) fitRecord(o, name, program);
+            else if (!isInstance(o, name.toLowerCase(), program)) unsupported(`as ${name} with a record of the table ${className(o, program)}`);
+          } else if (o !== null && !isInstance(o, name.toLowerCase(), program)) {
             // The reference: without as, the program ends with an InvalidCastException of .NET.
             if (code[ip + 1]) throw new RunError(`This object is of the class ${className(o, program)}, so it does not fit a variable of the class ${name}.`, 'error', CLR_ERROR);
             stack[sp - 1] = null;
@@ -698,6 +715,63 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         case 105 /* NOT_NULL */:
           there(stack[sp - 1]);
           break;
+
+        case 106 /* NEW_RECORD */:
+          stack[sp++] = newRecord(program, code[ip++]);
+          break;
+        case 107 /* RECORD */:
+          stack[sp - 1] ??= newRecord(program, code[ip]);
+          ip++;
+          break;
+        case 108 /* LOAD_ID */: {
+          sp--;
+          const rec = stack[sp - 1] as Rec;
+          const table = realTable(program, rec);
+          const at = fieldNumber(table, stack[sp]);
+          stack[sp - 1] = toAny(rec.f[at], fieldType(table, at));
+          break;
+        }
+        case 109 /* STORE_ID */: {
+          sp -= 3;
+          const rec = stack[sp] as Rec;
+          const table = realTable(program, rec);
+          const at = fieldNumber(table, stack[sp + 1]);
+          if (at < SYSTEM_FIELDS.length) unsupported(`a value for the field ${SYSTEM_FIELDS[at].name}, which the system fills`);
+          rec.f[at] = fromAny(stack[sp + 2], fieldType(table, at), program);
+          break;
+        }
+        case 110 /* SEARCH */:
+        case 113 /* CHANGE */: {
+          const { plan, change, buffers } = fn.searches[code[ip]];
+          sp -= code[ip + 1];
+          const params = stack.slice(sp, sp + code[ip + 1]);
+          sp -= buffers;
+          const records = stack.slice(sp, sp + buffers) as Rec[];
+          ip += 2;
+          stack[sp] = change ? { cls: 'records', f: changeRecords(change, plan, params, records, context) } : openCursor(plan, params, records, context);
+          sp++;
+          break;
+        }
+        case 111 /* FETCH */: {
+          const cursor = stack[sp - 1] as Cursor;
+          if (code[ip++] && cursor.at > 0 && cursor.buffers[0].b.cursor !== cursor) unsupported('another select into the variable of a while select, inside of its loop');
+          stack[sp - 1] = fetch(cursor, context);
+          break;
+        }
+        case 112 /* NEXT_RECORD */: {
+          const { cursor } = (stack[--sp] as Rec).b;
+          if (!cursor) throw new RunError('next needs a select with this variable before it.');
+          fetch(cursor, context);
+          break;
+        }
+        case 114 /* NEXT_CHANGE */: {
+          const { f } = stack[base + code[ip]] as Obj;
+          if (f.length) {
+            stack[sp++] = f.shift()!;
+            ip += 2;
+          } else ip = code[ip + 1];
+          break;
+        }
 
         default:
           throw new Error(`Unknown instruction ${code[ip - 1]} in ${fn.name}`);
@@ -753,7 +827,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
     }
     if (height < 0) {
       state.steps += budget - left;
-      const what = `a catch with a type for this error. Use a plain catch (${thrown.message})`;
+      const what = height === -2 ? ABORT_TEMPORARY : `a catch with a type for this error. Use a plain catch (${thrown.message})`;
       return fail(state, new RunError(what, 'unsupported'), thrown);
     }
     sp = height;
@@ -783,8 +857,14 @@ class Again extends RunError {
   }
 }
 
+const ABORT_TEMPORARY = 'the end of a transaction by ttsabort or an exception, after it changed a temporary table';
+
+/** The name in a key such as class:Shop or record:CustTable. */
+const nameOf = (key: string): string => key.slice(key.indexOf(':') + 1);
+
 function fail(state: VmState, error: RunError, at: { file: string; offset: number }): 'failed' {
   state.status = 'failed';
+  if (state.tts > 0) abortTransaction(state.data);
   state.failure = { message: error.message, kind: error.kind, file: at.file, offset: at.offset };
   return 'failed';
 }
@@ -799,6 +879,7 @@ const IN_TRANSACTION = [SYSTEM_ENUM.Exception.UpdateConflict, SYSTEM_ENUM.Except
 /**
  * Finds the catch or finally for an exception and moves the program there. Gives back the height
  * of the stack, nothing when no try is left, or -1 when no source says which catch takes it.
+ * -2 stands for a transaction that the playground cannot take back.
  */
 function raise(program: Program, state: VmState, thrown: Thrown): number | undefined {
   const { frames, handlers } = state;
@@ -830,6 +911,11 @@ function raise(program: Program, state: VmState, thrown: Thrown): number | undef
     }
     frames.length = handler.depth;
     frame.ip = target;
+    if (handler.tts === 0 && state.tts > 0) {
+      // The reference: an exception that leaves a transaction takes back everything it did.
+      if (state.data.touched) return -2;
+      abortTransaction(state.data);
+    }
     state.tts = handler.tts;
     state.company = handler.company;
     return handler.height;
@@ -849,13 +935,6 @@ function systemMethod(program: Program, cls: number | string, name: string): Bui
 
 function wrongValues(name: string, count: number): never {
   throw new RunError(`The method ${name} does not take ${count} ${count === 1 ? 'value' : 'values'}.`);
-}
-
-/** The form a value has in an anytype. */
-function toAny(value: Value, key: string): Value {
-  const [t, e] = key.split(':');
-  if (t !== 'date' && t !== 'utcdatetime' && t !== 'guid' && t !== 'enum') return value;
-  return e ? { t, v: value as number, e } : { t, v: value as number | string };
 }
 
 function outside(array: Arr, position: number): never {

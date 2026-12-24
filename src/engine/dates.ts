@@ -32,6 +32,11 @@ export function ymd(day: number): Ymd {
   return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
 }
 
+/** A utcdatetime for the milliseconds that the clock of a computer counts. */
+export function secondsNow(milliseconds = Date.now()): number {
+  return Math.floor(milliseconds / 1000) - EPOCH / 1000;
+}
+
 /** Moves a date by whole months. A day that the new month does not have becomes its last day. */
 export function addMonths(date: number, months: number): number {
   const { year, month, day } = ymd(date);

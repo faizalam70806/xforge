@@ -1,11 +1,14 @@
 // All functions, methods, classes and objects of the system.
 
+import { classId } from './ids.ts';
 import type { Builtin } from './library/builtin.ts';
 import { COLLECTIONS } from './library/collections.ts';
 import { DATES } from './library/dates.ts';
 import { DIALOGS } from './library/dialogs.ts';
 import { NUMBERS } from './library/numbers.ts';
 import { OBJECTS } from './library/objects.ts';
+import { QUERIES } from './library/query.ts';
+import { classNumbers, TABLE_LIBRARY } from './library/records.ts';
 import { SYSTEM } from './library/system.ts';
 import { TESTS } from './library/tests.ts';
 import { TEXT } from './library/text.ts';
@@ -15,13 +18,18 @@ import { typeName } from './types.ts';
 export type { Builtin, BuiltinParameter } from './library/builtin.ts';
 
 export const BUILTINS: Builtin[] = [
-  ...SYSTEM, ...TEXT, ...VALUES, ...NUMBERS, ...DATES, ...COLLECTIONS, ...OBJECTS, ...DIALOGS, ...TESTS,
+  ...SYSTEM, ...TEXT, ...VALUES, ...NUMBERS, ...DATES, ...COLLECTIONS, ...OBJECTS, ...DIALOGS, ...TESTS, ...TABLE_LIBRARY, ...QUERIES,
 ];
 
-/** By their name in lower case. A type can be in the list before its methods are. */
+/** By their name in lower case. A type can be in the list before its methods are. Common is no class but the table above all tables. */
 export const SYSTEM_CLASSES = new Map(
-  [...new Set(['Global', 'Object', 'SysAttribute', ...BUILTINS.flatMap((b) => b.cls ?? [])])].sort().map((name) => [name.toLowerCase(), name]),
+  [...new Set(['Global', 'Object', 'SysAttribute', ...BUILTINS.flatMap((b) => (b.cls === 'Common' ? [] : (b.cls ?? [])))])].sort().map((name) => [name.toLowerCase(), name]),
 );
+
+classNumbers.find = (name) => {
+  const system = SYSTEM_CLASSES.get(name.toLowerCase());
+  return system ? classId(system, new Map()) : undefined;
+};
 
 /** The objects that exist without a declaration, and their classes. */
 export const SYSTEM_OBJECTS = new Map([['appl', 'Application'], ['infolog', 'Info'], ['classfactory', 'ClassFactory']]);

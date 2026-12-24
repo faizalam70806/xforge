@@ -19,6 +19,8 @@ export const SUPPORTED_KEYWORDS = [
   'delegate', 'div', 'do', 'else', 'eventhandler', 'extends', 'false', 'final', 'finally', 'for', 'guid', 'if', 'implements', 'int', 'int64', 'interface', 'internal', 'is', 'like', 'mod', 'new', 'next', 'null', 'public', 'private',
   'protected', 'readonly', 'real', 'retry', 'return', 'static', 'str', 'super', 'switch', 'this', 'throw', 'timeofday', 'true', 'try',
   'ttsabort', 'ttsbegin', 'ttscommit', 'utcdatetime', 'var', 'void', 'while',
+  'asc', 'avg', 'by', 'count', 'crosscompany', 'delete_from', 'desc', 'exists', 'firstonly', 'forupdate', 'from', 'group', 'in', 'index',
+  'insert_recordset', 'join', 'maxof', 'minof', 'nofetch', 'notexists', 'order', 'outer', 'reverse', 'select', 'setting', 'sum', 'update_recordset', 'where',
 ];
 
 /** Everything the editor colours as a keyword. */
@@ -30,10 +32,7 @@ export const ALL_KEYWORDS = [
 ];
 
 /** Statements that start with one of these words come in a later step. */
-export const UNSUPPORTED_STATEMENTS: Record<string, string> = {
-  select: 'select', next: 'next', insert_recordset: 'insert_recordset', update_recordset: 'update_recordset',
-  delete_from: 'delete_from', using: 'using', breakpoint: 'breakpoint', flush: 'flush',
-};
+export const UNSUPPORTED_STATEMENTS: Record<string, string> = { using: 'using', breakpoint: 'breakpoint', flush: 'flush' };
 
 /** The runtime functions of the X++ reference, so that a missing one is named as such. */
 export const RUNTIME_FUNCTIONS = `

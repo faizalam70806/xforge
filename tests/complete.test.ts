@@ -53,3 +53,13 @@ test('after # come the macros of the file', () => {
   const labels = at('#define.Limit(5)\nint i = #|');
   assert.deepEqual(labels.slice(0, 2), ['Limit', 'define']);
 });
+
+test('after a record come its fields and methods', () => {
+  const labels = at('CustGroup g;\nselect g where g.|');
+  for (const label of ['CustGroup', 'PaymTermId', 'RecId', 'insert', 'validateWrite']) assert.ok(labels.includes(label), label);
+  // CustGroup does not keep who created a row.
+  assert.ok(!labels.includes('CreatedDateTime'));
+  assert.ok(at('CustTable c;\nc.|').includes('CreatedDateTime'));
+  assert.deepEqual(at('CustGroup::|'), ['find', 'exist']);
+  assert.ok(at('Cust|').includes('CustTable'));
+});

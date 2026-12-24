@@ -2,6 +2,7 @@
 
 import type { Attribute, ClassDecl, Expr, FieldDecl, MethodDecl } from './ast.ts';
 import { memberIndex, SYSTEM_CLASSES } from './builtins.ts';
+import type { TableInfo } from './tables.ts';
 import type { Type } from './types.ts';
 
 export interface FieldSymbol {
@@ -39,14 +40,17 @@ export interface ClassSymbol {
   init?: MethodDecl;
   /** Those of objects and of static variables. */
   starters: MethodDecl[];
+  /** Set for a table. Its fields are the variables, and Common is the base class. */
+  table?: TableInfo;
 }
 
 /** Classes of the system that a class of the project can extend. */
-export const EXTENDABLE = new Set(['object', 'systestcase', 'sysattribute']);
+export const EXTENDABLE = new Set(['object', 'systestcase', 'sysattribute', 'common']);
 
 /** The class of the system above another one. Everything else comes directly from Object. */
 export function systemParent(name: string): string | undefined {
-  return name.toLowerCase() === 'object' ? undefined : 'Object';
+  // Conformance pI28: a record has no method toString, so it is no object.
+  return ['object', 'common'].includes(name.toLowerCase()) ? undefined : 'Object';
 }
 
 /** A method of a class of the system or of a class above it. */

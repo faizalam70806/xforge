@@ -1,7 +1,10 @@
 // The instructions of the VM. An instruction is a number, followed by its operands.
 
+import type { ChangePlan } from './data/change.ts';
+import type { QueryPlan } from './data/query.ts';
 import type { EnumInfo } from './enums.ts';
 import type { Value } from './runtime.ts';
+import type { TableCode } from './tables.ts';
 
 export const Op = {
   // The first ones run most often.
@@ -121,6 +124,16 @@ export const Op = {
   SUBSCRIBE: 103, // 1 adds the handler, 0 removes it
   NEXT_HANDLER: 104, // slot of the counter, number of values, target when no handler is left
   NOT_NULL: 105,
+
+  NEW_RECORD: 106, // table, its position in the class table
+  RECORD: 107, // the same: an empty record in the place of null
+  LOAD_ID: 108, // the field with the number on the stack
+  STORE_ID: 109,
+  SEARCH: 110, // index in the list of searches, number of parameters. Leaves a cursor.
+  FETCH: 111, // 1 in a while select. Leaves true when there was one more record.
+  NEXT_RECORD: 112,
+  CHANGE: 113, // like SEARCH. Leaves the records whose method the program has to call.
+  NEXT_CHANGE: 114, // slot of these records, target when none is left
 } as const;
 
 /** The operators of ANY_BINARY. The position is the number in the bytecode. */
@@ -154,14 +167,26 @@ export interface FunctionCode {
   types: string[];
   returns: string;
   tries: TryCode[];
+  searches: SearchCode[];
   /** Pairs of (instruction, offset in the source text), in ascending order. */
   positions: Int32Array;
 }
 
+/** What a select statement, or one that changes many records, needs. */
+export interface SearchCode {
+  plan: QueryPlan;
+  change?: ChangePlan;
+  /** The buffers lie on the stack below the parameters. */
+  buffers: number;
+}
+
+/** An array or a record that must be made anew, because no two variables share it. */
 export interface ArrayStart {
   index: number;
   size: number;
   zero: Value;
+  /** The table of a record, by its position in the class table. */
+  record?: number;
 }
 
 export interface ClassCode {
@@ -178,6 +203,8 @@ export interface ClassCode {
   kinds: string[];
   /** The class of the system that it comes from. */
   system: string;
+  /** Set for a table. */
+  table?: TableCode;
 }
 
 export interface Program {
