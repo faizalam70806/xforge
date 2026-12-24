@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { checkScript, compile, startScript } from '../src/engine/engine.ts';
+import { checkScript, compile, startScript, withFiles } from '../src/engine/engine.ts';
 import type { SqlHost } from '../src/engine/sql/session.ts';
 import type { Answer } from '../src/engine/library/dialogs.ts';
 import { practiceData } from '../src/engine/practice/rows.ts';
@@ -20,8 +20,8 @@ const ANSWERS: Record<string, Answer[]> = { AskForInput: [{ button: 'Ok', values
 /** Runs the first of the files and writes down what it says. */
 function outputOf(files: Pick<Item, 'name' | 'kind' | 'text'>[], answers: Answer[] = []): string {
   if (files[0].kind === 'sql') return outputOfScript(files[0].text!);
-  const others = files.slice(1).map((f) => [f.kind === 'class' ? f.name : `${f.name}.${f.kind}`, f.text!]);
-  const result = run(files[0].text!, Object.fromEntries(others), {}, [...answers], { data: practiceData() });
+  const others = files.slice(1).filter((f) => f.kind !== 'text').map((f) => [f.kind === 'class' ? f.name : `${f.name}.${f.kind}`, f.text!]);
+  const result = run(files[0].text!, Object.fromEntries(others), {}, [...answers], { data: withFiles(practiceData(), files.map((f) => ({ id: f.name, name: f.name, text: f.text!, kind: f.kind as FileKind }))) });
   assert.deepEqual(result.errors, [], files[0].name);
   assert.equal(result.failure, undefined, files[0].name);
   return result.log.map((text, i) => `${result.levels[i][0]} ${text}`).join('\n');
@@ -46,8 +46,8 @@ const outputs = EXAMPLE_LIST.map(({ files }) => outputOf(files.map((f) => ({ nam
 if (process.argv.includes('--write')) writeFileSync(EXPECTED, EXAMPLE_LIST.map(({ title }, i) => `## ${title}\n${outputs[i]}\n`).join('\n'));
 const expected = new Map(readFileSync(EXPECTED, 'utf8').split(/^## /m).slice(1).map((part) => [part.slice(0, part.indexOf('\n')), part.slice(part.indexOf('\n') + 1).trim()]));
 
-test('there are 27 examples, and each has an expected output', () => {
-  assert.equal(EXAMPLE_LIST.length, 27);
+test('there are 28 examples, and each has an expected output', () => {
+  assert.equal(EXAMPLE_LIST.length, 28);
   assert.deepEqual([...expected.keys()], EXAMPLE_LIST.map((e) => e.title));
 });
 

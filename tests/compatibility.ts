@@ -53,7 +53,7 @@ const FEATURES: [string, string, RegExp][] = [
 /** The playground must refuse each of these snippets. The reason goes into the file. */
 const NOT_SUPPORTED: [string, string][] = [
   ['Other types of .NET, such as XML', 'System.Xml.XmlDocument document;'],
-  ['Writing a file of the computer', 'System.IO.File::WriteAllText("a.txt", "b");'],
+  ['Files with commas and quotes', 'CommaTextIo file = new CommaTextIo("a.csv", "r");'],
   ['`breakpoint`', 'breakpoint;'],
   ['Forms and reports', 'FormRun form;'],
   ['Tables that extend another table', 'DirPerson person;'],

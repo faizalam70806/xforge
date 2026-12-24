@@ -74,6 +74,7 @@ Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyT
 | Application | `ttsLevel`, `globalCache` | none |
 | Args | `new`, `parm`, `parmEnum` | `parmObject`, `caller` |
 | Array | `new`, `value`, `exists`, `lastIndex` | `typeId`, `pack`, `create` |
+| AsciiIo | none | `new`, `write`, `writeExp`, `read`, `status`, `inFieldDelimiter`, `inRecordDelimiter`, `outFieldDelimiter`, `outRecordDelimiter`, `finalize` |
 | Box | none | `yesNo`, `okCancel`, `yesNoCancel`, `info`, `warning`, `stop` |
 | ClassFactory | none | `globalCache` |
 | Common | `insert`, `doInsert`, `update`, `doUpdate`, `delete`, `doDelete`, `clear`, `data`, `orig`, `RowCount`, `selectForUpdate`, `validateWrite`, `initValue`, `isTmp`, `isTempDb`, `setTmp`, `setTmpData`, `linkPhysicalTableInstance`, `skipDataMethods`, `skipEvents`, `skipDatabaseLog` | `write`, `validateField`, `validateDelete`, `modifiedField`, `skipDeleteActions`, `skipAosValidation` |
@@ -111,6 +112,7 @@ Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyT
 | SysQuery | `value`, `range`, `valueEmptyString` | none |
 | SysTestCase | none | `assertEquals`, `assertNotEqual`, `assertTrue`, `assertFalse`, `assertNull`, `assertNotNull`, `fail`, `setUp`, `tearDown` |
 | TextBuffer | `new`, `setText`, `getText`, `size` | none |
+| TextIo | none | `new`, `write`, `writeExp`, `read`, `status`, `inFieldDelimiter`, `inRecordDelimiter`, `outFieldDelimiter`, `outRecordDelimiter`, `finalize` |
 | xSession | `currentRetryCount`, `new`, `userId` | none |
 
 A method that is not in this list gives an error. The practice tables have the names and the main fields of tables in F&O, but their rows and most of their methods are made up for this project.
@@ -120,7 +122,7 @@ A method that is not in this list gives an error. The practice tables have the n
 Typical programs for F&O use these names, but no page of the reference describes them. Each one has a test here. Nobody has compared the result with F&O, so check it there.
 
 - Functions and methods: `Info.line`, `Info.add`, `Info.infologData`, `Info.copy`, `Info.cut`, `Info.view`, `DateTimeUtil.addMonths`, `DateTimeUtil.addYears`, `DateTimeUtil.minValue`, `DateTimeUtil.maxValue`, `DateTimeUtil.getSystemDateTime`, `DateTimeUtil.getSystemDate`, `DateTimeUtil.getTimeNow`, `DateTimeUtil.getCompanyTimeZone`, `DateTimeUtil.applyTimeZoneOffset`, `DateTimeUtil.removeTimeZoneOffset`, `Args.name`, `Args.record`, `Args.dataset`, `Args.menuItemName`, `DictEnum.id`, `DictEnum.value2Symbol`, `DictEnum.value2Label`, `DictEnum.symbol2Value`, `SysDictEnum.new`, `SysDictClass.new`, `DictClass.id`, `DictClass.makeObject`, `DictClass.callObject`, `DictClass.extend`, `DictClass.isAbstract`, `SysDictClass.isEqualOrSuperclass`, `SysDictClass.isSuperclass`, `ClassFactory.globalObjectCache`, `SysGlobalObjectCache.new`, `SysGlobalObjectCache.insert`, `SysGlobalObjectCache.find`, `SysGlobalObjectCache.remove`, `DialogRunbase.new`, `Dialog.addFieldValue`, `Dialog.addGroup`, `Dialog.addTabPage`, `DialogGroup.caption`, `DialogField.enabled`, `DialogField.helpText`, `Common.reread`, `Common.disableCache`, `Common.selectLocked`, `Common.concurrencyModel`, `Common.getFieldValue`, `Common.setFieldValue`, `DictTable.fieldNext`, `DictTable.indexCnt`, `SysDictTable.fieldNext`, `SysDictTable.indexCnt`, `DictField.isSystem`, `DictField.isSql`, `DictField.arraySize`, `DictField.stringLen`, `DictField.enumId`, `SysDictField.new`, `QueryBuildDataSource.addOrderByField`, `QueryBuildDataSource.addGroupByField`, `QueryBuildDataSource.orderMode`, `QueryBuildDataSource.addSelectionField`, `QueryBuildDataSource.relations`, `QueryBuildDataSource.enabled`, `QueryBuildDataSource.firstOnly`, `QueryBuildDataSource.firstFast`, `QueryBuildDataSource.clearLinks`, `QueryBuildDataSource.sortClear`, `QueryBuildDataSource.parentDataSource`, `QueryBuildRange.status`, `SysQuery.valueNot`, `SysQuery.valueUnlimited`, `SysQuery.valueNotEmptyString`, `SysQuery.findOrCreateDataSource`, `SysQuery.findOrCreateRange`, `SysQuery.countTotal`, `queryRange`, `queryNotValue`, `queryRangeConcat`, `dateStartWk`, `dateEndWk`, `dateStartMth`, `dateEndMth`, `dateStartQtr`, `dateEndQtr`, `dateStartYr`, `dateEndYr`, `dateMthFwd`, `dateMax`, `maxDate`, `date2StrUsr`, `roundUp`, `roundDown`, `minInt`, `strSplit`, `con2List`, `list2Con`, `buf2Buf`, `buf2BufByName`, `exceptionTextFallThrough`, `enum2Symbol`
-- Classes, written in X++ for this project: `RunBase`, `RunBaseBatch`, `SysOperationServiceBase`, `SysOperationValidatable`, `SysOperationInitializable`, `SysOperationController`, `SysOperationServiceController`, `SysInfologEnumerator`, `SysInfologMessageStruct`, `XppPrePostArgs`, `DataEventArgs`, `ValidateEventArgs`, `ValidateFieldEventArgs`, `ModifyFieldEventArgs`, `Error`, `Connection`, `CodeAccessPermission`, `SqlStatementExecutePermission`, `SqlParams`, `StackBase`, `Stack`, `Random`, `RandomGenerate`
+- Classes, written in X++ for this project: `RunBase`, `RunBaseBatch`, `SysOperationServiceBase`, `SysOperationValidatable`, `SysOperationInitializable`, `SysOperationController`, `SysOperationServiceController`, `SysInfologEnumerator`, `SysInfologMessageStruct`, `XppPrePostArgs`, `DataEventArgs`, `ValidateEventArgs`, `ValidateFieldEventArgs`, `ModifyFieldEventArgs`, `Error`, `Connection`, `CodeAccessPermission`, `FileIoPermission`, `SqlStatementExecutePermission`, `SqlParams`, `StackBase`, `Stack`, `Random`, `RandomGenerate`
 - Attributes: `DataEventHandler`, `PreHandlerFor`, `PostHandlerFor`, `SysOperationLabel`, `SysOperationHelpText`, `SysOperationDisplayOrder`
 
 ## Not supported
@@ -130,7 +132,7 @@ Some examples and what the playground says about them:
 | What | Code | Message |
 | --- | --- | --- |
 | Other types of .NET, such as XML | `System.Xml.XmlDocument document;` | Not supported yet: the .NET type System.Xml.XmlDocument |
-| Writing a file of the computer | `System.IO.File::WriteAllText("a.txt", "b");` | Not supported yet: System.IO.File: void WriteAllText(str path, str contents) of .NET |
+| Files with commas and quotes | `CommaTextIo file = new CommaTextIo("a.csv", "r");` | Not supported yet: CommaTextIo, because no source tells how it puts texts in quotes. Use TextIo with inFieldDelimiter(",") or outFieldDelimiter(",") |
 | `breakpoint` | `breakpoint;` | Not supported yet: breakpoint |
 | Forms and reports | `FormRun form;` | The type FormRun does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
 | Tables that extend another table | `DirPerson person;` | The type DirPerson does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |

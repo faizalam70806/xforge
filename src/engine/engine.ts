@@ -39,7 +39,7 @@ const isOwnFile = (id: string): boolean => !isSystemFile(id) && !PRACTICE_TABLES
 /** Reads and checks all files of a project together. */
 export function compile(all: SourceFile[]): Compilation {
   // Scripts are for checkScript and startScript. The classes and tables of a project do not know them.
-  const files = all.filter((f) => f.kind !== 'sql');
+  const files = all.filter((f) => f.kind !== 'sql' && f.kind !== 'text');
   const read = (file: SourceFile): FileUnit => {
     const bag = new DiagnosticBag(file);
     const isEnum = file.kind === 'enum';
@@ -146,8 +146,9 @@ function changesOf(program: Program, data: Data): StoredData | undefined {
   const keys = Object.keys(data.changed);
   const catalog = sessions.get(data)?.catalog;
   const sql = catalog?.isChanged ? catalog.store : undefined;
-  if (!keys.length && !sql) return undefined;
-  return { nextRecId: data.nextRecId, tables: Object.fromEntries(keys.map((key) => [key, storeTable(program, data, key)])), ...(sql ? { sql } : {}) };
+  const files = Object.values(data.disk).filter((f) => f.isChanged);
+  if (!keys.length && !sql && !files.length) return undefined;
+  return { nextRecId: data.nextRecId, tables: Object.fromEntries(keys.map((key) => [key, storeTable(program, data, key)])), ...(sql ? { sql } : {}), ...(files.length ? { files: Object.fromEntries(files.map((f) => [f.name, f.isGone ? null : f.text])) } : {}) };
 }
 
 export type StartResult =
@@ -161,6 +162,9 @@ export type StartPoint = { cls: string; method: string } | undefined;
 
 /** The file and all others that it needs, as somebody wrote them. */
 export const neededFiles = ({ symbols }: Compilation, file: string): string[] => withDependencies(symbols, file).filter((u) => isOwnFile(u.id)).map((u) => u.id);
+
+/** The rows of a project together with its text files, which a program can read and write. */
+export const withFiles = (data: StoredData, files: SourceFile[]): StoredData => ({ ...data, files: Object.fromEntries(files.filter((f) => f.kind === 'text').map((f) => [f.name, f.text])) });
 
 /** Prepares a file to run: main(Args _args) of a class, or loose statements. */
 export function start(compilation: Compilation, file: string, host: Host, entry?: StartPoint, options?: StartOptions): StartResult {
@@ -176,7 +180,7 @@ function prepare(compilation: Compilation, file: string, host: Host, entry?: Sta
   if (diagnostics.length) return { ok: false, diagnostics };
 
   const unit = used[0];
-  if (!unit) return { ok: false, reason: 'This file does not exist any more.' };
+  if (!unit) return { ok: false, reason: 'Only a file with code can run. Open a class to start it.' };
   if (unit.enum) return { ok: false, reason: 'An enum cannot run. Open a class to start it.' };
   if (unit.labels) return { ok: false, reason: 'A label file cannot run. Open a class to start it.' };
   if (unit.table && !entry) return { ok: false, reason: 'A table cannot run. Open a class to start it.' };

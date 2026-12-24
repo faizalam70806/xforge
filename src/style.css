@@ -202,6 +202,7 @@ button:disabled {
 .icon-enum,
 .icon-table,
 .icon-label,
+.icon-text,
 .icon-sql {
   --kind: var(--accent);
   width: 20px;
@@ -219,6 +220,10 @@ button:disabled {
 
 .icon-table {
   --kind: var(--warning);
+}
+
+.icon-text {
+  --kind: var(--muted);
 }
 
 .icon-label {
@@ -676,7 +681,7 @@ h1 {
   outline-offset: -2px;
 }
 
-.row > .icon:not(.icon-class, .icon-enum, .icon-table, .icon-label, .icon-sql) {
+.row > .icon:not(.icon-class, .icon-enum, .icon-table, .icon-label, .icon-text, .icon-sql) {
   width: 20px;
   padding: 0 2px;
   color: var(--muted);

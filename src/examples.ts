@@ -1472,4 +1472,66 @@ Status=Parcel %1 is %2.
       },
     ],
   },
+  {
+    title: 'Price list from a file',
+    files: [
+      {
+        name: 'PriceImport',
+        text: code`// Reads a text file of the project and writes another one.
+// A program finds the files by their names. In F&O, a file has a full path or comes from an upload.
+
+class PriceImport
+{
+    public static void main(Args _args)
+    {
+        TextIo prices = new TextIo("prices.csv", "r");
+
+        if (!prices)
+        {
+            throw error("There is no file prices.csv in this project.");
+        }
+
+        // The sign between two fields of a line.
+        prices.inFieldDelimiter(";");
+
+        TextIo report = new TextIo("price-report.txt", "w");
+        real total;
+        int lines;
+
+        // Each line comes as a container. At the end of the file, the container is empty.
+        container line = prices.read();
+
+        while (line)
+        {
+            str name = conPeek(line, 1);
+            real price = str2Num(conPeek(line, 2));
+
+            if (price <= 0)
+            {
+                warning(strFmt("%1 has no price.", name));
+            }
+            else
+            {
+                total += price;
+                lines++;
+                report.write(strFmt("%1 costs %2", name, num2Str(price, 0, 2, 1, 0)));
+            }
+
+            line = prices.read();
+        }
+
+        report.write(strFmt("%1 articles, %2 together", lines, num2Str(total, 0, 2, 1, 0)));
+
+        // Only now the file is complete, and somebody else can read it.
+        report.finalize();
+        prices.finalize();
+
+        info(System.IO.File::ReadAllText("price-report.txt"));
+    }
+}
+`,
+      },
+      { name: 'prices.csv', kind: 'text', text: 'Notebook;2.50\nPencil;0.80\nEraser;\nBackpack;39.90\n' },
+    ],
+  },
 ];

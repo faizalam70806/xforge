@@ -79,6 +79,8 @@ export const SYSTEM_ENUMS: EnumInfo[] = [
   names('JoinMode', ['InnerJoin', 'OuterJoin', 'ExistsJoin', 'NoExistsJoin']),
   names('QueryFetchMode', ['One2One', 'One2Many']),
   names('Uncheck', ['XDS', 'TableSecurityPermission']),
+  // The numbers are in the reference.
+  known('IO_Status', { Ok: 0, IllegalFileFormat: 1, FileTooShort: 2, NoMemory: 3, FileProtected: 4, InternalError: 5, WriteError: 6, SqlSyntax: 7, ErrorOpen: 8 }),
   names('OrderMode', ['OrderBy', 'GroupBy']),
   names('SelectionField', ['Database', 'Sum', 'Avg', 'Max', 'Min', 'Count']),
   names('MenuItemType', ['Display', 'Output', 'Action']),

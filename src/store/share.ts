@@ -26,7 +26,7 @@ export const MAX_LINK = 60_000;
 /** Some programs for messages cut off what is longer. */
 export const LONG_LINK = 8_000;
 /** A link holds the place in this list, so the order stays. */
-const KINDS: FileKind[] = ['class', 'enum', 'table', 'label', 'sql'];
+const KINDS: FileKind[] = ['class', 'enum', 'table', 'label', 'sql', 'text'];
 const MAX_FILES = 200;
 const MAX_BYTES = 2_000_000;
 

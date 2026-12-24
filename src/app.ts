@@ -20,7 +20,7 @@ import { hasClass, isFile, renameClass, Workspace, type FileKind, type Item, typ
 import { DataView } from './ui/data-view.ts';
 import { addTaps, h, icon, iconButton, press, slidePlate, splitter, tap } from './ui/dom.ts';
 import { onInstallable, startOffline } from './offline/page.ts';
-import { createEditor, isMobileBrowser, type CodeEditor } from './ui/editor.ts';
+import { createEditor, isMobileBrowser, languageOf, type CodeEditor } from './ui/editor.ts';
 import { EnumEditor } from './ui/enum-editor.ts';
 import { LabelEditor } from './ui/label-editor.ts';
 import { Explorer } from './ui/explorer.ts';
@@ -32,7 +32,7 @@ import { showPalette, type PaletteItem } from './ui/palette.ts';
 import { duration, Panel, type PanelView } from './ui/panel.ts';
 import { designLines, TableCodeEditor, TableEditor } from './ui/table-editor.ts';
 import { TaskView } from './ui/task-view.ts';
-import { Transfer } from './ui/transfer.ts';
+import { list, Transfer } from './ui/transfer.ts';
 import { timeOf, versionContent, VersionList, type VersionPart } from './ui/versions-view.ts';
 import { loadView, saveView, type Theme, type ViewState } from './ui/view-state.ts';
 import { Language, Runner } from './worker/client.ts';
@@ -544,18 +544,18 @@ export class App {
     if (!this.codeEditor) return;
     const { editor, version } = this;
     // The code of an old version is in the code editor too, but nobody can change it there.
-    const isCode = version?.part === 'code' && (version.shown.kind === 'class' || version.shown.kind === 'sql');
+    const isCode = version?.part === 'code' && (version.shown.kind === 'class' || version.shown.kind === 'sql' || version.shown.kind === 'text');
     const visible = version ? (isCode ? this.codeEditor.element : this.versionHost) : item ? editor!.element : this.emptyEditor;
     for (const each of [this.codeEditor.element, this.enumEditor.element, this.labelEditor.element, this.tableEditor.element, this.versionHost, this.emptyEditor]) each.hidden = each !== visible;
     if (version) {
       const { shown, part } = version;
       if (isCode) {
         this.oldCode.add(`version-${shown.file}-${shown.at}`);
-        this.codeEditor.show(`version-${shown.file}-${shown.at}`, shown.text, { readOnly: true, isSql: shown.kind === 'sql' });
+        this.codeEditor.show(`version-${shown.file}-${shown.at}`, shown.text, { readOnly: true, language: languageOf(shown.kind) });
       }
       else this.versionHost.replaceChildren(versionContent(shown, part, this.workspace.get(shown.file)?.text, (file, line) => `${this.workspace.get(file)?.name ?? 'a deleted file'}, line ${line}`));
     } else if (item) {
-      editor!.show(item.id, item.text ?? '', { readOnly: item.fixed, isSql: item.kind === 'sql' });
+      editor!.show(item.id, item.text ?? '', { readOnly: item.fixed, language: languageOf(item.kind) });
       for (const id of this.oldCode) this.codeEditor.close(id);
       this.oldCode.clear();
       editor!.setErrors(item.id, this.errors.get(item.id) ?? []);
@@ -821,6 +821,7 @@ export class App {
     if (!started) return;
     const isKept = !hasFreshRows(started.project);
     try {
+      if (changes?.files && isKept) this.takeFiles(started.project, changes.files);
       if (changes) await this.rows.merge(started.project, changes, isKept);
       if (changes && isKept) void this.transfer.saveRows(started.project);
       if (outcome.kind === 'done' && outcome.isClean) {
@@ -838,6 +839,20 @@ export class App {
       this.showSaved('failed');
     }
     this.refreshPanel();
+  }
+
+  /** Puts the text files that a program has written into its project. */
+  private takeFiles(project: string, files: Record<string, string | null>): void {
+    const { workspace } = this;
+    const fresh: string[] = [];
+    for (const [name, text] of Object.entries(files)) {
+      const item = workspace.files(project).find((f) => f.kind === 'text' && f.name.toLowerCase() === name.toLowerCase());
+      const clean = text?.replace(/\r\n?/g, '\n');
+      if (clean === undefined) item && workspace.remove(item.id);
+      else if (item) workspace.setText(item.id, clean);
+      else fresh.push(workspace.create('text', name, project, clean).id);
+    }
+    if (fresh.length) showToast(`The program wrote ${list(fresh.map((id) => workspace.get(id)!.name))}`, { label: 'Open', run: () => this.open(fresh[0]) });
   }
 
   /** The run looks only at the files it needs. The errors of the others stay in the list. */
@@ -1095,7 +1110,7 @@ export class App {
       ...(this.openExercise ? [{ label: 'Do the next exercise', icon: 'book', run: () => this.open(exerciseFile(this.openExercise!)) } as const] : []),
       { label: 'Build the project', icon: 'build', keys: `${ctrl}Shift+B`, run: () => void this.buildProject() },
       { label: 'Put the code in order', icon: 'wand', keys: 'Shift+Alt+F', run: () => (this.editor?.focus(), this.editor?.format?.()) },
-      fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), fresh('New label file', 'label'), fresh('New SQL script', 'sql'), fresh('New folder', 'folder'), fresh('New project', 'project'),
+      fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), fresh('New label file', 'label'), fresh('New SQL script', 'sql'), fresh('New text file', 'text'), fresh('New folder', 'folder'), fresh('New project', 'project'),
       { label: 'Open a folder of this computer', icon: 'drive', keys: `${ctrl}O`, run: () => void this.transfer.openFolder() },
       { label: 'Upload a .zip file', icon: 'upload', run: () => this.transfer.upload() },
       { label: 'Bring in F&O files (.xml)', icon: 'upload', run: () => this.transfer.importModel() },

@@ -41,6 +41,7 @@ const MAX_MACRO_DEPTH = 40;
 const LIBRARIES: Record<string, Record<string, string>> = {
   aot: { TablesPath: "'\\\\Data Dictionary\\\\Tables'" },
   // How often a program tries a transaction again after a conflict. No source here confirms the number.
+  file: { io_read: "'r'", io_write: "'w'", io_append: "'a'" },
   occretrycount: { RetryNum: '5' },
 };
 /** Macros can multiply themselves. No honest file gets near this. */

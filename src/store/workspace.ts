@@ -1,10 +1,11 @@
 // Projects, folders and files, without any knowledge of the screen or of the storage.
 
+import { TEXT_ENDINGS } from '../engine/data/disk.ts';
 import { readEnumFile } from '../engine/enums.ts';
 import { readDesign, splitTableFile } from '../engine/tables.ts';
 
-export type ItemKind = 'project' | 'folder' | 'class' | 'enum' | 'table' | 'label' | 'sql';
-export type FileKind = 'class' | 'enum' | 'table' | 'label' | 'sql';
+export type ItemKind = 'project' | 'folder' | 'class' | 'enum' | 'table' | 'label' | 'sql' | 'text';
+export type FileKind = Exclude<ItemKind, 'project' | 'folder'>;
 
 export interface Item {
   id: string;
@@ -126,8 +127,10 @@ export class Workspace {
     if (FORBIDDEN.test(clean) || clean === '.' || clean === '..') throw new NameProblem('A name cannot contain \\ / : * ? " < > or |.');
     const strict = { enum: 'an enum', table: 'a table', label: 'a label file' }[kind as string];
     if (strict && !isClassName(clean)) throw new NameProblem(`The name of ${strict} has only letters, digits and _, and no digit in front.`);
+    // Programs find a text file by its whole name, so the ending belongs to it.
+    if (kind === 'text' && !TEXT_ENDINGS.some((end) => clean.toLowerCase().endsWith(end) && clean.length > end.length)) throw new NameProblem(`The name of a text file ends in ${TEXT_ENDINGS.join(', ').replace(/, (?=[^,]*$)/, ' or ')}.`);
     const siblings = parent === null ? this.projects : this.children(parent);
-    const twin = siblings.find((i) => i.id !== self && (i.kind === 'sql') === (kind === 'sql') && (i.kind === 'label') === (kind === 'label') && i.name.toLowerCase() === clean.toLowerCase());
+    const twin = siblings.find((i) => i.id !== self && (i.kind === 'sql') === (kind === 'sql') && (i.kind === 'label') === (kind === 'label') && (i.kind === 'text') === (kind === 'text') && i.name.toLowerCase() === clean.toLowerCase());
     if (twin) throw new NameProblem(`${twin.name} already exists here.`);
     return clean;
   }

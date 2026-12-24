@@ -5,6 +5,7 @@ import type { Program } from '../bytecode.ts';
 import { secondsNow } from '../dates.ts';
 import { decToText, type Dec } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
+import type { Disk } from './disk.ts';
 import type { SqlStore } from '../sql/tables.ts';
 import { RunError, unsupported, type Context, type Rec, type Value } from '../runtime.ts';
 import {
@@ -31,6 +32,7 @@ export interface Data {
   /** Tables with changes that are not stored in the browser yet. */
   changed: Record<string, true>;
   sql?: SqlStore;
+  disk: Disk;
 }
 
 /** The form in which rows leave the engine. Fields are found by their names, because a table can get new ones. */
@@ -45,6 +47,8 @@ export interface StoredData {
   tables: Record<string, StoredTable>;
   /** What the SQL scripts of the project made: tables, views, procedures and functions. */
   sql?: SqlStore;
+  /** The text files of the project by their names. After a run only those that changed, and null for a deleted one. */
+  files?: Record<string, string | null>;
 }
 
 /** RecIds in a real environment are large numbers too. */
@@ -57,6 +61,7 @@ const systemTypes = ['int64', 'int', 'str:4', 'int', 'utcdatetime', 'str:20', 'u
 export function loadData(program: Program, stored?: StoredData): Data {
   const data: Data = {
     tables: {}, nextRecId: stored?.nextRecId ?? FIRST_RECID, temporary: {}, nextKey: 1, before: {}, transaction: 0, touched: false, changed: {}, sql: stored?.sql,
+    disk: Object.fromEntries(Object.entries(stored?.files ?? {}).map(([name, text]) => [name.toLowerCase(), { name, text: text ?? '' }])),
   };
   for (const [key, table] of Object.entries(stored?.tables ?? {})) {
     const cls = program.classes.find((c) => c.table?.name.toLowerCase() === key);

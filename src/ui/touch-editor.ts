@@ -5,7 +5,7 @@ import type { Suggestion } from '../engine/complete.ts';
 import { lineStarts, positionAt, type Diagnostic, type Fix } from '../engine/source.ts';
 import { CODE_COLOURS } from './code-colours.ts';
 import { h, icon, type IconName } from './dom.ts';
-import type { CodeEditor, EditorEvents, ShowOptions } from './editor.ts';
+import type { CodeEditor, CodeLanguage, EditorEvents, ShowOptions } from './editor.ts';
 import { fuzzy } from './fuzzy.ts';
 import { colourLine, SQL_GRAMMAR, XPP_GRAMMAR, type ColouredLine } from './grammar.ts';
 import { afterBrace, afterNewLine, History, insertSnippet, movedLines, type Edit } from './typing.ts';
@@ -13,7 +13,7 @@ import type { Theme } from './view-state.ts';
 
 interface OpenFile {
   history: History;
-  isSql: boolean;
+  language: CodeLanguage;
   scroll: [number, number];
   errors: Diagnostic[];
   breaks: number[];
@@ -26,6 +26,7 @@ const XPP_SIGNS: Sign[] = [
   ['{ }', '{\n    ', '\n}'], ['( )', '(', ')'], ['" "', '"', '"'], [';'], ['.'], ['::'], ['='], ['=='], [','], ['+'], ['-'], ['*'], ['/'], ['<'], ['>'], ['!'], ['&&'], ['||'], ['[ ]', '[', ']'], ['_'], ['#'], ['//', '// '], ['%'],
 ];
 const SQL_SIGNS: Sign[] = [['( )', '(', ')'], ["' '", "'", "'"], [','], ['*'], ['='], ['<'], ['>'], ['.'], ['@'], ['#'], [';'], ['[ ]', '[', ']'], ['--', '-- '], ['+'], ['-'], ['/'], ['%'], ['_']];
+const TEXT_SIGNS: Sign[] = [[','], [';'], ['.'], ['"'], ['-'], ['/'], [':'], ['='], ['{'], ['}'], ['['], [']']];
 const MOST_SUGGESTIONS = 24;
 const ORDER: Record<Suggestion['kind'], number> = { variable: 9, value: 9, macro: 8, field: 7, method: 7, function: 5, class: 4, enum: 4, keyword: 3, snippet: 2 };
 
@@ -75,7 +76,7 @@ export class TouchEditor implements CodeEditor {
     document.addEventListener('selectionchange', () => document.activeElement === this.field && this.moved());
     this.gutter.addEventListener('click', (e) => {
       const line = Number((e.target as HTMLElement).dataset.line);
-      if (line && !this.file?.isSql) events.toggleBreak(this.id, line);
+      if (line && this.file?.language === 'xpp') events.toggleBreak(this.id, line);
     });
     // A tap on a key must not take the focus, or the keyboard goes away.
     for (const row of [this.keys, this.help]) row.addEventListener('mousedown', (e) => e.preventDefault());
@@ -93,13 +94,13 @@ export class TouchEditor implements CodeEditor {
 
   // ---- what the page asks for
 
-  show(id: string, text: string, { readOnly = false, isSql = false }: ShowOptions = {}): void {
+  show(id: string, text: string, { readOnly = false, language = 'xpp' }: ShowOptions = {}): void {
     this.field.readOnly = readOnly;
     if (id === this.id) return this.showKeys();
     if (this.file) this.file.scroll = [this.scroller.scrollLeft, this.scroller.scrollTop];
     this.id = id;
     let file = this.files.get(id);
-    if (!file) this.files.set(id, (file = { history: new History(text), isSql, scroll: [0, 0], errors: [], breaks: [] }));
+    if (!file) this.files.set(id, (file = { history: new History(text), language, scroll: [0, 0], errors: [], breaks: [] }));
     if (file.history.now.text !== text) file.history.add({ text, from: 0, to: 0 }, false, performance.now());
     this.suggestions = undefined;
     this.put();
@@ -199,8 +200,8 @@ export class TouchEditor implements CodeEditor {
     const before = this.text;
     const isNew = value.length === before.length + 1;
     let edit: Edit | undefined;
-    if (!e.isComposing && isNew && value[at - 1] === '\n') edit = afterNewLine(value, at, this.file!.isSql);
-    else if (!e.isComposing && isNew && value[at - 1] === '}' && !this.file!.isSql) edit = afterBrace(value, at);
+    if (!e.isComposing && isNew && value[at - 1] === '\n') edit = afterNewLine(value, at, this.file!.language !== 'xpp');
+    else if (!e.isComposing && isNew && value[at - 1] === '}' && this.file!.language === 'xpp') edit = afterBrace(value, at);
     if (edit) this.change(value.slice(0, edit.start) + edit.text + value.slice(edit.end), edit.from, edit.to, true);
     else this.change(value, at, to, true);
   }
@@ -308,7 +309,7 @@ export class TouchEditor implements CodeEditor {
     const marked = new Set([...file.breaks, file.stop?.line, ...file.errors.flatMap((d) => Array.from({ length: Math.min(d.endLine - d.line, 200) + 1 }, (_, n) => d.line + n))]);
     let state = 'root';
     const lines = this.text.split('\n').map((text, i) => {
-      const read = this.coloursOf(text, state, file.isSql);
+      const read = this.coloursOf(text, state, file.language);
       state = read.state;
       if (!marked.has(i + 1)) return { pieces: read.pieces, errors: [], mark: '', key: read.key };
       const errors = file.errors.filter((d) => d.line <= i + 1 && i + 1 <= d.endLine).map((d) => ({ from: d.line === i + 1 ? d.col - 1 : 0, to: d.endLine === i + 1 ? d.endCol - 1 : text.length, isWarning: d.code === 'unsupported' }));
@@ -339,12 +340,12 @@ export class TouchEditor implements CodeEditor {
   }
 
   /** The colours of a line. Most lines are the same as a moment ago. */
-  private coloursOf(text: string, state: string, isSql: boolean): ColouredLine & { key: string } {
-    const key = `${isSql ? 'sql' : 'xpp'} ${state} ${text}`;
+  private coloursOf(text: string, state: string, language: CodeLanguage): ColouredLine & { key: string } {
+    const key = `${language} ${state} ${text}`;
     let line = this.coloured.get(key);
     if (!line) {
       if (this.coloured.size > 20_000) this.coloured.clear();
-      this.coloured.set(key, (line = { ...colourLine(isSql ? SQL_GRAMMAR : XPP_GRAMMAR, text, state), key }));
+      this.coloured.set(key, (line = { ...(language === 'text' ? { pieces: [{ text, kind: '' }], state } : colourLine(language === 'sql' ? SQL_GRAMMAR : XPP_GRAMMAR, text, state)), key }));
     }
     return line;
   }
@@ -394,11 +395,11 @@ export class TouchEditor implements CodeEditor {
       this.suggestions = undefined;
       this.showKeys();
     };
-    if (!file || at !== this.field.selectionEnd || this.field.readOnly) return nothing();
+    if (!file || file.language === 'text' || at !== this.field.selectionEnd || this.field.readOnly) return nothing();
     const line = text.slice(text.lastIndexOf('\n', at - 1) + 1, at);
-    const word = (file.isSql ? /[@#]{0,2}[\p{L}_][\p{L}\p{N}_@#$]*$|[@#]{1,2}$/u : /[a-z_]\w*$/i).exec(line)?.[0] ?? '';
+    const word = (file.language === 'sql' ? /[@#]{0,2}[\p{L}_][\p{L}\p{N}_@#$]*$|[@#]{1,2}$/u : /[a-z_]\w*$/i).exec(line)?.[0] ?? '';
     const lead = line.slice(0, line.length - word.length);
-    const isLabel = !file.isSql && /["']@(\w+:)?$/.test(lead);
+    const isLabel = file.language === 'xpp' && /["']@(\w+:)?$/.test(lead);
     if ((!word && !isLabel && !/(::|\.|#)$/.test(lead)) || /\d\.$/.test(lead) || (this.isWords(at) && !isLabel)) return nothing();
     const ask = ++this.asked;
     const all = await this.events.suggest(id, at);
@@ -427,8 +428,8 @@ export class TouchEditor implements CodeEditor {
     const { file, text } = this;
     const lines = text.slice(0, at).split('\n');
     let state = 'root';
-    for (const line of lines.slice(0, -1)) state = this.coloursOf(line, state, file!.isSql).state;
-    const last = this.coloursOf(lines.at(-1)!, state, file!.isSql).pieces.at(-1);
+    for (const line of lines.slice(0, -1)) state = this.coloursOf(line, state, file!.language).state;
+    const last = this.coloursOf(lines.at(-1)!, state, file!.language).pieces.at(-1);
     return last !== undefined && (last.kind === 'comment' || (last.kind === 'string' && !/^@?(["']).*\1$/.test(last.text)));
   }
 
@@ -437,7 +438,7 @@ export class TouchEditor implements CodeEditor {
     if (!suggestions) return;
     const { start } = suggestions;
     if (item.insert) return this.insert(insertSnippet(this.text, start, end, item.insert));
-    const isOpen = this.text[end] === '(' || !isCall(item) || (this.file!.isSql && item.detail === 'procedure');
+    const isOpen = this.text[end] === '(' || !isCall(item) || (this.file!.language === 'sql' && item.detail === 'procedure');
     const text = isOpen ? item.label : `${item.label}()`;
     // Without parameters, the cursor goes behind the brackets.
     const place = start + text.length - (isOpen || item.detail.includes('()') ? 0 : 1);
@@ -460,7 +461,7 @@ export class TouchEditor implements CodeEditor {
     const place = keys.querySelector('.touch-suggestion') ? 0 : keys.scrollLeft;
     keys.replaceChildren(
       step('undo', 'undo', file.history.canUndo), step('redo', 'redo', file.history.canRedo), button('Indent', () => this.insertSign(['tab', '    ']), 'touch-key', icon('indent')),
-      ...(file.isSql ? SQL_SIGNS : XPP_SIGNS).map((sign) => button(sign[0], () => this.insertSign(sign), 'touch-key', sign[0])),
+      ...{ xpp: XPP_SIGNS, sql: SQL_SIGNS, text: TEXT_SIGNS }[file.language].map((sign) => button(sign[0], () => this.insertSign(sign), 'touch-key', sign[0])),
     );
     keys.scrollLeft = place;
   }
@@ -490,7 +491,7 @@ export class TouchEditor implements CodeEditor {
       const [fix] = this.field.readOnly ? [] : (error.fixes ?? []);
       show(icon(error.code === 'unsupported' ? 'warning' : 'error'), h('span', { class: 'touch-words' }, error.message), ...(fix ? [h('button', { type: 'button', class: 'key small', tabindex: -1, onclick: () => this.apply(fix.edits) }, fix.title)] : []));
     };
-    if (file.isSql || (error && rest <= 0)) return showError();
+    if (file.language !== 'xpp' || (error && rest <= 0)) return showError();
     this.helpTimer = setTimeout(() => void (async () => {
       const call = await this.events.call(id, at);
       const active = call?.params[call.active];

@@ -16,7 +16,7 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 - **Errors in plain words.** Many have a button that repairs the line. Habits from Java, C#, Python and JavaScript, such as `System.out.println` or `elif`, are recognised and get the X++ way of writing it.
 - **Build, Run and Stop.** The output appears in an Infolog. An endless loop does not freeze the page.
 - **Debugger** with the keys of Visual Studio. A click beside a line sets a breakpoint, F10 and F11 go through the program step by step, and the Variables view shows every value and marks what the last step has changed. After an error it shows what the variables held at that moment.
-- **Projects** with folders, classes, enums, tables and SQL scripts. Everything saves itself in the browser.
+- **Projects** with folders, classes, enums, tables, label files, SQL scripts and text files that a program can read and write. Everything saves itself in the browser.
 - **Folders on your computer.** In Chrome and Edge, a project can be a real folder: the page reads and writes its `.xpp` and `.sql` files, so that other editors and Git can use them too. Other browsers can import a folder. All of them can download and upload a project as a .zip file.
 - **Tables** with fields, indexes and methods, `select` with joins, groups and transactions, and a panel that shows the rows. Small practice versions of CustTable, SalesLine and eight more tables are there from the start, with made-up rows.
 - **T-SQL.** A `.sql` file runs SELECT, INSERT, UPDATE, DELETE, MERGE, CREATE TABLE, procedures and more on the same rows. X++ can send SQL too, with `Connection` and `Statement`.
@@ -26,7 +26,7 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 - **Share a program as a link.** The code is packed into the address itself, behind the `#`, which a browser does not send to any server. Whoever opens it gets the files as a new project. Nothing starts by itself.
 - **Works without internet.** After the first visit, the page is on your computer and opens offline. Chrome and Edge can install it like an app, with the button under the files. On an iPhone or iPad, use Share and then Add to Home Screen.
 - **26 exercises that check themselves**, from the first `info` to joins and transactions. Run calls your code with more values, says in plain words what is still wrong, and there are hints and a solution.
-- **27 examples** from easy to hard.
+- **28 examples** from easy to hard.
 
 ## What it cannot do
 

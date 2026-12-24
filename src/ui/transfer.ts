@@ -1,6 +1,6 @@
 // How projects come in and go out: folders of the computer, .zip files, and what somebody drops on the page.
 
-import { addProject, ENDINGS, projectEntries, ROWS } from '../store/archive.ts';
+import { addProject, fileIn, projectEntries, ROWS } from '../store/archive.ts';
 import type { Database } from '../store/db.ts';
 import { addModel, looksLikeFo, readModel, writeModel, type FoFile } from '../store/fo-files.ts';
 import type { SyncReport } from '../store/folder.ts';
@@ -32,7 +32,7 @@ export interface TransferHost {
 /** A model of somebody has some hundreds of files. The ones of Microsoft have many thousands. */
 const MAX_MODEL_FILES = 5_000;
 
-const list = (names: string[]): string => (names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(names.length === 2 ? ' and ' : ', '));
+export const list = (names: string[]): string => (names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(names.length === 2 ? ' and ' : ', '));
 
 /** The files of a model of F&O in a folder, or nothing when it is no model. */
 async function modelFiles(top: FileSystemDirectoryHandle): Promise<Entry[] | undefined> {
@@ -115,7 +115,7 @@ export class Transfer {
   private importFolder(): void {
     const input = h('input', { type: 'file', webkitdirectory: true, multiple: true });
     input.addEventListener('change', () => void this.attempt(async () => {
-      const wanted = [...(input.files ?? [])].filter((f) => f.name === ROWS || ENDINGS.some(([end]) => f.name.toLowerCase().endsWith(end)));
+      const wanted = [...(input.files ?? [])].filter((f) => f.name === ROWS || fileIn(f.name));
       const entries = await Promise.all(wanted.map(async (f): Promise<Entry> => ({ path: f.webkitRelativePath, bytes: new Uint8Array(await f.arrayBuffer()) })));
       await this.add(entries, 'Project', 'This folder');
     }));
@@ -311,14 +311,14 @@ export class Transfer {
       const added: string[] = [];
       const left: string[] = [];
       for (const file of files) {
-        const ending = ENDINGS.find(([end]) => file.name.toLowerCase().endsWith(end));
+        const own = fileIn(file.name);
         try {
           if (/\.xml$/i.test(file.name)) {
             const found = readModel([{ path: file.name, bytes: new Uint8Array(await file.arrayBuffer()) }]).files[0];
             if (found) added.push(workspace.create(found.kind, found.name, this.host.target(), found.text).id);
             else left.push(file.name);
-          } else if (!ending) left.push(file.name);
-          else added.push(workspace.create(ending[1], file.name.slice(0, -ending[0].length), this.host.target(), (await file.text()).replace(/\r\n?/g, '\n')).id);
+          } else if (!own) left.push(file.name);
+          else added.push(workspace.create(own.kind, own.name, this.host.target(), (await file.text()).replace(/\r\n?/g, '\n')).id);
         } catch (e) {
           if (!(e instanceof NameProblem)) throw e;
           left.push(file.name);

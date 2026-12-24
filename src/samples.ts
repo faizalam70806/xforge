@@ -167,6 +167,7 @@ export function newFileText(kind: ItemKind, name: string): string {
     });
   }
   if (kind === 'label') return 'Hello=Hello\n';
+  if (kind === 'text') return '';
   if (kind === 'sql') return NEW_SCRIPT;
   return isClassName(name) ? newClassText(name) : NEW_STATEMENTS;
 }

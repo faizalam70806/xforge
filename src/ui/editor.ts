@@ -1,6 +1,7 @@
 // What the page needs from an editor. Monaco does not support mobile browsers,
 // so they have an editor of their own (touch-editor.ts).
 
+import type { ItemKind } from '../store/workspace.ts';
 import type { Suggestion } from '../engine/complete.ts';
 import type { CallHint, Hint, Place } from '../engine/insight.ts';
 import type { Diagnostic, Fix } from '../engine/source.ts';
@@ -27,9 +28,12 @@ export interface EditorEvents {
 
 export interface ShowOptions {
   readOnly?: boolean;
-  /** T-SQL, not X++. */
-  isSql?: boolean;
+  /** X++ when nobody says anything else. */
+  language?: CodeLanguage;
 }
+
+export type CodeLanguage = 'xpp' | 'sql' | 'text';
+export const languageOf = (kind: ItemKind): CodeLanguage => (kind === 'sql' || kind === 'text' ? kind : 'xpp');
 
 export interface CodeEditor {
   readonly element: HTMLElement;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ENDINGS } from '../src/store/archive.ts';
+import { fileIn } from '../src/store/archive.ts';
 import { NO_STATE, pathOf, syncFolder, type Disk, type SyncReport, type TextCache } from '../src/store/folder.ts';
 import { isFile, NameProblem, Workspace } from '../src/store/workspace.ts';
 
@@ -33,7 +33,7 @@ class MemoryDisk implements Disk {
 
   async list(): ReturnType<Disk['list']> {
     return {
-      files: [...this.files].filter(([path]) => ENDINGS.some(([end]) => path.endsWith(end))).map(([path, text]) => ({ path, stamp: String(this.stamps.get(path)), read: async () => text })),
+      files: [...this.files].filter(([path]) => fileIn(path)).map(([path, text]) => ({ path, stamp: String(this.stamps.get(path)), read: async () => text })),
       folders: [...this.folders],
     };
   }

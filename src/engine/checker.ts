@@ -581,7 +581,8 @@ export class FileChecker {
   private unknown(what: string, start: number, end: number, name = '', known: Iterable<string> = [], habit?: string): void {
     const better = habit ?? nearest(name, known);
     const net = better === undefined && name ? this.net.hint(name) : undefined;
-    if (net) this.bag.add('unknown', `The ${what} does not exist here, but .NET has one. ${net.text}`, start, end, [change(net.full, start, end)]);
+    if (/^comma(text)?io$/i.test(name)) this.bag.unsupported(`${name}, because no source tells how it puts texts in quotes. Use TextIo with inFieldDelimiter(",") or outFieldDelimiter(",")`, start, end);
+    else if (net) this.bag.add('unknown', `The ${what} does not exist here, but .NET has one. ${net.text}`, start, end, [change(net.full, start, end)]);
     else if (better === undefined) this.bag.add('unknown', `The ${what} does not exist in this project. If it belongs to Dynamics 365, it is not supported yet.`, start, end);
     else this.bag.add('unknown', `The ${what} does not exist here. ${habit === undefined ? `Did you mean ${better}?` : `X++ has ${better} for that.`}`, start, end, [change(better, start, end)]);
   }

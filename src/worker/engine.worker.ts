@@ -2,7 +2,7 @@
 // while somebody types, the other one runs programs and can be thrown away.
 
 import { suggest } from '../engine/complete.ts';
-import { checkScript, compile as compileFresh, linesToStop, neededFiles, start, startScript, suggestInScript, viewTable, type Breakpoint, type Compilation, type Go, type Shown, type Stop, type StoredData } from '../engine/engine.ts';
+import { checkScript, compile as compileFresh, linesToStop, neededFiles, start, startScript, suggestInScript, viewTable, withFiles, type Breakpoint, type Compilation, type Go, type Shown, type Stop, type StoredData } from '../engine/engine.ts';
 import { format } from '../engine/format.ts';
 import { Scene } from '../engine/insight.ts';
 import type { Answer, Question } from '../engine/library/dialogs.ts';
@@ -137,7 +137,7 @@ function program({ files, file, data, debug }: RunRequest, log: LogBuffer): Job 
     log: (level, text, at, path) => log.add({ level, text, at, path }),
     cutLog: (count) => log.cut(count),
   };
-  const started = start(compile(files), file, host, undefined, { data, debug });
+  const started = start(compile(files), file, host, undefined, { data: withFiles(data, files), debug });
   if (!started.ok) return 'reason' in started ? { kind: 'nothing', reason: started.reason } : { kind: 'errors', diagnostics: started.diagnostics };
   const { execution } = started;
   return {

@@ -1,6 +1,6 @@
 // The projects that live in a folder of the computer. Chrome and Edge can open one. Firefox and Safari cannot, there a .zip does the job.
 
-import { ENDINGS, readRows, ROWS, writeRows } from './archive.ts';
+import { fileIn, readRows, ROWS, writeRows } from './archive.ts';
 import type { Database } from './db.ts';
 import { NO_STATE, syncFolder, type Disk, type DiskFile, type FolderState, type SyncReport, type TextCache } from './folder.ts';
 import type { StoredData } from '../engine/data/store.ts';
@@ -269,7 +269,7 @@ export class BrowserDisk implements Disk {
         const path = before + entry.name;
         if (entry.kind === 'directory') {
           if (!SKIPPED.has(entry.name.toLowerCase())) inner.push([entry as FileSystemDirectoryHandle, path]);
-        } else if (ENDINGS.some(([end]) => path.toLowerCase().endsWith(end))) {
+        } else if (fileIn(path)) {
           isWanted = true;
           if (files.length + found.length >= MOST_FILES) throw new FolderProblem(`${this.root.name} has more than ${MOST_FILES} program files. Choose a smaller folder.`);
           found.push((entry as FileSystemFileHandle).getFile().then((file) => void files.push({ path, stamp: stampOf(file), read: () => textOf(file) })));

@@ -1,20 +1,33 @@
 // A project as files: what is in the .zip that somebody downloads, and what an uploaded one brings back.
 
 import type { StoredData, StoredTable } from '../engine/data/store.ts';
+import { TEXT_ENDINGS } from '../engine/data/disk.ts';
 import type { Value } from '../engine/runtime.ts';
 import { readStore } from '../engine/sql/stored.ts';
 import { NameProblem, type FileKind, type Item, type Workspace } from './workspace.ts';
 import { ZipProblem, type Entry } from './zip.ts';
 
-export const ENDINGS: [string, FileKind][] = [['.enum.json', 'enum'], ['.table.xpp', 'table'], ['.xpp', 'class'], ['.en-us.label.txt', 'label'], ['.sql', 'sql']];
+const ENDINGS: [string, FileKind][] = [['.enum.json', 'enum'], ['.table.xpp', 'table'], ['.xpp', 'class'], ['.en-us.label.txt', 'label'], ['.sql', 'sql']];
 /** The rows of the tables, next to the folders of the project. */
 export const ROWS = 'table-rows.json';
+
+/** The name of a file outside of the page. A text file has its ending in the page too. */
+export const fileName = ({ name, kind }: Pick<Item, 'name' | 'kind'>): string => name + (ENDINGS.find(([, k]) => k === kind)?.[0] ?? '');
+
+/** What a file is in a project, or nothing when the page has no use for it. */
+export function fileIn(path: string): { kind: FileKind; name: string } | undefined {
+  const file = path.split('/').at(-1)!;
+  const lower = file.toLowerCase();
+  const [ending, kind] = ENDINGS.find(([end]) => lower.endsWith(end)) ?? [];
+  if (kind) return { kind, name: file.slice(0, -ending!.length) };
+  return lower !== ROWS && TEXT_ENDINGS.some((end) => lower.endsWith(end)) ? { kind: 'text', name: file } : undefined;
+}
 
 export function projectEntries(workspace: Workspace, project: string, rows?: StoredData): Entry[] {
   const encode = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
   const top = workspace.get(project)!.name;
   const entries = workspace.files(project).map((item): Entry => ({
-    path: workspace.path(item.id).join('/') + ENDINGS.find(([, kind]) => kind === item.kind)![0],
+    path: [...workspace.path(item.id).slice(0, -1), fileName(item)].join('/'),
     bytes: encode(item.text ?? ''),
   }));
   if (rows) entries.push({ path: `${top}/${ROWS}`, bytes: encode(writeRows(rows)) });
@@ -37,16 +50,15 @@ export function addProject(workspace: Workspace, entries: Entry[], zipName: stri
   const name = (isOneFolder ? [...tops][0] : zipName.replace(/\.zip$/i, '').trim()).slice(0, 80);
   const found = files.flatMap(({ path, bytes }) => {
     const parts = path.split('/').slice(isOneFolder ? 1 : 0);
-    const ending = ENDINGS.find(([end]) => path.toLowerCase().endsWith(end));
-    return ending ? [{ path, parts, bytes, ending }] : [];
+    const file = fileIn(path);
+    return file ? [{ path, parts, bytes, file }] : [];
   });
   if (!found.length) throw new ZipProblem(`${what} has no X++ files. The playground reads .xpp, .table.xpp, .enum.json, .en-us.label.txt and .sql files.`);
 
   const project = newProject(workspace, name);
   const skipped = files.filter(({ path }) => !found.some((f) => f.path === path) && !path.endsWith(ROWS)).map(({ path }) => path);
   const folders = new Map<string, string>([['', project.id]]);
-  for (const { path, parts, bytes, ending: [end, kind] } of found) {
-    const file = parts.at(-1)!;
+  for (const { path, parts, bytes, file: { kind, name } } of found) {
     try {
       let parent = project.id;
       for (let i = 1; i < parts.length; i++) {
@@ -56,7 +68,7 @@ export function addProject(workspace: Workspace, entries: Entry[], zipName: stri
         parent = folder;
       }
       const text = new TextDecoder().decode(bytes).replace(/\r\n?/g, '\n');
-      workspace.create(kind, file.slice(0, -end.length), parent, text);
+      workspace.create(kind, name, parent, text);
     } catch (e) {
       if (!(e instanceof NameProblem)) throw e;
       skipped.push(path);

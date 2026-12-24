@@ -67,6 +67,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - The language: all primitive types, containers, arrays, enums, date, utcdatetime, guid, anytype, four extended data types, all operators except as and is, all statements except those for tables, macros, const, local functions, try, catch, finally, throw and retry, transactions, changecompany.
 - Classes, as far as the cases needed them: objects, new, this, variables and methods with and without static, const, default values, prmIsDefault.
 - 166 functions and methods of the system in `src/engine/library`. The examples of the reference are in `tests/library.test.ts`.
+- Text files: a program reads and writes the files of its project that end in .txt, .csv, .tsv, .json or .log (`src/engine/data/disk.ts`), with TextIo and AsciiIo (`library/files.ts`) and with .NET (`clr/library/files.ts`). `StoredData.files` carries them in, and out only what changed. A path is a name, or a name in `C:\` or `C:\Temp`.
+- Microsoft's pages about TextIo leave gaps. The program stops where the standard delimiter between fields would count, and for reals, dates and enums. Unverified: the status at the end of a file (here FileTooShort), an empty line (one empty field), null for a missing file (the examples of Microsoft test for it).
 - Label files: `src/engine/labels.ts` reads `Key=Text` lines, the checker puts the text in the place of `"@File:Key"`. The eight label cases of the real compiler pass with a label file of the project (`tests/labels.test.ts`). Only English (`.en-us.label.txt`), and a renamed label file or key does not change the code.
 - Enum files with a table for name, label and value.
 

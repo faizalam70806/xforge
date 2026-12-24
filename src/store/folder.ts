@@ -1,8 +1,8 @@
 // Keeps a project and a folder of the computer the same. Changes can come from both sides: from the page,
 // and from any other program that works with the files. What both had after the last look decides who changed something.
 
-import { ENDINGS } from './archive.ts';
-import { isFile, NameProblem, type FileKind, type Item, type Workspace } from './workspace.ts';
+import { fileIn, fileName } from './archive.ts';
+import { isFile, NameProblem, type Item, type Workspace } from './workspace.ts';
 
 export interface DiskFile {
   /** From the folder down, with / between the names. */
@@ -78,7 +78,7 @@ const written = (text: string, { crlf, mark }: Pick<Known, 'crlf' | 'mark'>): st
 /** The path of an item inside of its project. */
 export function pathOf(workspace: Workspace, item: Item): string {
   const [, ...names] = workspace.path(item.id);
-  return names.join('/') + (isFile(item) ? ENDINGS.find(([, kind]) => kind === item.kind)![0] : '');
+  return [...names.slice(0, -1), isFile(item) ? fileName(item) : item.name].join('/');
 }
 
 /** The deepest one first. */
@@ -175,11 +175,11 @@ export async function syncFolder(workspace: Workspace, project: string, before: 
       take(twin, path, raw);
       continue;
     }
-    const [ending, kind] = ENDINGS.find(([end]) => path.toLowerCase().endsWith(end))!;
+    const { kind, name } = fileIn(path)!;
     try {
       const names = path.split('/');
       const parent = folderAt(workspace, project, names.slice(0, -1));
-      const item = workspace.create(kind as FileKind, names.at(-1)!.slice(0, -ending.length), parent, plain(raw));
+      const item = workspace.create(kind, name, parent, plain(raw));
       files[item.id] = { path, hash: hashOf(plain(raw)), ...styleOf(raw) };
       report.fromFolder.push(item.name);
     } catch (e) {

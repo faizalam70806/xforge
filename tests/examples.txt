@@ -226,3 +226,11 @@ i Parcel 1042 is at your door.
 i Look up @Parcel:Status
 i @Parcel:Status
 w @Parcel:Lost
+
+## Price list from a file
+w Eraser has no price.
+i Notebook costs 2.50
+Pencil costs 0.80
+Backpack costs 39.90
+3 articles, 43.20 together
+

@@ -6,7 +6,7 @@ import type { Suggestion } from '../engine/complete.ts';
 import { lineStarts, positionAt, type Diagnostic, type Fix } from '../engine/source.ts';
 import { CODE_COLOURS } from './code-colours.ts';
 import { h } from './dom.ts';
-import type { CodeEditor, EditorEvents, ShowOptions } from './editor.ts';
+import type { CodeEditor, CodeLanguage, EditorEvents, ShowOptions } from './editor.ts';
 import { SQL_GRAMMAR, XPP_GRAMMAR } from './grammar.ts';
 import type { Theme } from './view-state.ts';
 
@@ -334,10 +334,10 @@ export class MonacoEditor implements CodeEditor {
     void document.fonts.ready.then(() => monaco.editor.remeasureFonts());
   }
 
-  private model(id: string, text: string, isSql: boolean): monaco.editor.ITextModel {
+  private model(id: string, text: string, language: CodeLanguage): monaco.editor.ITextModel {
     let model = this.models.get(id);
     if (!model) {
-      model = monaco.editor.createModel(text, isSql ? SQL : LANGUAGE, monaco.Uri.from({ scheme: 'xpp', path: `/${id}` }));
+      model = monaco.editor.createModel(text, { xpp: LANGUAGE, sql: SQL, text: 'plaintext' }[language], monaco.Uri.from({ scheme: 'xpp', path: `/${id}` }));
       model.setEOL(monaco.editor.EndOfLineSequence.LF);
       model.updateOptions({
         tabSize: 4,
@@ -356,12 +356,12 @@ export class MonacoEditor implements CodeEditor {
     return model;
   }
 
-  show(id: string, text: string, { readOnly = false, isSql = false }: ShowOptions = {}): void {
+  show(id: string, text: string, { readOnly = false, language = 'xpp' }: ShowOptions = {}): void {
     this.editor.updateOptions({ readOnly, readOnlyMessage: { value: 'This cannot be changed here. The line above the code says what to do.' } });
     if (id === this.id) return;
     if (this.models.has(this.id)) this.views.set(this.id, this.editor.saveViewState());
     this.id = id;
-    this.editor.setModel(this.model(id, text, isSql));
+    this.editor.setModel(this.model(id, text, language));
     this.colourText();
     const view = this.views.get(id);
     if (view) this.editor.restoreViewState(view);

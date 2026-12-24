@@ -1,10 +1,11 @@
-// System.IO: paths, streams, readers and writers. The disk that a program sees is empty, and nothing gets written to it.
+// System.IO: paths, streams, readers and writers. The disk that a program sees has only the text files of its project.
 // Source: the .NET API reference, learn.microsoft.com/en-us/dotnet/api/system.io. The paths are those of Windows.
 
+import { deleteFile, findFile, isFolder, makeFile, placeOf, setText, TEMP, type DiskFile, type Place } from '../../data/disk.ts';
 import { checkLength, unsupported, type Context } from '../../runtime.ts';
 import { define, defineEnum, type Clr, type Data, type Members } from '../types.ts';
 import { fail, missing } from '../values.ts';
-import { bytes, bytesOf, formatText, itemsOf, ofRange, present, show } from './shared.ts';
+import { bytes, bytesOf, formatText, itemsOf, ofRange, present, show, texts } from './shared.ts';
 import { decode, encode } from './text.ts';
 
 // ---- Path
@@ -61,7 +62,7 @@ define('System.IO.Path', {
     'static readonly char PathSeparator': () => ';',
     'static readonly char VolumeSeparatorChar': () => ':',
     'static string GetFullPath(string path)': null,
-    'static string GetTempPath()': null,
+    'static string GetTempPath()': () => TEMP,
     'static string GetTempFileName()': null,
     'static string GetRandomFileName()': null,
   },
@@ -75,27 +76,74 @@ const check = (path: string | null): string => {
   if (path.trim() === '') return fail('ArgumentException', 'The path is not of a legal form.');
   return checked(path);
 };
-/** The error for a file that is not there. The disk has no folders either. */
-function noFile(given: string | null): never {
+const noFile = (path: string): never => fail('IO.FileNotFoundException', `Could not find file '${path}'.`);
+const isBusy = (path: string): never => fail('IO.IOException', `The process cannot access the file '${path}' because it is being used by another process.`);
+/** The place of a path. .NET has an error of its own for a folder that does not exist. */
+function placeIn(given: string | null): Place {
   const path = check(given);
-  if (!/^[A-Za-z]:\\[^\\/:*?"<>|]+(\\[^\\/:*?"<>|]+)*$/.test(path)) return unsupported(`the file ${path}. The playground has no disk`);
-  return path.lastIndexOf('\\') > 2 ? fail('IO.DirectoryNotFoundException', `Could not find a part of the path '${path}'.`) : fail('IO.FileNotFoundException', `Could not find file '${path}'.`);
+  const place = placeOf(path);
+  if (place) return place.name ? place : unsupported(`the file ${path}. It has no name`);
+  if (!/^[A-Za-z]:\\[^\\/:*?"<>|]+(\\[^\\/:*?"<>|]+)*$/.test(path)) return unsupported(`the file ${path}. A program finds the text files of its project here, by the name alone or in ${TEMP}`);
+  return fail('IO.DirectoryNotFoundException', `Could not find a part of the path '${path}'.`);
 }
-const reads = ([path]: Data[]): never => noFile(path);
-const nowhere = (): boolean => false;
+function reads(path: string | null, context: Context): DiskFile {
+  const file = findFile(context, placeIn(path)) ?? noFile(path!);
+  return file.isBusy ? isBusy(path!) : file;
+}
+function writes(path: string | null, context: Context, isNew: boolean): DiskFile {
+  const place = placeIn(path);
+  if (findFile(context, place)?.isBusy) isBusy(path!);
+  const file = makeFile(context, place);
+  if (isNew) setText(file, '');
+  return file;
+}
+/** The end of the last line starts no new one. */
+const linesOf = (text: string): string[] => text.split(/\r\n|\n|\r/).filter((line, i, all) => i < all.length - 1 || line !== '');
+const joined = (list: Clr | null): string => itemsOf(present(list, 'contents') as Clr).map((line) => `${line ?? ''}\r\n`).join('');
+function copy(from: string | null, to: string | null, context: Context): DiskFile {
+  const file = findFile(context, placeIn(from)) ?? noFile(from!);
+  if (file.isBusy) isBusy(from!);
+  if (findFile(context, placeIn(to))) fail('IO.IOException', `The file '${to}' already exists.`);
+  setText(makeFile(context, placeIn(to)), file.text);
+  return file;
+}
+
 define('System.IO.File', {
-  kind: 'static', help: 'Reads and writes files. The playground has no disk, so no file exists here.',
+  kind: 'static', help: 'Reads and writes the text files of the project.',
   members: {
-    'static bool Exists(string path)': nowhere,
-    'static string ReadAllText(string path)': reads, 'static string ReadAllText(string path, Encoding encoding)': reads, 'static string[] ReadAllLines(string path)': reads, 'static byte[] ReadAllBytes(string path)': reads,
-    'static StreamReader OpenText(string path)': reads, 'static FileStream OpenRead(string path)': null, 'static FileStream Create(string path)': null, 'static StreamWriter CreateText(string path)': null,
-    'static void WriteAllText(string path, string contents)': null, 'static void WriteAllLines(string path, string[] contents)': null, 'static void WriteAllBytes(string path, byte[] bytes)': null, 'static void AppendAllText(string path, string contents)': null,
-    'static void Delete(string path)': null, 'static void Copy(string sourceFileName, string destFileName)': null, 'static void Move(string sourceFileName, string destFileName)': null,
+    'static bool Exists(string path)': ([path], context) => {
+      const place = path === null || path.trim() === '' || /["<>|\0-\x1F]/.test(path) ? undefined : placeOf(path);
+      return place !== undefined && findFile(context, place) !== undefined;
+    },
+    'static string ReadAllText(string path)': ([path], context) => reads(path, context).text,
+    'static string ReadAllText(string path, Encoding encoding)': ([path], context) => reads(path, context).text,
+    'static string[] ReadAllLines(string path)': ([path], context) => texts(linesOf(reads(path, context).text)),
+    'static byte[] ReadAllBytes(string path)': ([path], context) => bytes(encode(reads(path, context).text, UTF8)),
+    'static StreamReader OpenText(string path)': ([path], context) => fileReader(path, context),
+    'static StreamWriter CreateText(string path)': ([path], context) => fileWriter(path, context, false),
+    'static StreamWriter AppendText(string path)': ([path], context) => fileWriter(path, context, true),
+    'static void WriteAllText(string path, string contents)': ([path, text], context) => setText(writes(path, context, true), text ?? ''),
+    'static void WriteAllLines(string path, string[] contents)': ([path, list], context) => {
+      const text = joined(list);
+      setText(writes(path, context, true), text);
+    },
+    'static void AppendAllText(string path, string contents)': ([path, text], context) => {
+      const file = writes(path, context, false);
+      setText(file, file.text + (text ?? ''));
+    },
+    'static void Delete(string path)': ([path], context) => {
+      const file = findFile(context, placeIn(path));
+      if (file?.isBusy) isBusy(path!);
+      if (file) deleteFile(file);
+    },
+    'static void Copy(string sourceFileName, string destFileName)': ([from, to], context) => void copy(from, to, context),
+    'static void Move(string sourceFileName, string destFileName)': ([from, to], context) => deleteFile(copy(from, to, context)),
+    'static FileStream OpenRead(string path)': null, 'static FileStream Create(string path)': null, 'static void WriteAllBytes(string path, byte[] bytes)': null,
   },
 });
 define('System.IO.Directory', {
-  kind: 'static', help: 'Works with folders. The playground has no disk, so no folder exists here.',
-  members: { 'static bool Exists(string path)': nowhere, 'static string[] GetFiles(string path)': null, 'static string[] GetDirectories(string path)': null, 'static DirectoryInfo CreateDirectory(string path)': null, 'static void Delete(string path)': null },
+  kind: 'static', help: `Works with folders. The playground has only ${TEMP}, with the text files of the project.`,
+  members: { 'static bool Exists(string path)': ([path]) => path !== null && isFolder(path), 'static string[] GetFiles(string path)': null, 'static string[] GetDirectories(string path)': null, 'static DirectoryInfo CreateDirectory(string path)': null, 'static void Delete(string path)': null },
 });
 
 // ---- streams
@@ -269,18 +317,20 @@ define('System.IO.TextReader', {
 });
 define('System.IO.StringReader', { base: 'System.IO.TextReader', help: 'Reads a text line by line.', members: { 'new(string s)': ([s]) => (s === null ? missing('s') : { c: 'System.IO.StringReader', v: { text: s, at: 0, isOpen: true } satisfies Reader }) } });
 const streamReader = (from: Clr | null, encoding?: Clr): Clr => ({ c: 'System.IO.StreamReader', v: { text: '', at: 0, isOpen: true, stream: from === null ? missing('stream') : from, encoding } satisfies Reader });
+/** A reader has its own copy of the text, so nothing else has to know that the file is open. */
+const fileReader = (path: string | null, context: Context): Clr => ({ c: 'System.IO.StreamReader', v: { text: reads(path, context).text, at: 0, isOpen: true } satisfies Reader });
 define('System.IO.StreamReader', {
-  base: 'System.IO.TextReader', help: 'Reads text from a stream.',
+  base: 'System.IO.TextReader', help: 'Reads text from a stream or a file.',
   members: {
     'new(Stream stream)': ([s]) => streamReader(s),
     'new(Stream stream, Encoding encoding)': ([s, encoding]) => streamReader(s, encoding ?? missing('encoding')),
-    'new(string path)': reads,
-    'new(string path, Encoding encoding)': reads,
+    'new(string path)': ([path], context) => fileReader(path, context),
+    'new(string path, Encoding encoding)': ([path], context) => fileReader(path, context),
     'bool EndOfStream { get; }': ([o]) => {
       const r = readerOf(o);
       return r.at >= r.text.length;
     },
-    'Stream BaseStream { get; }': ([o]) => o.v.stream,
+    'Stream BaseStream { get; }': ([o]) => o.v.stream ?? unsupported('the BaseStream of a file'),
   },
 });
 
@@ -292,6 +342,7 @@ interface Writer {
   newLine: string;
   /** Missing for a StringWriter, whose text is in a StringBuilder. */
   stream?: Clr;
+  file?: DiskFile;
   builder?: Clr;
   encoding?: Clr;
   isMarked?: boolean;
@@ -300,6 +351,10 @@ interface Writer {
 
 /** Sends the text to the stream, in front of it once the mark of the encoding. */
 function flush(w: Writer): void {
+  if (w.file) {
+    if (w.text) setText(w.file, w.file.text + w.text);
+    w.text = '';
+  }
   if (!w.stream) return;
   const mark = w.isMarked || !w.encoding ? [] : ({ UTF8: [0xef, 0xbb, 0xbf], Unicode: [0xff, 0xfe] }[w.encoding.v.key as string] ?? []);
   w.isMarked = true;
@@ -330,8 +385,9 @@ const closeWriter = ([o]: Clr[]): void => {
   if (w.isOpen) flush(w);
   w.isOpen = false;
   if (w.stream) w.stream.v.isOpen = false;
+  if (w.file) w.file.isBusy = false;
 };
-const writes: Members = {
+const writing: Members = {
   'string NewLine { get; set; }': { get: ([o]) => o.v.newLine, set: ([o, s]) => void (o.v.newLine = s ?? '\r\n') },
   'void WriteLine()': ([o]) => emit(o, o.v.newLine),
   'void Flush()': ([o]) => (o.v.isOpen ? flush(o.v) : fail('ObjectDisposedException', 'Cannot write to a closed TextWriter.')),
@@ -341,16 +397,16 @@ const writes: Members = {
 const FULL: Record<string, string> = { string: 'String', char: 'Char', bool: 'Boolean', int: 'Int32', uint: 'UInt32', long: 'Int64', ulong: 'UInt64', float: 'Single', double: 'Double', decimal: 'Decimal' };
 for (const end of ['', 'Line']) {
   const put = (o: Clr, text: string): void => emit(o, end ? text + o.v.newLine : text);
-  for (const t of Object.keys(FULL)) writes[`void Write${end}(${t} value)`] = ([o, v], context) => put(o, v === null ? '' : show({ c: `System.${FULL[t]}`, v }, context));
-  writes[`void Write${end}(object value)`] = ([o, v], context) => put(o, show(v, context));
-  writes[`void Write${end}(char[] buffer)`] = ([o, a]) => put(o, a === null ? '' : itemsOf(a).join(''));
+  for (const t of Object.keys(FULL)) writing[`void Write${end}(${t} value)`] = ([o, v], context) => put(o, v === null ? '' : show({ c: `System.${FULL[t]}`, v }, context));
+  writing[`void Write${end}(object value)`] = ([o, v], context) => put(o, show(v, context));
+  writing[`void Write${end}(char[] buffer)`] = ([o, a]) => put(o, a === null ? '' : itemsOf(a).join(''));
   const formatted = ([o, format, ...list]: Data[], context: Context): void => put(o, formatText(format, list, context));
-  writes[`void Write${end}(string format, object arg0)`] = formatted;
-  writes[`void Write${end}(string format, object arg0, object arg1)`] = formatted;
-  writes[`void Write${end}(string format, object arg0, object arg1, object arg2)`] = formatted;
-  writes[`void Write${end}(string format, params object[] arg)`] = ([o, format, a], context) => put(o, formatText(format, (present(a, format === null ? 'format' : 'arg') as Clr).v.items, context));
+  writing[`void Write${end}(string format, object arg0)`] = formatted;
+  writing[`void Write${end}(string format, object arg0, object arg1)`] = formatted;
+  writing[`void Write${end}(string format, object arg0, object arg1, object arg2)`] = formatted;
+  writing[`void Write${end}(string format, params object[] arg)`] = ([o, format, a], context) => put(o, formatText(format, (present(a, format === null ? 'format' : 'arg') as Clr).v.items, context));
 }
-define('System.IO.TextWriter', { interfaces: ['System.IDisposable'], help: 'Writes text.', members: writes });
+define('System.IO.TextWriter', { interfaces: ['System.IDisposable'], help: 'Writes text.', members: writing });
 define('System.IO.StringWriter', {
   base: 'System.IO.TextWriter', help: 'Writes into a text. ToString gives it.',
   members: {
@@ -364,13 +420,18 @@ const streamWriter = (to: Clr | null, encoding?: Clr): Clr => {
   const stream = present(to, 'stream');
   return { c: 'System.IO.StreamWriter', v: { text: '', isOpen: true, newLine: '\r\n', stream, encoding, isMarked: (stream.v as Bytes).at > 0 } satisfies Writer };
 };
+function fileWriter(path: string | null, context: Context, isMore: boolean): Clr {
+  const file = writes(path, context, !isMore);
+  file.isBusy = true;
+  return { c: 'System.IO.StreamWriter', v: { text: '', isOpen: true, newLine: '\r\n', file } satisfies Writer };
+}
 define('System.IO.StreamWriter', {
-  base: 'System.IO.TextWriter', help: 'Writes text into a stream.',
+  base: 'System.IO.TextWriter', help: 'Writes text into a stream or a file. Close it, or use using: only then the whole text is in the file.',
   members: {
     'new(Stream stream)': ([s]) => streamWriter(s),
     'new(Stream stream, Encoding encoding)': ([s, encoding]) => streamWriter(s, encoding ?? missing('encoding')),
-    'new(string path)': null,
-    'new(string path, bool append)': null,
+    'new(string path)': ([path], context) => fileWriter(path, context, false),
+    'new(string path, bool append)': ([path, isMore], context) => fileWriter(path, context, isMore),
     'bool AutoFlush { get; set; }': {
       get: ([o]) => o.v.isDirect ?? false,
       set: ([o, v]) => {
@@ -378,6 +439,6 @@ define('System.IO.StreamWriter', {
         if (v) flush(o.v);
       },
     },
-    'Stream BaseStream { get; }': ([o]) => o.v.stream,
+    'Stream BaseStream { get; }': ([o]) => o.v.stream ?? unsupported('the BaseStream of a file'),
   },
 });

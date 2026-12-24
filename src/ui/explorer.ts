@@ -34,8 +34,8 @@ export interface ExplorerHost {
 
 type Editing = { id: string } | { kind: ItemKind; parent: string | null };
 
-const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class', enum: 'enum', table: 'table', label: 'label', sql: 'sql' };
-const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass', enum: 'NewEnum', table: 'NewTable', label: 'Texts', sql: 'Query' };
+const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class', enum: 'enum', table: 'table', label: 'label', sql: 'sql', text: 'text' };
+const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass', enum: 'NewEnum', table: 'NewTable', label: 'Texts', sql: 'Query', text: 'data.csv' };
 
 export class Explorer {
   readonly element: HTMLElement;
@@ -329,6 +329,7 @@ export class Explorer {
       { label: 'New table', icon: 'table', run: () => this.startCreate('table', inside) },
       { label: 'New label file', icon: 'label', run: () => this.startCreate('label', inside) },
       { label: 'New SQL script', icon: 'sql', run: () => this.startCreate('sql', inside) },
+      { label: 'New text file', icon: 'text', run: () => this.startCreate('text', inside) },
       { label: 'New folder', icon: 'folder', run: () => this.startCreate('folder', inside) },
       ...(inside === undefined
         ? [

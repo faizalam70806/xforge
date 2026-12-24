@@ -626,6 +626,19 @@ const SOURCES: Record<string, string> = {
     }
 }
 `,
+  FileIoPermission: `public class FileIoPermission extends CodeAccessPermission
+{
+    str fileName;
+    str mode;
+
+    public void new(str _fileName, str _mode)
+    {
+        super();
+        fileName = _fileName;
+        mode = _mode;
+    }
+}
+`,
   SqlStatementExecutePermission: `public class SqlStatementExecutePermission extends CodeAccessPermission
 {
     str sql;

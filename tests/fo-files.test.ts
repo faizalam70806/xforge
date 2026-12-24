@@ -101,6 +101,11 @@ test('enums and tables come with their labels, types and indexes', () => {
 test('what the playground writes for F&O can be read again and still runs', () => {
   let ran = 0;
   for (const { title, files } of EXAMPLE_LIST) {
+    // A text file is no object of F&O, so the program has nothing to read afterwards.
+    if (files.some((f) => f.kind === 'text')) {
+      assert.match(writeModel('Mine', files.map((f): FoFile => ({ ...f, kind: f.kind ?? 'class' }))).left.join(), /^prices\.csv: a text file/);
+      continue;
+    }
     const own = files.filter((f) => f.kind !== 'sql').map((f): FoFile => ({ name: f.name, kind: f.kind ?? 'class', text: f.text }));
     const { left } = writeModel('Mine', own);
     assert.deepEqual(left, [], title);
