@@ -2,12 +2,13 @@
 
 import type { StoredData, StoredTable } from '../engine/data/store.ts';
 import type { Value } from '../engine/runtime.ts';
+import { readStore } from '../engine/sql/stored.ts';
 import { NameProblem, type FileKind, type Item, type Workspace } from './workspace.ts';
 import { ZipProblem, type Entry } from './zip.ts';
 
-const ENDINGS: [string, FileKind][] = [['.enum.json', 'enum'], ['.table.xpp', 'table'], ['.xpp', 'class']];
+export const ENDINGS: [string, FileKind][] = [['.enum.json', 'enum'], ['.table.xpp', 'table'], ['.xpp', 'class'], ['.sql', 'sql']];
 /** The rows of the tables, next to the folders of the project. */
-const ROWS = 'table-rows.json';
+export const ROWS = 'table-rows.json';
 
 export function projectEntries(workspace: Workspace, project: string, rows?: StoredData): Entry[] {
   const encode = (text: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(text);
@@ -28,7 +29,7 @@ export interface Uploaded {
 }
 
 /** Makes a new project from the files of a .zip. */
-export function addProject(workspace: Workspace, entries: Entry[], zipName: string): Uploaded {
+export function addProject(workspace: Workspace, entries: Entry[], zipName: string, what = 'This .zip file'): Uploaded {
   const files = entries.filter(({ path }) => !path.split('/').some((part) => part === '__MACOSX' || part.startsWith('.')));
   const tops = new Set(files.map(({ path }) => (path.includes('/') ? path.split('/')[0] : '')));
   // Most .zip files hold one folder with everything in it. That folder is the project.
@@ -39,7 +40,7 @@ export function addProject(workspace: Workspace, entries: Entry[], zipName: stri
     const ending = ENDINGS.find(([end]) => path.toLowerCase().endsWith(end));
     return ending ? [{ path, parts, bytes, ending }] : [];
   });
-  if (!found.length) throw new ZipProblem('This .zip file has no X++ files. The playground reads .xpp, .table.xpp and .enum.json files.');
+  if (!found.length) throw new ZipProblem(`${what} has no X++ files. The playground reads .xpp, .table.xpp, .enum.json and .sql files.`);
 
   const project = newProject(workspace, name);
   const skipped = files.filter(({ path }) => !found.some((f) => f.path === path) && !path.endsWith(ROWS)).map(({ path }) => path);
@@ -92,7 +93,7 @@ export function readRows(text: string): StoredData | undefined {
     if (typeof data.nextRecId !== 'bigint' || typeof data.tables !== 'object') return undefined;
     const ids = new Set<bigint>();
     for (const table of Object.values(data.tables)) if (!isTable(table, ids, data.nextRecId)) return undefined;
-    return { nextRecId: data.nextRecId, tables: data.tables };
+    return { nextRecId: data.nextRecId, tables: data.tables, ...(data.sql ? { sql: readStore(data.sql) } : {}) };
   } catch {
     return undefined;
   }

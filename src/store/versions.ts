@@ -15,11 +15,17 @@ export interface Version {
   output: LogItem[];
   /** Messages of the run that are not in the output. */
   more: number;
+  /** No run kept this one. It is the text that the page had before another program changed the file in its folder. */
+  replaced?: true;
 }
 
 export const MAX_VERSIONS = 20;
 /** A version is for the eye, not for the archive. */
 export const MAX_OUTPUT = 200;
+const MAX_GRID = 20;
+
+export const shortened = (item: LogItem): LogItem =>
+  item.grid && item.grid.rows.length > MAX_GRID ? { ...item, grid: { ...item.grid, rows: item.grid.rows.slice(0, MAX_GRID) } } : item;
 
 export interface Storage {
   loadVersions(file: string): Promise<Version[]>;
@@ -61,6 +67,7 @@ export class Versions {
   async keep(version: Version): Promise<void> {
     const list = [...(await this.read(version.file))];
     const last = list.at(-1);
+    if (version.replaced && last?.text === version.text) return;
     const next = { ...version, at: Math.max(version.at, (last?.at ?? 0) + 1) };
     const remove = last && last.text === next.text ? [list.pop()!] : [];
     list.push(next);

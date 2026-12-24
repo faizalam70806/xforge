@@ -1,7 +1,8 @@
 // The database of each project: the rows that its programs left in the tables.
 
 import type { StoredData } from '../engine/data/store.ts';
-import { practiceData } from '../engine/practice/rows.ts';
+import type { SqlStore } from '../engine/sql/tables.ts';
+import { completeData, practiceData } from '../engine/practice/rows.ts';
 
 export interface Storage {
   loadData(project: string): Promise<StoredData | undefined>;
@@ -27,7 +28,13 @@ export class ProjectRows {
   }
 
   async of(project: string): Promise<StoredData> {
-    return (await this.read(project)) ?? practiceData();
+    const data = await this.read(project);
+    return data ? completeData(data) : practiceData();
+  }
+
+  /** The tables that the scripts of the project have made. */
+  async sql(project: string): Promise<SqlStore | undefined> {
+    return (await this.read(project))?.sql;
   }
 
   async isChanged(project: string): Promise<boolean> {
@@ -42,7 +49,8 @@ export class ProjectRows {
   /** Takes over the tables that a program changed. The rows of the other tables stay. */
   async merge(project: string, changes: StoredData, isKept = true): Promise<void> {
     const before = await this.of(project);
-    await this.set(project, { nextRecId: changes.nextRecId, tables: { ...before.tables, ...changes.tables } }, isKept);
+    // A script gives back all of its own tables, because it may have dropped some.
+    await this.set(project, { nextRecId: changes.nextRecId, tables: { ...before.tables, ...changes.tables }, sql: changes.sql ?? before.sql }, isKept);
   }
 
   /** Brings back the practice rows. Gives back what was there, for an undo. */

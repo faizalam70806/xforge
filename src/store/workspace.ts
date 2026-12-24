@@ -3,8 +3,8 @@
 import { readEnumFile } from '../engine/enums.ts';
 import { readDesign, splitTableFile } from '../engine/tables.ts';
 
-export type ItemKind = 'project' | 'folder' | 'class' | 'enum' | 'table';
-export type FileKind = 'class' | 'enum' | 'table';
+export type ItemKind = 'project' | 'folder' | 'class' | 'enum' | 'table' | 'sql';
+export type FileKind = 'class' | 'enum' | 'table' | 'sql';
 
 export interface Item {
   id: string;
@@ -39,6 +39,8 @@ export class NameProblem extends Error {}
 
 const FORBIDDEN = /[\\/:*?"<>|\u0000-\u001f]/;
 
+/** Does the file declare a class or table with its own name? */
+export const hasClass = (kind: ItemKind): boolean => kind === 'class' || kind === 'table';
 export const isFile = (item: Item): boolean => item.kind !== 'project' && item.kind !== 'folder';
 
 export class Workspace {
@@ -114,7 +116,7 @@ export class Workspace {
     if (FORBIDDEN.test(clean) || clean === '.' || clean === '..') throw new NameProblem('A name cannot contain \\ / : * ? " < > or |.');
     if ((kind === 'enum' || kind === 'table') && !isClassName(clean)) throw new NameProblem(`The name of ${kind === 'enum' ? 'an enum' : 'a table'} has only letters, digits and _, and no digit in front.`);
     const siblings = parent === null ? this.projects : this.children(parent);
-    const twin = siblings.find((i) => i.id !== self && i.name.toLowerCase() === clean.toLowerCase());
+    const twin = siblings.find((i) => i.id !== self && (i.kind === 'sql') === (kind === 'sql') && i.name.toLowerCase() === clean.toLowerCase());
     if (twin) throw new NameProblem(`${twin.name} already exists here.`);
     return clean;
   }
@@ -160,7 +162,7 @@ export class Workspace {
     const clean = this.checkName(item.kind, name, item.parent, id);
     if (clean === item.name) return item;
     // In F&O the file and the class always have the same name, so the class follows.
-    const text = item.kind !== 'enum' && isFile(item) ? renameClass(item.text!, item.name, clean) : undefined;
+    const text = hasClass(item.kind) ? renameClass(item.text!, item.name, clean) : undefined;
     return this.update(id, text === undefined ? { name: clean } : { name: clean, text });
   }
 
@@ -196,7 +198,7 @@ export class Workspace {
   copy(id: string, parent: string): Item {
     const { kind, name, text, copyAs = name } = this.items.get(id)!;
     const free = this.freeName(kind, copyAs, parent);
-    const item = this.create(kind, free, parent, text !== undefined && kind !== 'enum' ? renameClass(text, copyAs, free) : text);
+    const item = this.create(kind, free, parent, text !== undefined && hasClass(kind) ? renameClass(text, copyAs, free) : text);
     for (const child of this.children(id)) this.copy(child.id, item.id);
     return item;
   }
@@ -248,7 +250,7 @@ export class Workspace {
 
 /** The lines of a file as somebody reads them. Each one has the number that it has in the file. */
 export function linesOf({ kind, text = '' }: Pick<Item, 'kind' | 'text'>): string[] {
-  if (kind === 'class') return text.split('\n');
+  if (kind === 'class' || kind === 'sql') return text.split('\n');
   if (kind === 'table') {
     const { code, design } = splitTableFile(text);
     const table = readDesign(design);
