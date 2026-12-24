@@ -1,0 +1,132 @@
+// Enums: the few of the system that the language needs, and those of the project.
+
+import type { DiagnosticBag, SourceFile } from './source.ts';
+
+export interface EnumElement {
+  name: string;
+  label: string;
+  value: number;
+  /** True when no source confirms the number. Then a program cannot turn it into an int. */
+  numberUnknown?: boolean;
+}
+
+export interface EnumInfo {
+  name: string;
+  elements: EnumElement[];
+  /** Values of an extensible enum can only be compared with == and != (conformance pN24). */
+  extensible: boolean;
+  /** The file of an enum of the project. */
+  file?: string;
+}
+
+function known(name: string, elements: Record<string, number>, options: { labels?: Record<string, string>; extensible?: boolean } = {}): EnumInfo {
+  return {
+    name,
+    extensible: options.extensible ?? false,
+    elements: Object.entries(elements).map(([element, value]) => ({ name: element, label: options.labels?.[element] ?? element, value })),
+  };
+}
+
+/** Only the names are known. The numbers inside the engine count from 0 and never reach a program. */
+function names(name: string, elements: string[], confirmed: Record<string, number> = {}): EnumInfo {
+  const numbers = new Set(Object.values(confirmed));
+  let next = 0;
+  return {
+    name,
+    extensible: false,
+    elements: elements.map((element) => {
+      if (element in confirmed) return { name: element, label: element, value: confirmed[element] };
+      while (numbers.has(next)) next++;
+      return { name: element, label: element, value: next++, numberUnknown: true };
+    }),
+  };
+}
+
+export const SYSTEM_ENUMS: EnumInfo[] = [
+  known('NoYes', { No: 0, Yes: 1 }),
+  // The list is in the reference. Only the number of Error is confirmed (conformance pH09).
+  names(
+    'Exception',
+    ['Info', 'Warning', 'Deadlock', 'Error', 'Internal', 'Break', 'DDEerror', 'Sequence', 'Numeric', 'CLRError', 'CodeAccessSecurity',
+      'UpdateConflict', 'UpdateConflictNotRecovered', 'DuplicateKeyException', 'DuplicateKeyExceptionNotRecovered', 'Timeout'],
+    { Error: 3 },
+  ),
+  names('Types', ['String', 'Integer', 'Int64', 'Real', 'Date', 'UtcDateTime', 'Enum', 'Guid', 'Container', 'Class', 'AnyType']),
+  names('ABC', ['A', 'B', 'C']),
+  // Conformance pC24 confirms one number of each of the next four.
+  names('DateDay', ['None', 'Digits1or2', 'Digits2'], { Digits2: 2 }),
+  names('DateMonth', ['None', 'Digits1or2', 'Digits2', 'Short', 'Long'], { Digits2: 2 }),
+  names('DateYear', ['None', 'Digits2', 'Digits4'], { Digits4: 4 }),
+  names('DateSeparator', ['None', 'Space', 'Dot', 'Hyphen', 'Slash'], { Hyphen: 3 }),
+  names('DateFlags', ['None', 'FormatAll']),
+  names('TimeSeparator', ['Auto', 'Colon', 'Dot', 'Space']),
+  names('TimeFormat', ['Auto', 'AMPM', 'Hour24']),
+  // These numbers are in the reference, on the page of num2Str.
+  known('DecimalSeparator', { Dot: 1, Comma: 2, Auto: 99 }),
+  known('ThousandSeparator', { None: 0, Dot: 1, Comma: 2, Apostrophe: 3, Space: 4, Auto: 99 }),
+  // Conformance pN20 to pN24.
+  known('SalesStatus', { Backorder: 1, Delivered: 2, Invoiced: 3, Canceled: 4 }, { labels: { Backorder: 'Open order' }, extensible: true }),
+  names('Uncheck', ['XDS', 'TableSecurityPermission']),
+];
+
+export const SYSTEM_ENUM = Object.fromEntries(
+  SYSTEM_ENUMS.map((e) => [e.name, Object.fromEntries(e.elements.map((x) => [x.name, x.value]))]),
+) as Record<string, Record<string, number>>;
+
+export function findElement(info: EnumInfo, name: string): EnumElement | undefined {
+  const key = name.toLowerCase();
+  return info.elements.find((e) => e.name.toLowerCase() === key);
+}
+
+// ---- enum files
+
+/** What an enum file holds. The name of the enum is the name of the file. */
+export interface EnumFile {
+  extensible: boolean;
+  elements: { name: string; label: string; value: number }[];
+}
+
+/** One element per line, so that line 2 of the text is the first element. */
+export function writeEnumFile(file: EnumFile): string {
+  const rows = file.elements.map((e) => JSON.stringify({ name: e.name, label: e.label, value: e.value }));
+  return `{"extensible":${file.extensible},"elements":[\n${rows.join(',\n')}\n]}\n`;
+}
+
+export function readEnumFile(text: string): EnumFile | undefined {
+  try {
+    const data = JSON.parse(text) as Partial<EnumFile>;
+    if (!Array.isArray(data.elements)) return undefined;
+    return {
+      extensible: data.extensible === true,
+      elements: data.elements.map((e) => ({ name: String(e.name ?? ''), label: String(e.label ?? ''), value: Number(e.value) })),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads an enum file and reports what is wrong with its elements. */
+export function parseEnum(file: SourceFile, bag: DiagnosticBag): EnumInfo {
+  const data = readEnumFile(file.text);
+  const info: EnumInfo = { name: file.name, elements: [], extensible: data?.extensible ?? false, file: file.id };
+  if (!data) {
+    bag.add('syntax', 'This enum file is damaged. Its text is not the list of elements that belongs here.', 0, 1);
+    return info;
+  }
+  const taken = new Set<string>();
+  const numbers = new Set<number>();
+  data.elements.forEach((e, i) => {
+    const start = bag.starts[i + 1] ?? 0;
+    const end = (bag.starts[i + 2] ?? file.text.length) - 1;
+    const report = (message: string): void => bag.add('name', message, start, end);
+    if (!/^[A-Za-z_]\w*$/.test(e.name)) return report(e.name ? `${e.name} cannot be the name of an element. Use letters, digits and _.` : 'This element has no name.');
+    if (taken.has(e.name.toLowerCase())) return report(`There are two elements with the name ${e.name}.`);
+    // The reference reserves 255.
+    if (!Number.isInteger(e.value) || e.value < 0 || e.value > 254) return report(`The value of ${e.name} must be a whole number from 0 to 254.`);
+    if (numbers.has(e.value)) return report(`Two elements have the value ${e.value}.`);
+    taken.add(e.name.toLowerCase());
+    numbers.add(e.value);
+    info.elements.push({ name: e.name, label: e.label || e.name, value: e.value });
+  });
+  return info;
+}

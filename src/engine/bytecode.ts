@@ -1,5 +1,6 @@
 // The instructions of the VM. An instruction is a number, followed by its operands.
 
+import type { EnumInfo } from './enums.ts';
 import type { Value } from './runtime.ts';
 
 export const Op = {
@@ -23,7 +24,7 @@ export const Op = {
   STEP_INT: 16, // slot, by
   POP: 17,
   CALL: 18, // function, number of values
-  CALL_BUILTIN: 19, // function, number of values
+  CALL_BUILTIN: 19, // function of the system, number of values
   RETURN: 20,
   NOT: 21,
 
@@ -72,7 +73,63 @@ export const Op = {
   NUMBER_TO_BOOL: 59,
   REAL_TO_BOOL: 60,
   TEXT_TO_BOOL: 61,
+  BOOL_TO_INT: 62,
+  TRUTH: 63, // containers, objects, guids and anytypes
+  ENUM_TO_INT: 64, // name of the enum, a constant
+  INT_TO_ENUM: 65, // name of the enum, a constant
+  BOX: 66, // type, a constant
+  FROM_ANY: 67, // type, a constant
+
+  LOAD_OUTER: 68, // slot in the frame of the method around this function
+  STORE_OUTER: 69, // slot
+  LOAD_STATIC: 70, // index
+  STORE_STATIC: 71, // index
+  LOAD_FIELD: 72, // index
+  STORE_FIELD: 73, // index
+  LOAD_INDEX: 74,
+  STORE_INDEX: 75,
+  DUP: 76,
+  DUP2: 77,
+  NEW_ARRAY: 78, // size, start value of an element (a constant)
+  NEW_OBJECT: 79, // class
+
+  CONTAINER: 80, // number of elements
+  ELEMENT: 81, // position in the container, from 1
+  JOIN: 82,
+  SAME_CONTAINER: 83,
+  LIKE: 84,
+  ANY_BINARY: 85, // operator, see ANY_OPERATORS
+
+  CALL_LOCAL: 86, // function, number of values, 1 when the caller is a local function itself
+  SEND: 87, // name of the method (a constant), number of values without the object
+  SKIP_PASSED: 88, // slot, target: jumps when the caller gave this value
+  IS_DEFAULT: 89, // slot
+
+  TRY: 90, // index in the list of try statements
+  END_TRY: 91,
+  THROW: 92,
+  RETHROW: 93,
+  THROW_AGAIN: 94, // an exception that waited until finally was done
+  RETRY: 95, // target
+  TTS: 96, // 0 begin, 1 commit, 2 abort
+  ENTER_COMPANY: 97, // slot that keeps the company before
+  LEAVE_COMPANY: 98, // slot
 } as const;
+
+/** The operators of ANY_BINARY. The position is the number in the bytecode. */
+export const ANY_OPERATORS = ['+', '-', '*', '/', 'div', 'mod', '&', '|', '^', '<<', '>>', '==', '!=', '<', '<=', '>', '>='];
+
+/** What the VM needs to know about a try statement. */
+export interface TryCode {
+  catches: { /** Missing in a catch that takes everything. */ exception?: number; target: number }[];
+  /** Where the code of finally starts, for an exception that no catch takes. */
+  finally?: number;
+  /** This slot tells how finally goes on, and the next one holds the exception or the value to return. */
+  slot: number;
+}
+
+/** The value of that slot when an exception goes on after finally. */
+export const GOES_ON_THROWING = 1;
 
 export type Op = (typeof Op)[keyof typeof Op];
 
@@ -86,12 +143,34 @@ export interface FunctionCode {
   initial: Value[];
   variables: string[];
   params: number;
+  tries: TryCode[];
   /** Pairs of (instruction, offset in the source text), in ascending order. */
   positions: Int32Array;
 }
 
+export interface ArrayStart {
+  index: number;
+  size: number;
+  zero: Value;
+}
+
+export interface ClassCode {
+  name: string;
+  /** Start values of the variables of an object. */
+  fields: Value[];
+  /** Each object gets its own arrays. */
+  arrays: ArrayStart[];
+  /** The function of each method. The names are in lower case. */
+  methods: Record<string, number>;
+}
+
 export interface Program {
   functions: FunctionCode[];
+  classes: ClassCode[];
+  /** By their name in lower case. */
+  enums: Record<string, EnumInfo>;
+  statics: Value[];
+  staticArrays: ArrayStart[];
 }
 
 /** The source offset that belongs to an instruction. */

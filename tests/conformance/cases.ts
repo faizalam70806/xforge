@@ -3,7 +3,6 @@
 
 import { readFileSync } from 'node:fs';
 import { compile, start } from '../../src/engine/engine.ts';
-import { formatValue } from '../../src/engine/runtime.ts';
 
 export interface Case {
   name: string;
@@ -17,7 +16,7 @@ export interface Case {
 
 export interface Outcome {
   /** "open" means: the playground says that it does not support the snippet yet. */
-  status: 'pass' | 'open' | 'wrong';
+  status: 'pass' | 'open' | 'skip' | 'wrong';
   detail: string;
 }
 
@@ -51,12 +50,61 @@ export function loadCases(): Case[] {
 
 const LIMIT = 5_000_000;
 
-export function runCase(c: Case): Outcome {
-  // Some snippets use the methods and fields of the class they were compiled in.
-  const helper = /\b(DEVXppProbe|staticValue)\b/.exec(c.source);
-  if (helper) return { status: 'open', detail: `needs the test class DEVXppProbe` };
+const LABELS = 'The texts behind @SYS1 are in label files of Microsoft, which do not belong into this project. The engine says so.';
 
-  const text = `class ConformanceCase { static str run() {\n${c.source}\n} }`;
+/** Cases that cannot pass here, and why. */
+export const SKIPPED: Record<string, string> = {
+  pB03_usingDirective: 'Path is the .NET class System.IO.Path. The test only looks like X++ because its using line is not part of the snippet.',
+  pF87_changeCompany: 'The first value is USMF only because the test session was opened with capital letters. All later ones are usmf.',
+  pH53_labelSingleQuote: LABELS,
+  pH55_labelVerbatim: LABELS,
+  pH56_labelNewFormat: LABELS,
+  pH57_labelUnknown: LABELS,
+  pH58_labelConcat: LABELS,
+  pH60_labelInSwitch: LABELS,
+  pK31_retryThroughFinallyInCatch: 'The real compiler crashes, so there is no value to compare. The engine says that it does not support this.',
+};
+
+/**
+ * The snippets were compiled inside of this class, so they use its members without a prefix.
+ * It is the part of DEVXppProbe in tools/conformance-tool.js that needs neither .NET nor a table.
+ */
+const PROBE = `
+  public static int counter;
+  public static int staticValue;
+  int instanceValue;
+  public static int nx() { counter++; return counter; }
+  public static DEVXppProbe make() { DEVXppProbe::nx(); return new DEVXppProbe(); }
+  public str show(int _value) { return strFmt("arg=%1 counter=%2", _value, counter); }
+  public static int fortyOne() { return 41; }
+  public int num() { return 41; }
+  public static str opt(int _number = 5, str _text = 'b')
+  {
+    return strFmt('%1 %2 %3 %4', prmIsDefault(_number), _number, prmIsDefault(_text), _text);
+  }
+  public int parmValue(int _value = instanceValue)
+  {
+    if (!prmIsDefault(_value)) { instanceValue = _value; }
+    return instanceValue;
+  }
+}`;
+
+/** Methods of DEVXppProbe that work with .NET objects. */
+const DOT_NET_PROBE = /\.?\b(makeBuilder|builderOf)\(/;
+
+/** Snippets that need .NET. Microsoft documents them as part of X++, but this project leaves them out. */
+export function usesDotNet({ source }: Case): boolean {
+  return (
+    DOT_NET_PROBE.test(source) ||
+    /\bSystem\.|\busing\b|CLRInterop|Microsoft\.|Azure\.|\bIO\.|<\s*\w+\s*>|Newtonsoft|Dictionary|\bConvert::|StringBuilder|HttpRange|Regex/.test(source)
+  );
+}
+
+export function runCase(c: Case): Outcome {
+  if (c.name in SKIPPED) return { status: 'skip', detail: SKIPPED[c.name] };
+  if (DOT_NET_PROBE.test(c.source)) return { status: 'open', detail: 'needs a .NET object' };
+
+  const text = `public class DEVXppProbe { public static str run() {\n${c.source}\n}\n${PROBE}`;
   const compilation = compile([{ id: 'case', name: c.name, text }]);
   const errors = compilation.diagnostics;
   const open = errors.find((d) => d.code === 'unsupported' || d.code === 'unknown');
@@ -69,7 +117,8 @@ export function runCase(c: Case): Outcome {
   }
   if (refused) return { status: 'wrong', detail: 'compiles here, but the real compiler refuses it' };
 
-  const started = start(compilation, 'case', { log: () => {} }, { cls: 'ConformanceCase', method: 'run' });
+  // The snippets ran in the company USMF.
+  const started = start(compilation, 'case', { log: () => {} }, { cls: 'DEVXppProbe', method: 'run' }, { company: 'usmf' });
   if (!started.ok) return { status: 'wrong', detail: 'did not start' };
   const { execution } = started;
   if (execution.run(LIMIT) === 'running') return { status: 'wrong', detail: 'does not end' };
@@ -78,6 +127,6 @@ export function runCase(c: Case): Outcome {
     return { status: kind === 'unsupported' ? 'open' : 'wrong', detail: message };
   }
   if (c.expected === undefined) return { status: 'open', detail: `no value to compare: ${c.note}` };
-  const got = formatValue(execution.result);
+  const got = execution.resultText;
   return got === c.expected ? { status: 'pass', detail: got } : { status: 'wrong', detail: `expected ${c.expected} but got ${got}` };
 }

@@ -1,16 +1,42 @@
 // The virtual machine. Its whole state is plain data and it runs in slices, so it can stop,
 // wait for an answer or be looked at between any two instructions.
 
+import type { BinaryOp } from './ast.ts';
+import { anyBinary, divisionByZero } from './anytype.ts';
 import { BUILTINS } from './builtins.ts';
-import { sourceOffset, type FunctionCode, type Program } from './bytecode.ts';
+import { ANY_OPERATORS, GOES_ON_THROWING, sourceOffset, type ArrayStart, type FunctionCode, type Program } from './bytecode.ts';
 import { decAdd, decCompare, decDiv, decFromInt, DecimalOverflow, decMul, decNeg, decSub, decTruncate, type Dec } from './decimal.ts';
-import { checkLength, compareText, RunError, type Host, type RunErrorKind, type Value } from './runtime.ts';
+import { SYSTEM_ENUM } from './enums.ts';
+import {
+  checkLength, compareText, cutMessages, EMPTY_GUID, enumNumber, fromAny, isLike, numberToEnum, RunError, sameContainer, truthOf, UNKNOWN_EXCEPTION,
+  unsupported, type Arr, type Box, type Con, type Context, type Host, type Obj, type RunErrorKind, type Thrown, type Value,
+} from './runtime.ts';
 
 export interface Frame {
   fn: number;
   ip: number;
   /** Where the variables of this call start on the stack. */
   base: number;
+  /** How many values the caller gave, with the object of a method. */
+  passed: number;
+  /** For a function inside of a method: where the variables of the method start. */
+  outer: number;
+}
+
+/** A try that is still open. */
+export interface Handler {
+  /** Position in the list of the function that contains it. */
+  index: number;
+  /** Number of open calls and height of the stack when it began. */
+  depth: number;
+  height: number;
+  /** Level of the transaction, company and number of messages when it began. */
+  tts: number;
+  company: string;
+  messages: number;
+  retries: number;
+  /** The exception, while the code of a catch runs. */
+  caught?: Thrown;
 }
 
 export interface Failure {
@@ -28,16 +54,49 @@ export interface VmState {
   steps: number;
   result: Value;
   failure?: Failure;
+  handlers: Handler[];
+  statics: Value[];
+  /** Level of the transaction, and where it was opened. */
+  tts: number;
+  ttsAt?: { file: string; offset: number };
+  company: string;
+  /** The messages of this run: how many, and the texts of the latest ones. */
+  messages: { count: number; texts: string[] };
+}
+
+export interface StartOptions {
+  /** The company the program starts in. */
+  company?: string;
 }
 
 const MAX_CALLS = 5000;
+/** The longest array and container. They keep a runaway loop from filling the memory. */
+const MAX_ELEMENTS = 1_000_000;
 const INT64_MIN = -(1n << 63n);
 
-export function startState(program: Program, fn: number, args: Value[] = []): VmState {
+export function startState(program: Program, fn: number, options: StartOptions = {}): VmState {
+  const statics = program.statics.slice();
+  for (const array of program.staticArrays) statics[array.index] = newArray(array);
+  return {
+    status: 'running', frames: [{ fn, ip: 0, base: 0, passed: 0, outer: 0 }], stack: program.functions[fn].initial.slice(), steps: 0,
+    result: null, handlers: [], statics, tts: 0, company: options.company ?? 'dat', messages: { count: 0, texts: [] },
+  };
+}
+
+/** Opens a call: the values lie on the stack already, the other variables get their start values. */
+function open(program: Program, frames: Frame[], stack: Value[], height: number, fn: number, passed: number, outer: number): Frame {
+  if (frames.length >= MAX_CALLS) {
+    throw new RunError(`More than ${MAX_CALLS} calls are open at once. Does a method call itself without an end?`, 'limit');
+  }
   const { initial } = program.functions[fn];
-  const stack = initial.slice();
-  args.forEach((a, i) => (stack[i] = a));
-  return { status: 'running', frames: [{ fn, ip: 0, base: 0 }], stack, steps: 0, result: null };
+  for (let i = passed; i < initial.length; i++) stack[height + i - passed] = initial[i];
+  const frame: Frame = { fn, ip: 0, base: height - passed, passed, outer };
+  frames.push(frame);
+  return frame;
+}
+
+function newArray({ size, zero }: ArrayStart): Arr {
+  return { a: [], size, zero };
 }
 
 /** Runs up to the given number of instructions. The status tells whether there is more to do. */
@@ -51,8 +110,10 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
   let base = frame.base;
   let sp = stack.length;
   let left = budget;
+  const context: Context = { host, state, program };
 
-  try {
+  // Each round of this loop ends with the slice, the program or an exception.
+  for (;;) try {
     while (left > 0) {
       left--;
       // The numbers are those of Op in bytecode.ts. Written as numbers, the engine of the
@@ -124,26 +185,20 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           sp--;
           break;
         case 18 /* CALL */: {
-          const target = code[ip++];
-          const passed = code[ip++];
-          if (frames.length >= MAX_CALLS) {
-            throw new RunError(`More than ${MAX_CALLS} calls are open at once. Does a method call itself without an end?`, 'limit');
-          }
-          frame.ip = ip;
-          fn = program.functions[target];
+          frame.ip = ip + 2;
+          frame = open(program, frames, stack, sp, code[ip], code[ip + 1], 0);
+          fn = program.functions[frame.fn];
           code = fn.code;
-          base = sp - passed;
-          for (let i = passed; i < fn.initial.length; i++) stack[sp++] = fn.initial[i];
+          base = frame.base;
+          sp = base + fn.initial.length;
           ip = 0;
-          frame = { fn: target, ip, base };
-          frames.push(frame);
           break;
         }
         case 19 /* CALL_BUILTIN */: {
           const target = code[ip++];
           const passed = code[ip++];
           sp -= passed;
-          stack[sp] = BUILTINS[target].run(stack.slice(sp, sp + passed), host);
+          stack[sp] = BUILTINS[target].run(stack.slice(sp, sp + passed), context);
           sp++;
           break;
         }
@@ -151,6 +206,10 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           const result = stack[--sp];
           frames.pop();
           if (frames.length === 0) {
+            if (state.tts > 0) {
+              state.steps += budget - left;
+              return fail(state, new RunError('The program ends inside a transaction: this ttsbegin has no ttscommit.'), state.ttsAt!);
+            }
             state.status = 'done';
             state.result = result;
             stack.length = 0;
@@ -174,7 +233,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           sp--;
           const [a, b] = [stack[sp - 1] as number, stack[sp] as number];
           if (b === 0) divisionByZero();
-          if (b === -1 && a === -2147483648) throw new RunError('the smallest int divided by -1', 'unsupported');
+          if (b === -1 && a === -2147483648) unsupported('the smallest int divided by -1');
           stack[sp - 1] = (a / b) | 0;
           break;
         }
@@ -182,7 +241,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           sp--;
           const [a, b] = [stack[sp - 1] as number, stack[sp] as number];
           if (b === 0) divisionByZero();
-          if (b === -1 && a === -2147483648) throw new RunError('the smallest int divided by -1', 'unsupported');
+          if (b === -1 && a === -2147483648) unsupported('the smallest int divided by -1');
           stack[sp - 1] = (a % b) | 0;
           break;
         }
@@ -229,7 +288,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           sp--;
           const [a, b] = [stack[sp - 1] as bigint, stack[sp] as bigint];
           if (b === 0n) divisionByZero();
-          if (b === -1n && a === INT64_MIN) throw new RunError('the smallest int64 divided by -1', 'unsupported');
+          if (b === -1n && a === INT64_MIN) unsupported('the smallest int64 divided by -1');
           stack[sp - 1] = a / b;
           break;
         }
@@ -237,7 +296,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           sp--;
           const [a, b] = [stack[sp - 1] as bigint, stack[sp] as bigint];
           if (b === 0n) divisionByZero();
-          if (b === -1n && a === INT64_MIN) throw new RunError('the smallest int64 divided by -1', 'unsupported');
+          if (b === -1n && a === INT64_MIN) unsupported('the smallest int64 divided by -1');
           stack[sp - 1] = a % b;
           break;
         }
@@ -328,13 +387,13 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           break;
         case 57 /* REAL_TO_INT */: {
           const whole = decTruncate(stack[sp - 1] as Dec);
-          if (BigInt.asIntN(32, whole) !== whole) throw new RunError('a real that is too large for an int', 'unsupported');
+          if (BigInt.asIntN(32, whole) !== whole) unsupported('a real that is too large for an int');
           stack[sp - 1] = Number(whole);
           break;
         }
         case 58 /* REAL_TO_LONG */: {
           const whole = decTruncate(stack[sp - 1] as Dec);
-          if (BigInt.asIntN(64, whole) !== whole) throw new RunError('a real that is too large for an int64', 'unsupported');
+          if (BigInt.asIntN(64, whole) !== whole) unsupported('a real that is too large for an int64');
           stack[sp - 1] = whole;
           break;
         }
@@ -347,29 +406,321 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         case 61 /* TEXT_TO_BOOL */:
           stack[sp - 1] = stack[sp - 1] !== '';
           break;
+        case 62 /* BOOL_TO_INT */:
+          stack[sp - 1] = stack[sp - 1] ? 1 : 0;
+          break;
+        case 63 /* TRUTH */:
+          stack[sp - 1] = stack[sp - 1] !== EMPTY_GUID && truthOf(stack[sp - 1]);
+          break;
+        case 64 /* ENUM_TO_INT */:
+          stack[sp - 1] = enumNumber(program, fn.constants[code[ip++]] as string, stack[sp - 1] as number);
+          break;
+        case 65 /* INT_TO_ENUM */:
+          stack[sp - 1] = numberToEnum(program, fn.constants[code[ip++]] as string, stack[sp - 1] as number);
+          break;
+        case 66 /* BOX */: {
+          const [t, e] = (fn.constants[code[ip++]] as string).split(':');
+          const box: Box = { t: t as Box['t'], v: stack[sp - 1] as number | string };
+          if (e) box.e = e;
+          stack[sp - 1] = box;
+          break;
+        }
+        case 67 /* FROM_ANY */:
+          stack[sp - 1] = fromAny(stack[sp - 1], fn.constants[code[ip++]] as string, program);
+          break;
+
+        case 68 /* LOAD_OUTER */:
+          stack[sp++] = stack[frame.outer + code[ip++]];
+          break;
+        case 69 /* STORE_OUTER */:
+          stack[frame.outer + code[ip++]] = stack[--sp];
+          break;
+        case 70 /* LOAD_STATIC */:
+          stack[sp++] = state.statics[code[ip++]];
+          break;
+        case 71 /* STORE_STATIC */:
+          state.statics[code[ip++]] = stack[--sp];
+          break;
+        case 72 /* LOAD_FIELD */:
+          stack[sp - 1] = object(stack[sp - 1]).f[code[ip++]];
+          break;
+        case 73 /* STORE_FIELD */:
+          sp -= 2;
+          object(stack[sp]).f[code[ip++]] = stack[sp + 1];
+          break;
+        case 74 /* LOAD_INDEX */:
+          sp--;
+          stack[sp - 1] = loadIndex(stack[sp - 1] as Arr, stack[sp] as number);
+          break;
+        case 75 /* STORE_INDEX */:
+          sp -= 3;
+          storeIndex(stack[sp] as Arr, stack[sp + 1] as number, stack[sp + 2]);
+          break;
+        case 76 /* DUP */:
+          stack[sp] = stack[sp - 1];
+          sp++;
+          break;
+        case 77 /* DUP2 */:
+          stack[sp] = stack[sp - 2];
+          stack[sp + 1] = stack[sp - 1];
+          sp += 2;
+          break;
+        case 78 /* NEW_ARRAY */:
+          stack[sp++] = { a: [], size: code[ip++], zero: fn.constants[code[ip++]] };
+          break;
+        case 79 /* NEW_OBJECT */: {
+          const cls = code[ip++];
+          const f = program.classes[cls].fields.slice();
+          for (const array of program.classes[cls].arrays) f[array.index] = newArray(array);
+          stack[sp++] = { cls, f };
+          break;
+        }
+
+        case 80 /* CONTAINER */: {
+          const count = code[ip++];
+          sp -= count;
+          stack[sp] = { items: stack.slice(sp, sp + count) };
+          sp++;
+          break;
+        }
+        case 81 /* ELEMENT */:
+          stack[sp - 1] = (stack[sp - 1] as Con).items[code[ip++] - 1] ?? null;
+          break;
+        case 82 /* JOIN */: {
+          sp--;
+          const [a, b] = [stack[sp - 1] as Con, stack[sp] as Con];
+          if (a.items.length + b.items.length > MAX_ELEMENTS) throw new RunError('This container is longer than the playground allows (1 million elements).', 'limit');
+          stack[sp - 1] = { items: a.items.concat(b.items) };
+          break;
+        }
+        case 83 /* SAME_CONTAINER */:
+          sp--;
+          stack[sp - 1] = sameContainer(stack[sp - 1] as Con, stack[sp] as Con, program);
+          break;
+        case 84 /* LIKE */:
+          sp--;
+          stack[sp - 1] = isLike(stack[sp - 1] as string, stack[sp] as string);
+          break;
+        case 85 /* ANY_BINARY */:
+          sp--;
+          stack[sp - 1] = anyBinary(ANY_OPERATORS[code[ip++]] as BinaryOp, stack[sp - 1], stack[sp], program);
+          break;
+
+        case 86 /* CALL_LOCAL */: {
+          frame.ip = ip + 3;
+          frame = open(program, frames, stack, sp, code[ip], code[ip + 1], code[ip + 2] ? frame.outer : base);
+          fn = program.functions[frame.fn];
+          code = fn.code;
+          base = frame.base;
+          sp = base + fn.initial.length;
+          ip = 0;
+          break;
+        }
+        case 87 /* SEND */: {
+          const passed = code[ip + 1] + 1;
+          const { cls } = object(stack[sp - passed]);
+          frame.ip = ip + 2;
+          frame = open(program, frames, stack, sp, program.classes[cls as number].methods[fn.constants[code[ip]] as string], passed, 0);
+          fn = program.functions[frame.fn];
+          code = fn.code;
+          base = frame.base;
+          sp = base + fn.initial.length;
+          ip = 0;
+          break;
+        }
+        case 88 /* SKIP_PASSED */:
+          ip = code[ip] < frame.passed ? code[ip + 1] : ip + 2;
+          break;
+        case 89 /* IS_DEFAULT */:
+          stack[sp++] = code[ip++] < frame.passed ? 0 : 1;
+          break;
+
+        case 90 /* TRY */:
+          state.handlers.push({
+            index: code[ip++], depth: frames.length, height: sp, tts: state.tts, company: state.company, messages: state.messages.count,
+            retries: 0,
+          });
+          break;
+        case 91 /* END_TRY */:
+          state.handlers.pop();
+          break;
+        case 92 /* THROW */:
+          throw new RunError('', 'error', stack[--sp] as number);
+        case 93 /* RETHROW */:
+          throw new Again(state.handlers.findLast((h) => h.caught)!.caught!);
+        case 94 /* THROW_AGAIN */:
+          throw new Again(stack[--sp] as Thrown);
+        case 95 /* RETRY */: {
+          const handler = state.handlers.at(-1)!;
+          handler.caught = undefined;
+          handler.retries++;
+          state.tts = handler.tts;
+          state.company = handler.company;
+          // The reference: retry removes the messages that were written since the try began.
+          cutMessages(context, handler.messages);
+          ip = code[ip];
+          break;
+        }
+        case 96 /* TTS */: {
+          const kind = code[ip++];
+          if (kind === 0) {
+            if (state.tts++ === 0) state.ttsAt = { file: fn.file, offset: sourceOffset(fn, ip - 1) };
+          } else if (kind === 2) {
+            state.tts = 0;
+          } else if (state.tts > 0) {
+            state.tts--;
+          } else {
+            throw new RunError('This ttscommit has no ttsbegin.');
+          }
+          break;
+        }
+        case 97 /* ENTER_COMPANY */: {
+          const company = (stack[--sp] as string).toLowerCase();
+          if (!/^\w{1,4}$/.test(company)) unsupported(`changecompany to "${company}"`);
+          stack[base + code[ip++]] = state.company;
+          state.company = company;
+          break;
+        }
+        case 98 /* LEAVE_COMPANY */:
+          state.company = stack[base + code[ip++]] as string;
+          break;
 
         default:
           throw new Error(`Unknown instruction ${code[ip - 1]} in ${fn.name}`);
       }
     }
-  } catch (e) {
-    const failure =
-      e instanceof RunError ? e : e instanceof DecimalOverflow ? new RunError('This result is too large for a real.') : undefined;
-    if (!failure) throw e;
-    frame.ip = ip;
-    state.steps += budget - left;
-    state.status = 'failed';
-    state.failure = { message: failure.message, kind: failure.kind, file: fn.file, offset: sourceOffset(fn, ip - 1) };
-    return 'failed';
-  }
 
-  frame.ip = ip;
-  // The next slice finds the top of the stack by its length.
-  stack.length = sp;
-  state.steps += budget;
-  return 'running';
+    frame.ip = ip;
+    // The next slice finds the top of the stack by its length.
+    stack.length = sp;
+    state.steps += budget;
+    return 'running';
+  } catch (e) {
+    const failure = e instanceof DecimalOverflow ? new RunError('This result is too large for a real.') : e;
+    if (!(failure instanceof RunError)) throw e;
+    const place = { file: fn.file, offset: sourceOffset(fn, ip - 1) };
+    frame.ip = ip;
+    if (failure.kind !== 'error') {
+      state.steps += budget - left;
+      return fail(state, failure, place);
+    }
+    const thrown = failure instanceof Again ? failure.thrown : { x: failure.exception, message: failure.message, ...place };
+    const height = raise(program, state, thrown);
+    if (height === undefined) {
+      state.steps += budget - left;
+      const message = thrown.message || uncaught(program, thrown.x);
+      return fail(state, new RunError(message), thrown);
+    }
+    if (height < 0) {
+      state.steps += budget - left;
+      const what = `a catch with a type for this error. Use a plain catch (${thrown.message})`;
+      return fail(state, new RunError(what, 'unsupported'), thrown);
+    }
+    sp = height;
+    frame = frames[frames.length - 1];
+    fn = program.functions[frame.fn];
+    code = fn.code;
+    ip = frame.ip;
+    base = frame.base;
+  }
 }
 
-function divisionByZero(): never {
-  throw new RunError('A number is divided by zero.');
+/** An exception that is on its way already. */
+class Again extends RunError {
+  readonly thrown: Thrown;
+
+  constructor(thrown: Thrown) {
+    super(thrown.message, 'error', thrown.x);
+    this.thrown = thrown;
+  }
+}
+
+function fail(state: VmState, error: RunError, at: { file: string; offset: number }): 'failed' {
+  state.status = 'failed';
+  state.failure = { message: error.message, kind: error.kind, file: at.file, offset: at.offset };
+  return 'failed';
+}
+
+function uncaught(program: Program, exception: number): string {
+  const name = program.enums.exception.elements.find((e) => e.value === exception)?.name;
+  return `Exception::${name} is thrown, and no catch takes it.`;
+}
+
+const IN_TRANSACTION = [SYSTEM_ENUM.Exception.UpdateConflict, SYSTEM_ENUM.Exception.DuplicateKeyException];
+
+/**
+ * Finds the catch or finally for an exception and moves the program there. Gives back the height
+ * of the stack, nothing when no try is left, or -1 when no source says which catch takes it.
+ */
+function raise(program: Program, state: VmState, thrown: Thrown): number | undefined {
+  const { frames, handlers } = state;
+  for (let handler = handlers.at(-1); handler; handler = handlers.at(-1)) {
+    const frame = frames[handler.depth - 1];
+    const info = program.functions[frame.fn].tries[handler.index];
+    let target: number | undefined;
+    if (!handler.caught) {
+      for (const c of info.catches) {
+        if (handler.tts > 0) {
+          // Inside a transaction, only these two reach a catch, and only one that names them (conformance pH43 to pI58).
+          if (c.exception === thrown.x && IN_TRANSACTION.includes(thrown.x)) target = c.target;
+        } else if (c.exception === undefined || c.exception === thrown.x) {
+          target = c.target;
+        } else if (thrown.x === UNKNOWN_EXCEPTION) {
+          return -1;
+        }
+        if (target !== undefined) break;
+      }
+    }
+    if (target !== undefined) {
+      handler.caught = thrown;
+    } else {
+      handlers.pop();
+      if (info.finally === undefined) continue;
+      target = info.finally;
+      state.stack[frame.base + info.slot] = GOES_ON_THROWING;
+      state.stack[frame.base + info.slot + 1] = thrown;
+    }
+    frames.length = handler.depth;
+    frame.ip = target;
+    state.tts = handler.tts;
+    state.company = handler.company;
+    return handler.height;
+  }
+  return undefined;
+}
+
+function object(value: Value): Obj {
+  if (value === null) throw new RunError('This object is null. It needs new before its members can be used.');
+  return value as Obj;
+}
+
+function outside(array: Arr, position: number): never {
+  throw new RunError(`The position ${position} is outside of the array${array.size ? `, which has ${array.size} elements` : ''}.`);
+}
+
+function loadIndex(array: Arr, position: number): Value {
+  if (position === 0) unsupported('reading the element 0 of an array');
+  if (position < 0 || (array.size && position > array.size)) outside(array, position);
+  return array.a[position - 1] ?? array.zero;
+}
+
+function storeIndex(array: Arr, position: number, value: Value): void {
+  if (position === 0) {
+    // a[0] = 0 clears the array (conformance pF36).
+    if (!same(value, array.zero)) unsupported('another value than the empty one for the element 0 of an array');
+    array.a.length = 0;
+    array.cleared = true;
+    return;
+  }
+  if (position < 0 || (array.size && position > array.size)) outside(array, position);
+  if (position > MAX_ELEMENTS) throw new RunError('This array is longer than the playground allows (1 million elements).', 'limit');
+  // No holes: the array stays a simple list.
+  while (array.a.length < position - 1) array.a.push(array.zero);
+  array.a[position - 1] = value;
+}
+
+function same(a: Value, b: Value): boolean {
+  if (typeof a === 'object' && a !== null && 'm' in a) return a.m === 0n;
+  if (typeof a === 'object' && a !== null && 'items' in a) return a.items.length === 0;
+  return a === b;
 }

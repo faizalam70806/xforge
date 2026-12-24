@@ -1,5 +1,6 @@
 import { compile, start, type RunFailure } from '../src/engine/engine.ts';
-import type { LogLevel } from '../src/engine/runtime.ts';
+import type { Host, LogLevel } from '../src/engine/runtime.ts';
+import type { SourceFile } from '../src/engine/source.ts';
 
 export interface Run {
   log: string[];
@@ -10,11 +11,13 @@ export interface Run {
   steps: number;
 }
 
-/** Compiles the files, runs the first one and gives back everything it said. */
-export function run(first: string, others: Record<string, string> = {}): Run {
-  const files = [
+/** Compiles the files, runs the first one and gives back everything it said. A name that ends in .enum is an enum file. */
+export function run(first: string, others: Record<string, string> = {}, host: Partial<Host> = {}): Run {
+  const files: SourceFile[] = [
     { id: 'first', name: 'first', text: first },
-    ...Object.entries(others).map(([name, text]) => ({ id: name, name, text })),
+    ...Object.entries(others).map(([id, text]): SourceFile =>
+      id.endsWith('.enum') ? { id, name: id.slice(0, -5), text, kind: 'enum' } : { id, name: id, text },
+    ),
   ];
   const result: Run = { log: [], levels: [], errors: [], steps: 0 };
   const started = start(compile(files), 'first', {
@@ -22,6 +25,10 @@ export function run(first: string, others: Record<string, string> = {}): Run {
       result.log.push(text);
       result.levels.push(level);
     },
+    cutLog: (count) => {
+      result.log.length = result.levels.length = count;
+    },
+    ...host,
   });
   if (!started.ok) {
     result.errors = 'reason' in started ? [started.reason] : started.diagnostics.map((d) => `${d.line}:${d.col} ${d.message}`);

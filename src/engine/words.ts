@@ -15,8 +15,10 @@ export const RESERVED = new Set([
 
 /** Keywords the engine can run today. The editor suggests only these. */
 export const SUPPORTED_KEYWORDS = [
-  'boolean', 'break', 'case', 'class', 'continue', 'default', 'div', 'do', 'else', 'false', 'for', 'if', 'int', 'int64',
-  'mod', 'public', 'private', 'protected', 'real', 'return', 'static', 'str', 'switch', 'true', 'var', 'void', 'while',
+  'anytype', 'boolean', 'break', 'case', 'catch', 'changecompany', 'class', 'const', 'container', 'continue', 'date', 'default',
+  'div', 'do', 'else', 'false', 'finally', 'for', 'guid', 'if', 'int', 'int64', 'like', 'mod', 'new', 'null', 'public', 'private',
+  'protected', 'readonly', 'real', 'retry', 'return', 'static', 'str', 'switch', 'this', 'throw', 'timeofday', 'true', 'try',
+  'ttsabort', 'ttsbegin', 'ttscommit', 'utcdatetime', 'var', 'void', 'while',
 ];
 
 /** Everything the editor colours as a keyword. */
@@ -29,10 +31,8 @@ export const ALL_KEYWORDS = [
 
 /** Statements that start with one of these words come in a later step. */
 export const UNSUPPORTED_STATEMENTS: Record<string, string> = {
-  try: 'try', throw: 'throw', retry: 'retry', select: 'select', next: 'next', ttsbegin: 'ttsbegin', ttscommit: 'ttscommit',
-  ttsabort: 'ttsabort', insert_recordset: 'insert_recordset', update_recordset: 'update_recordset',
-  delete_from: 'delete_from', changecompany: 'changecompany', print: 'print', using: 'using', breakpoint: 'breakpoint',
-  super: 'super', unchecked: 'unchecked', flush: 'flush', delegate: 'delegates',
+  select: 'select', next: 'next', insert_recordset: 'insert_recordset', update_recordset: 'update_recordset',
+  delete_from: 'delete_from', using: 'using', breakpoint: 'breakpoint', super: 'super', flush: 'flush', delegate: 'delegates',
 };
 
 /** The runtime functions of the X++ reference, so that a missing one is named as such. */
@@ -47,7 +47,7 @@ systemDateSet timeNow today wkOfYr year abs acos asin atan corrFlagGet corrFlagS
 logN max min power round sin sinh tan tanh trunc cTerm ddb dg fV idg intvMax intvName intvNo intvNorm pmt pt pv rate sln syd
 term classIdGet dimOf fieldId2Name fieldId2PName fieldName2Id indexId2Name indexName2Id tableId2Name tableId2PName
 tableName2Id typeOf curExt curUserId funcName getCurrentPartition getCurrentPartitionRecId getPrefix sessionId prmIsDefault
-runAs setPrefix newGuid checkFailed con2Str str2Con classStr methodStr staticMethodStr fieldNum fieldStr tableNum tableStr
+runAs setPrefix classStr methodStr staticMethodStr fieldNum fieldStr tableNum tableStr
 enumNum enumStr classNum extendedTypeNum extendedTypeStr literalStr identifierStr formStr menuItemDisplayStr varStr
 evalBuf runBuf beep sleep halt
 `.trim().split(/\s+/);

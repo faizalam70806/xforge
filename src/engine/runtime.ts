@@ -1,28 +1,80 @@
 // Runtime values, their text form, and the errors a running program can end with.
 
-import { decToFixed, type Dec } from './decimal.ts';
+import type { Program } from './bytecode.ts';
+import { dateText, dateTimeText } from './dates.ts';
+import { decCompare, decFromInt, decIsWhole, decParse, decToFixed, decToText, decTruncate, type Dec } from './decimal.ts';
+import { SYSTEM_ENUM, type EnumInfo } from './enums.ts';
+import type { VmState } from './vm.ts';
+
+/** A value of an anytype whose form alone does not tell its type: a date is a plain number, for example. */
+export interface Box {
+  t: 'date' | 'utcdatetime' | 'guid' | 'enum';
+  v: number | string;
+  /** The name of the enum. */
+  e?: string;
+}
+
+export interface Con {
+  items: Value[];
+}
+
+export interface Arr {
+  a: Value[];
+  /** 0 for an array that grows. */
+  size: number;
+  zero: Value;
+  /** Set after a[0] = 0. No source says how large an array that grows is then. */
+  cleared?: boolean;
+}
+
+export interface Obj {
+  /** Position in the class table, or the name of a class of the system. */
+  cls: number | string;
+  /** The variables of the object. */
+  f: Value[];
+}
+
+/** An exception on its way to a catch. */
+export interface Thrown {
+  /** The value of the enum Exception, or UNKNOWN_EXCEPTION. */
+  x: number;
+  message: string;
+  file: string;
+  offset: number;
+}
 
 /**
- * int is a number, int64 a bigint, real a Dec, and null stands for an object that is not set.
+ * int, enum, date and utcdatetime are numbers, int64 a bigint, real a Dec, guid a text,
+ * and null stands for an object that is not set or an anytype without a value.
  * Everything is plain data: the state of a program can be copied, stored and inspected.
  */
-export type Value = number | bigint | string | boolean | Dec | null;
+export type Value = number | bigint | string | boolean | Dec | Box | Con | Arr | Obj | Thrown | null;
 
 export type RunErrorKind =
-  /** An error of the program, such as a division by zero. */
+  /** An error of the program, such as a division by zero. A catch can handle it. */
   | 'error'
   /** A limit of the playground, such as too many nested calls. */
   | 'limit'
   /** The playground does not know the right result. */
   | 'unsupported';
 
+/** No source says which value of the enum Exception this error has. A plain catch gets it. */
+export const UNKNOWN_EXCEPTION = -1;
+export const CLR_ERROR = SYSTEM_ENUM.Exception.CLRError;
+
 export class RunError extends Error {
   readonly kind: RunErrorKind;
+  readonly exception: number;
 
-  constructor(message: string, kind: RunErrorKind = 'error') {
+  constructor(message: string, kind: RunErrorKind = 'error', exception = UNKNOWN_EXCEPTION) {
     super(kind === 'unsupported' ? `Not supported yet: ${message}` : message);
     this.kind = kind;
+    this.exception = exception;
   }
+}
+
+export function unsupported(what: string): never {
+  throw new RunError(what, 'unsupported');
 }
 
 export type LogLevel = 'info' | 'warning' | 'error';
@@ -30,6 +82,34 @@ export type LogLevel = 'info' | 'warning' | 'error';
 /** What a program can reach outside of itself. */
 export interface Host {
   log(level: LogLevel, text: string): void;
+  /** Keeps only the first messages of this run. infolog.clear and retry need it. */
+  cutLog?(count: number): void;
+  /** The clock of the computer, in milliseconds. */
+  now?(): number;
+}
+
+/** What a function of the system can use. */
+export interface Context {
+  host: Host;
+  state: VmState;
+  program: Program;
+}
+
+/** Writes a message and remembers it for infolog.text. */
+export function say({ state, host }: Context, level: LogLevel, text: string): void {
+  const { messages } = state;
+  messages.count++;
+  messages.texts.push(text);
+  if (messages.texts.length > 2000) messages.texts.splice(0, 1000);
+  host.log(level, text);
+}
+
+export function cutMessages({ state, host }: Context, count: number): void {
+  const { messages } = state;
+  if (count >= messages.count) return;
+  messages.texts.length = Math.max(0, messages.texts.length - (messages.count - count));
+  messages.count = count;
+  host.cutLog?.(count);
 }
 
 /** The longest text a program can build. It keeps a runaway loop from filling the memory. */
@@ -39,8 +119,65 @@ export function checkLength(length: number): void {
   if (length > MAX_TEXT) throw new RunError('This text is longer than the playground allows (16 million characters).', 'limit');
 }
 
+// ---- what a value is
+
+export const isDec = (v: Value): v is Dec => typeof v === 'object' && v !== null && 'm' in v;
+export const isBox = (v: Value): v is Box => typeof v === 'object' && v !== null && 't' in v;
+export const isCon = (v: Value): v is Con => typeof v === 'object' && v !== null && 'items' in v;
+export const isObj = (v: Value): v is Obj => typeof v === 'object' && v !== null && 'f' in v;
+
+export const EMPTY_CON: Con = { items: [] };
+export const EMPTY_GUID = '00000000-0000-0000-0000-000000000000';
+
+export type Kind = 'null' | 'int' | 'int64' | 'real' | 'str' | 'boolean' | 'container' | 'object' | Box['t'];
+
+/** The type a value of an anytype has. */
+export function kindOf(v: Value): Kind {
+  switch (typeof v) {
+    case 'number':
+      return 'int';
+    case 'bigint':
+      return 'int64';
+    case 'string':
+      return 'str';
+    case 'boolean':
+      return 'boolean';
+  }
+  if (v === null) return 'null';
+  if ('m' in v) return 'real';
+  if ('t' in v) return v.t;
+  if ('items' in v) return 'container';
+  return 'object';
+}
+
+const KIND_NAMES: Partial<Record<Kind, string>> = { null: 'an empty anytype', object: 'an object' };
+
+export function aKind(v: Value): string {
+  const kind = kindOf(v);
+  return KIND_NAMES[kind] ?? `${/^([aeio]|un)/.test(kind) ? 'an' : 'a'} ${kind}`;
+}
+
+// ---- text
+
+export function enumLabel(program: Program, name: string, value: number): string {
+  const element = enumInfo(program, name).elements.find((e) => e.value === value);
+  if (!element) return unsupported(`the text of the value ${value}, which ${name} has no element for`);
+  return element.label;
+}
+
+export function enumInfo(program: Program, name: string): EnumInfo {
+  return program.enums[name.toLowerCase()];
+}
+
+/** The number of an enum value. For some enums of the system no source confirms it. */
+export function enumNumber(program: Program, name: string, value: number): number {
+  const element = enumInfo(program, name).elements.find((e) => e.value === value);
+  if (element?.numberUnknown) unsupported(`the number of ${name}::${element.name}`);
+  return value;
+}
+
 /** The form strFmt gives a value: a real gets two decimal places and commas (conformance pA03 and pG66). */
-export function formatValue(value: Value): string {
+export function formatValue(value: Value, program: Program): string {
   switch (typeof value) {
     case 'string':
       return value;
@@ -49,10 +186,22 @@ export function formatValue(value: Value): string {
       return value.toString();
     case 'boolean':
       return value ? 'true' : 'false';
-    default:
-      if (value === null) return '';
-      return decToFixed(value, 2, ',');
   }
+  if (value === null) return '';
+  if ('m' in value) return decToFixed(value, 2, ',');
+  if ('t' in value) {
+    switch (value.t) {
+      case 'date':
+        return dateText(value.v as number);
+      case 'utcdatetime':
+        return dateTimeText(value.v as number);
+      case 'guid':
+        return `{${value.v}}`;
+      case 'enum':
+        return enumLabel(program, value.e!, value.v as number);
+    }
+  }
+  return unsupported('items' in value ? 'a container in strFmt' : 'an object in strFmt');
 }
 
 /** X++ compares text without case. */
@@ -61,4 +210,229 @@ export function compareText(a: string, b: string): number {
   const x = a.toLowerCase();
   const y = b.toLowerCase();
   return x === y ? 0 : x < y ? -1 : 1;
+}
+
+/** The operator like: * stands for any text and ? for one character. A \ in front takes the meaning away (conformance pE07). */
+export function isLike(text: string, pattern: string): boolean {
+  const t = text.toLowerCase();
+  const parts: { any: boolean; one: boolean; c: string }[] = [];
+  const p = pattern.toLowerCase();
+  for (let i = 0; i < p.length; i++) {
+    if (p[i] === '\\' && i + 1 < p.length && '*?\\'.includes(p[i + 1])) parts.push({ any: false, one: false, c: p[++i] });
+    else parts.push({ any: p[i] === '*', one: p[i] === '?', c: p[i] });
+  }
+  let at = 0;
+  let next = 0;
+  let star = -1;
+  let from = 0;
+  while (at < t.length) {
+    const part = parts[next];
+    if (part?.any) {
+      star = next++;
+      from = at;
+    } else if (part && (part.one || part.c === t[at])) {
+      next++;
+      at++;
+    } else if (star >= 0) {
+      next = star + 1;
+      at = ++from;
+    } else {
+      return false;
+    }
+  }
+  while (parts[next]?.any) next++;
+  return next === parts.length;
+}
+
+// ---- conversions of an anytype
+
+export function toInt32(value: bigint | number): number {
+  return Number(BigInt.asIntN(32, BigInt(value)));
+}
+
+function wholeOf(v: Value, program: Program, type: string): bigint {
+  switch (kindOf(v)) {
+    case 'null':
+      return 0n;
+    case 'int':
+    case 'int64':
+      return BigInt(v as number | bigint);
+    case 'boolean':
+      return v ? 1n : 0n;
+    case 'enum':
+      return BigInt(enumNumber(program, (v as Box).e!, (v as Box).v as number));
+    case 'real':
+      // The reference shows only a whole number, 5.34e2.
+      if (!decIsWhole(v as Dec)) unsupported(`an anytype with the real ${decToText(v as Dec)} as the value of an ${type}`);
+      return decTruncate(v as Dec);
+    case 'str': {
+      const text = (v as string).trim();
+      if (/^[+-]?\d+$/.test(text)) return BigInt(text);
+      // Conformance pI29: the text a gives 0.
+      if (!/^[+-]?\d/.test(text)) return 0n;
+      return unsupported(`the text ${text} as the value of an ${type}`);
+    }
+    default:
+      return unsupported(`${aKind(v)} as the value of an ${type}`);
+  }
+}
+
+export function anyToInt(v: Value, program: Program): number {
+  const whole = wholeOf(v, program, 'int');
+  if (BigInt.asIntN(32, whole) !== whole && kindOf(v) !== 'int64') unsupported(`the number ${whole} as the value of an int`);
+  return toInt32(whole);
+}
+
+export function anyToInt64(v: Value, program: Program): bigint {
+  const whole = wholeOf(v, program, 'int64');
+  if (BigInt.asIntN(64, whole) !== whole) unsupported(`the number ${whole} as the value of an int64`);
+  return whole;
+}
+
+export function anyToReal(v: Value, program: Program): Dec {
+  if (isDec(v)) return v;
+  if (typeof v === 'string') return textToReal(v);
+  return decFromInt(wholeOf(v, program, 'real'));
+}
+
+/** Reads from the left and ends at the first character that does not belong to a number (reference, str2Num). */
+export function textToReal(text: string): Dec {
+  const match = /^\s*([+-]?)(\d*)(?:\.(\d*)(?:[eE]([+-]?\d+))?)?/.exec(text)!;
+  if (!match[2] && !match[3]) return { m: 0n, s: 0 };
+  return decParse(`${match[1]}${match[2] || '0'}.${match[3] || '0'}${match[4] ? `e${match[4]}` : ''}`);
+}
+
+export function anyToText(v: Value, program: Program): string {
+  switch (kindOf(v)) {
+    case 'null':
+      return '';
+    case 'str':
+      return v as string;
+    case 'int':
+    case 'int64':
+      return String(v);
+    case 'real':
+      return decToText(v as Dec);
+    case 'enum':
+      // The reference: any2Str of NoYes::Yes is 1.
+      return String(enumNumber(program, (v as Box).e!, (v as Box).v as number));
+    default:
+      return unsupported(`${aKind(v)} as the value of a str`);
+  }
+}
+
+export function truthOf(v: Value): boolean {
+  switch (typeof v) {
+    case 'string':
+      return v !== '';
+    case 'object':
+      if (v === null) return false;
+      if ('m' in v) return v.m !== 0n;
+      if ('t' in v) return v.v !== 0 && v.v !== EMPTY_GUID;
+      if ('items' in v) return v.items.length > 0;
+      return true;
+    default:
+      return Boolean(v);
+  }
+}
+
+/** The text of a guid without braces and in upper case, or the empty guid (reference, guid). */
+export function parseGuid(text: string): string {
+  const match = /^(\{?)([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(\}?)$/i.exec(text.trim());
+  return match && Boolean(match[1]) === Boolean(match[3]) ? match[2].toUpperCase() : EMPTY_GUID;
+}
+
+/** The value of an enum that a number stands for. */
+export function numberToEnum(program: Program, name: string, value: number): number {
+  const info = enumInfo(program, name);
+  if (info.elements.some((e) => e.numberUnknown) && info.elements.find((e) => e.value === value)?.numberUnknown !== undefined) {
+    unsupported(`the number ${value} as the value of ${info.name}`);
+  }
+  return value;
+}
+
+/** Turns the value of an anytype into the type with this key. */
+export function fromAny(v: Value, key: string, program: Program): Value {
+  const colon = key.indexOf(':');
+  const kind = colon < 0 ? key : key.slice(0, colon);
+  const detail = colon < 0 ? '' : key.slice(colon + 1);
+  switch (kind) {
+    case 'anytype':
+      return v;
+    case 'int':
+      return anyToInt(v, program);
+    case 'int64':
+      return anyToInt64(v, program);
+    case 'real':
+      return anyToReal(v, program);
+    case 'str': {
+      const text = anyToText(v, program);
+      return detail ? text.slice(0, Number(detail)) : text;
+    }
+    case 'boolean':
+      return truthOf(v);
+    case 'date':
+    case 'utcdatetime':
+      if (v === null) return 0;
+      if (isBox(v) && v.t === kind) return v.v;
+      if (kind === 'date' && typeof v === 'number') return v;
+      break;
+    case 'guid':
+      if (v === null) return EMPTY_GUID;
+      if (isBox(v) && v.t === 'guid') return v.v;
+      break;
+    case 'enum':
+      if (v === null) return 0;
+      if (isBox(v) && v.t === 'enum' && v.e!.toLowerCase() === detail.toLowerCase()) return v.v;
+      if (typeof v === 'number') return numberToEnum(program, detail, v);
+      break;
+    case 'container':
+      if (v === null) return EMPTY_CON;
+      if (isCon(v)) return v;
+      break;
+    case 'class':
+      if (v === null) return null;
+      if (isObj(v) && className(v, program).toLowerCase() === detail.toLowerCase()) return v;
+      break;
+  }
+  return unsupported(`${aKind(v)} as the value of ${detail || `a ${kind}`}`);
+}
+
+export function className(o: Obj, program: Program): string {
+  return typeof o.cls === 'string' ? o.cls : program.classes[o.cls].name;
+}
+
+// ---- comparing anytypes and containers
+
+/** Two elements of containers. Where the answer is not known, the program stops. */
+export function sameElement(a: Value, b: Value, program: Program): boolean {
+  const [x, y] = [kindOf(a), kindOf(b)];
+  if (x !== y) {
+    const numbers = ['int', 'int64', 'real', 'enum', 'boolean'];
+    if (numbers.includes(x) && numbers.includes(y) && decCompare(anyToReal(a, program), anyToReal(b, program)) === 0) {
+      return unsupported(`comparing ${aKind(a)} with ${aKind(b)} in a container`);
+    }
+    return false;
+  }
+  switch (x) {
+    case 'str':
+      if (a !== b && compareText(a as string, b as string) === 0) return unsupported('texts in a container that differ only in case');
+      return a === b;
+    case 'real':
+      return decCompare(a as Dec, b as Dec) === 0;
+    case 'container':
+      return sameContainer(a as Con, b as Con, program);
+    case 'date':
+    case 'utcdatetime':
+    case 'guid':
+      return (a as Box).v === (b as Box).v;
+    case 'enum':
+      return (a as Box).v === (b as Box).v && (a as Box).e === (b as Box).e;
+    default:
+      return a === b;
+  }
+}
+
+export function sameContainer(a: Con, b: Con, program: Program): boolean {
+  return a.items.length === b.items.length && a.items.every((v, i) => sameElement(v, b.items[i], program));
 }

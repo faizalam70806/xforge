@@ -59,20 +59,6 @@ test('one mistake does not hide the next one', () => {
   assert.deepEqual(r.errors.map((e) => e.split(' ')[0]), ['1:9', '2:9', '3:1']);
 });
 
-test('what is missing says so and names the line', () => {
-  const cases: [string, string][] = [
-    ['info("a");\ntry { info("b"); } catch { info("c"); }', '2:1 Not supported yet: try'],
-    ['container c;', '1:1 Not supported yet: the type container'],
-    ['int a = conLen(5);', '1:9 Not supported yet: the function conLen'],
-    ['select firstonly custTable;', '1:1 Not supported yet: select'],
-    ['ttsbegin;', '1:1 Not supported yet: ttsbegin'],
-    ['#define.A(1)\nint a = 1;', '1:1 Not supported yet: macros (#define)'],
-    ['str s = "@SYS1";', '1:9 Not supported yet: label files'],
-    ['System.String s;', '1:1 Not supported yet: .NET types'],
-  ];
-  for (const [source, message] of cases) assert.deepEqual(run(source).errors, [message], source);
-});
-
 test('an error in a file that is not used does not stop the run', () => {
   assert.deepEqual(run('info("ok");', { Broken: 'class Broken { static void x() { int a = ; } }' }).log, ['ok']);
   const used = run('Broken::x();', { Broken: 'class Broken { static void x() { int a = ; } }' });
@@ -86,7 +72,7 @@ test('files that cannot start say why', () => {
 });
 
 test('an endless loop runs in slices and its state is plain data', () => {
-  const started = start(compile([{ id: 'x', name: 'x', text: 'int i; real r; int64 b; while (true) { i++; r = i / 3; b = i; }' }]), 'x', { log: () => {} });
+  const started = start(compile([{ id: 'x', name: 'x', text: 'int i; real r; int64 b; container c; anytype a; int v[]; while (true) { try { i++; r = i / 3; b = i; c = [i, r]; a = c; v[3] = i; } finally { b = 0; } }' }]), 'x', { log: () => {} });
   assert.ok(started.ok);
   for (let i = 0; i < 5; i++) assert.equal(started.execution.run(1000), 'running');
   assert.equal(started.execution.state.steps, 5000);
@@ -112,6 +98,12 @@ test('broken text never breaks the parser', () => {
     compile([{ id: 'x', name: 'x', text: sample.slice(0, i) }]);
     compile([{ id: 'x', name: 'x', text: sample.slice(0, i) + sample.slice(i + 1) }]);
     compile([{ id: 'x', name: 'x', text: sample.slice(i) }]);
+  }
+  const second = 'class B { static real r = 1; container c; int a[3]; public void go() { #define.M(5) try { ttsbegin; int f(int n = #M) { return n; } [a[1], r] = [f(), 2.5]; ttscommit; } catch (Exception::Error) { retry; } finally { c += 1; } changecompany ("x") { throw error(\'e\'); } } }';
+  for (let i = 0; i < second.length; i++) {
+    compile([{ id: 'x', name: 'x', text: second.slice(0, i) }]);
+    compile([{ id: 'x', name: 'x', text: second.slice(0, i) + second.slice(i + 1) }]);
+    compile([{ id: 'x', name: 'x', text: second.slice(i) }]);
   }
   compile([{ id: 'x', name: 'x', text: '('.repeat(100_000) }]);
   compile([{ id: 'x', name: 'x', text: '{'.repeat(100_000) }]);

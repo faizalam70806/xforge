@@ -2,7 +2,7 @@
 // so that the Error List shows more than the first mistake.
 
 import type {
-  BinaryOp, ClassDecl, Expr, FileAst, MethodDecl, Parameter, Stmt, SwitchCase, TypeRef, Variable,
+  AssignOp, BinaryOp, CatchBlock, ClassDecl, Expr, FieldDecl, FileAst, MethodDecl, Parameter, Stmt, SwitchCase, TypeRef, Variable,
 } from './ast.ts';
 import type { Dec } from './decimal.ts';
 import { tokenize, type Token } from './lexer.ts';
@@ -23,9 +23,8 @@ const LOGICAL = new Set(['&&', '||']);
 const MAX_NESTING = 200;
 
 export function parseFile(text: string, bag: DiagnosticBag): FileAst {
-  const { tokens, usable } = tokenize(text, bag);
-  if (!usable) return { classes: [] };
-  return new Parser(tokens, bag).file();
+  const { tokens, macros } = tokenize(text, bag);
+  return { ...new Parser(tokens, bag).file(), macros };
 }
 
 class Parser {
@@ -87,6 +86,7 @@ class Parser {
 
   private describe(): string {
     const t = this.token;
+    if (t.kind === 'broken') throw new Abandon();
     if (t.kind === 'eof') return 'The code ends here';
     if (t.kind === 'str') return 'Here is a text';
     return `Here is ${t.text}`;
@@ -136,7 +136,7 @@ class Parser {
 
   // ---- files and classes
 
-  file(): FileAst {
+  file(): Omit<FileAst, 'macros'> {
     const classes: ClassDecl[] = [];
     const statements: Stmt[] = [];
     let looseStart = -1;
@@ -195,6 +195,7 @@ class Parser {
     if (this.is('implements')) this.unsupported('implements');
     this.expect('{', `after the name of the class`);
     const methods: MethodDecl[] = [];
+    const fields: FieldDecl[] = [];
     while (!this.is('}')) {
       if (this.token.kind === 'eof') {
         this.bag.add('syntax', `The class ${name.text} has no closing }.`, name.start, name.end);
@@ -202,39 +203,51 @@ class Parser {
       }
       const from = this.at;
       try {
-        const method = this.member();
-        if (method) methods.push(method);
+        this.member(methods, fields);
       } catch (e) {
         if (!(e instanceof Abandon)) throw e;
         this.skipStatement(from);
       }
     }
     this.accept('}');
-    return { name: name.text, nameStart: name.start, nameEnd: name.end, methods, start, end: this.previousEnd };
+    return { name: name.text, nameStart: name.start, nameEnd: name.end, fields, methods, start, end: this.previousEnd };
   }
 
-  private member(): MethodDecl | undefined {
-    if (this.accept(';')) return undefined;
+  private member(methods: MethodDecl[], fields: FieldDecl[]): void {
+    if (this.accept(';')) return;
+    if (this.token.kind === 'broken') {
+      this.next();
+      return;
+    }
     const start = this.token.start;
     if (this.is('[')) this.unsupported('attributes');
-    if (this.is('delegate')) this.unsupported('delegates');
     const modifiers: string[] = [];
-    while (MODIFIERS.has(this.token.word)) modifiers.push(this.next().word);
-    if (this.is('const') || this.is('readonly')) this.unsupported('constants in a class');
+    while (MODIFIERS.has(this.token.word) || this.is('const') || this.is('readonly')) modifiers.push(this.next().word);
     if (this.is('delegate')) this.unsupported('delegates');
     if (this.is('class') || this.is('interface')) this.fail('A class cannot be inside another class.');
+    if (modifiers.includes('abstract')) this.unsupported('abstract methods');
 
     // The return type can be left out: void new() and new() are the same.
     let returns: TypeRef = { name: 'void', start, end: start };
-    if (!(this.token.kind === 'id' && this.peek().word === '(')) returns = this.typeRef();
-    const name = this.is('new') ? this.next() : this.name('a method');
+    if (!(this.token.kind === 'id' && this.peek().word === '(')) {
+      this.refuseDotNet();
+      returns = this.typeRef();
+    }
+    const name = this.is('new') ? this.next() : this.name('a method or variable');
     if (!this.is('(')) {
-      this.unsupported(`variables of a class (${name.text})`, name.start, name.end);
+      for (const variable of this.variables(name)) {
+        fields.push({ modifiers, type: returns, variable, start, end: this.previousEnd });
+      }
+      this.expect(';', 'after this declaration');
+      return;
     }
+    if (modifiers.includes('const') || modifiers.includes('readonly')) this.fail('A method cannot be const or readonly.', name.start, name.end);
+    methods.push(this.methodRest(name, returns, modifiers, start));
+  }
+
+  /** From the ( on: the parameters and the code. */
+  private methodRest(name: Token, returns: TypeRef, modifiers: string[], start: number): MethodDecl {
     const params = this.parameters();
-    if (!modifiers.includes('static')) {
-      this.unsupported(`methods without static (${name.text})`, name.start, name.end);
-    }
     this.expect('{', 'before the code of the method');
     const body = this.statementsUntilBrace(`The method ${name.text}`, name);
     return {
@@ -249,14 +262,19 @@ class Parser {
     do {
       const start = this.token.start;
       if (this.is('byref')) this.unsupported('byref parameters');
+      this.refuseDotNet();
       const type = this.typeRef();
       const name = this.name('a parameter');
-      if (this.is('[')) this.unsupported('arrays');
+      const isArray = this.accept('[');
+      if (isArray) {
+        if (this.token.kind === 'int') this.next();
+        this.expect(']', 'after the [');
+      }
       const init = this.accept('=') ? this.expression() : undefined;
       if (!init && params.at(-1)?.init) {
         this.fail('A parameter without a default value cannot follow one that has a default value.', name.start, name.end);
       }
-      params.push({ type, name: name.text, init, start, end: this.previousEnd });
+      params.push({ type, name: name.text, isArray, init, start, end: this.previousEnd });
     } while (this.accept(','));
     this.expect(')', 'after the parameters');
     return params;
@@ -332,6 +350,11 @@ class Parser {
   }
 
   private statementInner(): Stmt {
+    if (this.token.kind === 'broken') {
+      // The macro has its message already. What stands behind it can still be read.
+      const { start, end } = this.next();
+      return { k: 'empty', start, end };
+    }
     const t = this.token;
     const start = t.start;
     const done = <T extends object>(node: T): T & { start: number; end: number } => ({ ...node, start, end: this.previousEnd });
@@ -390,12 +413,63 @@ class Parser {
       case 'default':
         this.fail(`${t.text} belongs directly inside a switch.`);
         break;
-      case 'const':
-        this.unsupported('const');
-        break;
-      case '[':
-        this.unsupported('assigning a container to several variables');
-        break;
+      case 'const': {
+        this.next();
+        const declaration = this.declaration();
+        this.expect(';', 'after this declaration');
+        return done({ ...declaration, isConst: true });
+      }
+      case '[': {
+        this.next();
+        const targets: Expr[] = [];
+        do targets.push(this.unary());
+        while (this.accept(','));
+        this.expect(']', 'after the last variable');
+        if (!this.is('=')) this.fail(`${this.describe()}, but after [ ] an = and a container belong here.`);
+        this.next();
+        const value = this.expression();
+        this.expect(';', 'after this statement');
+        return done({ k: 'unpack' as const, targets, value });
+      }
+      case 'try':
+        return done(this.tryStatement());
+      case 'throw': {
+        this.next();
+        const value = this.is(';') ? undefined : this.expression();
+        this.expect(';', 'after throw');
+        return done({ k: 'throw' as const, value });
+      }
+      case 'retry':
+        this.next();
+        this.expect(';', 'after retry');
+        return done({ k: 'retry' as const });
+      case 'ttsbegin':
+      case 'ttscommit':
+      case 'ttsabort':
+        this.next();
+        this.expect(';', `after ${t.word}`);
+        return done({ k: 'tts' as const, op: t.word.slice(3) as 'begin' | 'commit' | 'abort' });
+      case 'changecompany': {
+        if (this.peek().word !== '(') break;
+        this.next();
+        const company = this.condition('changecompany');
+        return done({ k: 'company' as const, company, body: this.blockOnly('changecompany') });
+      }
+      case 'unchecked': {
+        if (this.peek().word !== '(') break;
+        this.next();
+        this.condition('unchecked');
+        return this.blockOnly('unchecked');
+      }
+      case 'print': {
+        if (this.peek().word === '=' || this.peek().word === '.') break;
+        this.next();
+        const args: Expr[] = [];
+        do args.push(this.expression());
+        while (this.accept(','));
+        this.expect(';', 'after print');
+        return done({ k: 'print' as const, args });
+      }
     }
 
     if (t.word in UNSUPPORTED_STATEMENTS && Object.hasOwn(UNSUPPORTED_STATEMENTS, t.word)) {
@@ -405,6 +479,7 @@ class Parser {
 
     this.refuseDotNet();
     if (this.startsDeclaration()) {
+      if (this.startsFunction()) return done(this.localFunction());
       const declaration = this.declaration();
       this.expect(';', 'after this declaration');
       return done(declaration);
@@ -412,6 +487,46 @@ class Parser {
     const simple = this.simpleStatement();
     this.expect(';', 'after this statement');
     return done(simple);
+  }
+
+  /** int twice(int _n) { ... } inside of a method */
+  private startsFunction(): boolean {
+    const name = this.peek().kind === 'int' ? 2 : 1;
+    return this.peek(name).kind === 'id' && this.peek(name + 1).word === '(';
+  }
+
+  private localFunction(): Stmt {
+    const start = this.token.start;
+    const returns = this.typeRef();
+    const name = this.name('a function');
+    const method = this.methodRest(name, returns, ['static'], start);
+    return { k: 'function', method, start, end: this.previousEnd };
+  }
+
+  private blockOnly(owner: string): Stmt {
+    if (!this.is('{')) this.fail(`${this.describe()}, but a { belongs after ${owner}.`);
+    return this.statement();
+  }
+
+  private tryStatement(): Stmt {
+    const { start, end } = this.next();
+    const body = this.blockOnly('try');
+    const catches: CatchBlock[] = [];
+    while (this.is('catch')) {
+      const at = this.next();
+      let what: Expr | undefined;
+      if (this.accept('(')) {
+        what = this.expression();
+        if (this.is(',')) this.unsupported('a table in catch');
+        this.expect(')', 'after the exception');
+      }
+      const before = catches.at(-1);
+      if (before && !before.what) this.fail('A catch without an exception takes everything, so it must be the last one.', before.start, before.end);
+      catches.push({ what, body: this.blockOnly('catch'), start: at.start, end: at.end });
+    }
+    const last = this.accept('finally') ? this.blockOnly('finally') : undefined;
+    if (!catches.length && !last) this.fail('A try needs a catch or a finally.', start, end);
+    return { k: 'try', body, catches, last, start, end: this.previousEnd };
   }
 
   /** The statement an if or a loop controls. */
@@ -429,20 +544,32 @@ class Parser {
     return test;
   }
 
-  private declaration(): Stmt {
+  private declaration(): Extract<Stmt, { k: 'declare' }> {
     const start = this.token.start;
     const type = this.typeRef();
+    const vars = this.variables(this.name('a variable'));
+    return { k: 'declare', type, vars, isConst: false, start, end: this.previousEnd };
+  }
+
+  /** a, b = 1, c[3] */
+  private variables(first: Token): Variable[] {
     const vars: Variable[] = [];
-    do {
-      const name = this.name('a variable');
-      if (this.is('(')) this.unsupported(`functions inside a method (${name.text})`, name.start, name.end);
-      const isArray = this.is('[');
-      if (isArray) this.unsupported('arrays', name.start, this.token.end);
+    let name = first;
+    for (;;) {
+      let size: Expr | undefined;
+      const isArray = this.accept('[');
+      if (isArray) {
+        if (!this.is(']') && !this.is(',')) size = this.expression();
+        // int a[100, 5]: the second number only says how many elements stay in memory.
+        if (this.accept(',')) this.expression();
+        this.expect(']', 'after the size of the array');
+      }
       const init = this.accept('=') ? this.expression() : undefined;
       if (this.is('=')) this.fail('Only one variable can get a value at a time.');
-      vars.push({ name: name.text, init, isArray, start: name.start, end: name.end });
-    } while (this.accept(','));
-    return { k: 'declare', type, vars, isConst: false, start, end: this.previousEnd };
+      vars.push({ name: name.text, init, isArray, size, start: name.start, end: name.end });
+      if (!this.accept(',')) return vars;
+      name = this.name('a variable');
+    }
   }
 
   /** An assignment, a step such as i++, or a call. */
@@ -463,7 +590,7 @@ class Parser {
       this.next();
       const value = this.expression();
       if (this.is('=')) this.fail('Only one variable can get a value at a time.');
-      return { k: 'assign', target, op, value, start, end: this.previousEnd };
+      return { k: 'assign', target, op: op as AssignOp, value, start, end: this.previousEnd };
     }
     if (/^(\||&|\^|%|<<|>>)=$/.test(op)) {
       this.fail(`X++ has no ${op}. Only +=, -=, *= and /= exist.`);
@@ -600,9 +727,9 @@ class Parser {
         this.next();
         if (this.is('(')) {
           const args = this.args();
-          x = { k: 'methodCall', x, name: name.text, args, start: x.start, end: this.previousEnd };
+          x = { k: 'methodCall', x, name: name.text, nameStart: name.start, nameEnd: name.end, args, start: x.start, end: this.previousEnd };
         } else {
-          x = { k: 'member', x, name: name.text, start: x.start, end: name.end };
+          x = { k: 'member', x, name: name.text, nameStart: name.start, start: x.start, end: name.end };
         }
       } else if (this.is('[')) {
         this.next();
@@ -632,9 +759,11 @@ class Parser {
         this.next();
         return { k: 'str', value: t.text, start, end };
       case 'date':
-        return this.unsupported('dates');
       case 'datetime':
-        return this.unsupported('utcdatetime');
+        this.next();
+        return { k: t.kind, value: t.value as number, start, end };
+      case 'broken':
+        throw new Abandon();
       case 'op':
         if (this.accept('(')) {
           const inner = this.expression();
@@ -676,7 +805,10 @@ class Parser {
       const args = this.args();
       return { k: 'new', cls: cls.text, args, start, end: this.previousEnd };
     }
-    if (t.word === 'this') this.unsupported('this');
+    if (t.word === 'this') {
+      this.next();
+      return { k: 'this', start, end: t.end };
+    }
     if (t.word === 'super') this.unsupported('super');
     if (t.word === 'select') this.unsupported('select');
     if (t.word === 'next') this.unsupported('next');
@@ -695,7 +827,7 @@ class Parser {
           k: 'staticCall', cls: t.text, name: name.text, nameStart: name.start, nameEnd: name.end, args, start, end: this.previousEnd,
         };
       }
-      return { k: 'staticMember', cls: t.text, name: name.text, start, end: name.end };
+      return { k: 'staticMember', cls: t.text, name: name.text, nameStart: name.start, start, end: name.end };
     }
     if (this.is('(')) {
       const args = this.args();

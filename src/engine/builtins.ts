@@ -1,110 +1,46 @@
-// The global functions of X++. The list drives the checker, the VM and the suggestions of the editor.
+// All functions, methods, classes and objects of the system.
 
-import { checkLength, formatValue, type Host, type Value } from './runtime.ts';
-import { INT, INT64, STR, type Type } from './types.ts';
+import type { Builtin } from './library/builtin.ts';
+import { DATES } from './library/dates.ts';
+import { NUMBERS } from './library/numbers.ts';
+import { SYSTEM } from './library/system.ts';
+import { TEXT } from './library/text.ts';
+import { VALUES } from './library/values.ts';
+import { typeName } from './types.ts';
 
-export interface BuiltinParameter {
-  name: string;
-  /** Without a type, every value fits. */
-  type?: Type;
-}
+export type { Builtin, BuiltinParameter } from './library/builtin.ts';
 
-export interface Builtin {
-  name: string;
-  params: BuiltinParameter[];
-  /** True when more values can follow the parameters. */
-  variadic?: boolean;
-  returns: Type;
-  help: string;
-  run(args: Value[], host: Host): Value;
-}
+export const BUILTINS: Builtin[] = [...SYSTEM, ...TEXT, ...VALUES, ...NUMBERS, ...DATES];
 
-/** The Exception value that info, warning and error give back is an enum, which comes later. */
-const EXCEPTION: Type = { k: 'unsupported', feature: 'the Exception value of info, warning and error' };
+/** By their name in lower case. A type can be in the list before its methods are. */
+export const SYSTEM_CLASSES = new Map(
+  ['Application', 'Args', 'ClassFactory', 'DateTimeUtil', 'Global', 'Info', 'Object', 'xSession'].map((name) => [name.toLowerCase(), name]),
+);
 
-export const BUILTINS: Builtin[] = [
-  {
-    name: 'info',
-    params: [{ name: '_txt', type: STR }],
-    returns: EXCEPTION,
-    help: 'Shows a message in the Infolog.',
-    run: ([text], host) => (host.log('info', text as string), 0),
-  },
-  {
-    name: 'warning',
-    params: [{ name: '_txt', type: STR }],
-    returns: EXCEPTION,
-    help: 'Shows a warning in the Infolog.',
-    run: ([text], host) => (host.log('warning', text as string), 0),
-  },
-  {
-    name: 'error',
-    params: [{ name: '_txt', type: STR }],
-    returns: EXCEPTION,
-    help: 'Shows an error in the Infolog. The program goes on.',
-    run: ([text], host) => (host.log('error', text as string), 0),
-  },
-  {
-    name: 'strFmt',
-    params: [{ name: '_string', type: STR }],
-    variadic: true,
-    returns: STR,
-    help: 'Puts values into a text: %1 is the first value, %2 the second. A real gets two decimal places.',
-    run: ([format, ...values]) => {
-      const text = (format as string).replace(/%(\d+)/g, (written, digits: string) => {
-        const n = Number(digits);
-        return n >= 1 && n <= values.length ? formatValue(values[n - 1]) : written;
-      });
-      checkLength(text.length);
-      return text;
-    },
-  },
-  {
-    name: 'int2Str',
-    params: [{ name: '_int', type: INT }],
-    returns: STR,
-    help: 'Turns an int into text.',
-    run: ([value]) => String(value),
-  },
-  {
-    name: 'int642Str',
-    params: [{ name: '_value', type: INT64 }],
-    returns: STR,
-    help: 'Turns an int64 into text.',
-    run: ([value]) => String(value),
-  },
-  {
-    name: 'strLen',
-    params: [{ name: '_text', type: STR }],
-    returns: INT,
-    help: 'Counts the characters of a text.',
-    run: ([text]) => (text as string).length,
-  },
-  {
-    name: 'strUpr',
-    params: [{ name: '_text', type: STR }],
-    returns: STR,
-    help: 'Changes all letters to upper case.',
-    run: ([text]) => (text as string).toUpperCase(),
-  },
-  {
-    name: 'strLwr',
-    params: [{ name: '_text', type: STR }],
-    returns: STR,
-    help: 'Changes all letters to lower case.',
-    run: ([text]) => (text as string).toLowerCase(),
-  },
-];
+/** The objects that exist without a declaration, and their classes. */
+export const SYSTEM_OBJECTS = new Map([['appl', 'Application'], ['infolog', 'Info'], ['classfactory', 'ClassFactory']]);
 
-const BY_NAME = new Map(BUILTINS.map((b, index) => [b.name.toLowerCase(), index]));
+const FUNCTIONS = new Map<string, number>();
+const MEMBERS = new Map<string, number>();
+BUILTINS.forEach((b, index) => {
+  const name = b.name.toLowerCase();
+  if (b.cls) MEMBERS.set(`${b.cls.toLowerCase()}.${name}`, index);
+  else FUNCTIONS.set(name, index);
+  if (b.global) MEMBERS.set(`global.${name}`, index);
+});
 
 export function builtinIndex(name: string): number | undefined {
-  return BY_NAME.get(name.toLowerCase());
+  return FUNCTIONS.get(name.toLowerCase());
+}
+
+/** A static method or a method of a class of the system. */
+export function memberIndex(cls: string, name: string): number | undefined {
+  return MEMBERS.get(`${cls}.${name.toLowerCase()}`);
 }
 
 export function builtinSignature(b: Builtin): string {
-  const params = b.params.map((p) => `${p.type ? p.type.k : 'anytype'} ${p.name}`);
+  const params = b.params.map((p) => `${p.onlyEnum ? 'enum' : p.type ? typeName(p.type) : 'anytype'} ${p.name}${p.optional ? ' = ...' : ''}`);
   if (b.variadic) params.push('...');
-  const returns = b.returns.k === 'unsupported' ? 'Exception' : b.returns.k;
+  const returns = typeof b.returns === 'function' ? 'enum' : b.name === 'min' || b.name === 'max' ? 'anytype' : typeName(b.returns);
   return `${returns} ${b.name}(${params.join(', ')})`;
 }

@@ -19,26 +19,46 @@ export type BinaryOp =
 
 export type Expr = ExprNode &
   (
+    /** Also the value of an enum, when the checker has set its type. */
     | { k: 'int'; value: number }
     | { k: 'int64'; value: bigint }
     | { k: 'real'; value: Dec }
     | { k: 'str'; value: string }
     | { k: 'bool'; value: boolean }
+    | { k: 'date'; value: number }
+    | { k: 'datetime'; value: number }
     | { k: 'null' }
-    | { k: 'name'; name: string; /** checker */ slot?: number }
+    | { k: 'this' }
+    | { k: 'name'; name: string; /** checker */ slot?: number; /** checker: a variable of the method around this function */ outer?: boolean; /** checker: a const */ constant?: boolean }
     | { k: 'unary'; op: '-' | '~' | '!'; x: Expr }
     | { k: 'binary'; op: BinaryOp; left: Expr; right: Expr }
     | { k: 'conditional'; test: Expr; yes: Expr; no: Expr }
     | { k: 'call'; name: string; nameEnd: number; args: Expr[] }
-    | { k: 'staticCall'; cls: string; name: string; nameStart: number; nameEnd: number; args: Expr[]; /** checker */ method?: MethodDecl }
-    | { k: 'staticMember'; cls: string; name: string }
-    | { k: 'member'; x: Expr; name: string }
-    | { k: 'methodCall'; x: Expr; name: string; args: Expr[] }
-    | { k: 'new'; cls: string; args: Expr[] }
+    | { k: 'staticCall'; cls: string; name: string; nameStart: number; nameEnd: number; args: Expr[] }
+    | { k: 'staticMember'; cls: string; name: string; nameStart: number }
+    | { k: 'member'; x: Expr; name: string; nameStart: number }
+    | { k: 'methodCall'; x: Expr; name: string; nameStart: number; nameEnd: number; args: Expr[] }
+    | { k: 'new'; cls: string; args: Expr[]; /** checker */ index?: number; /** checker */ creator?: MethodDecl }
     | { k: 'container'; items: Expr[] }
     | { k: 'index'; x: Expr; index: Expr }
-    /** Inserted by the checker: a value that changes its type. */
+    // The checker puts the following ones into the tree.
+    /** A value that changes its type. */
     | { k: 'convert'; x: Expr }
+    /** The value that lies on the stack already: the x in x += 1. */
+    | { k: 'held' }
+    | { k: 'field'; x: Expr; index: number }
+    | { k: 'static'; index: number; constant?: boolean }
+    | { k: 'system'; name: string }
+    /** A function or method of the system. For a method, the object is the first value. */
+    | { k: 'builtin'; index: number; args: Expr[] }
+    /** A static method, a constructor or a function inside of a method. */
+    | { k: 'invoke'; method: MethodDecl; args: Expr[]; /** How a local function finds the variables around it. */ link?: 'here' | 'outer' }
+    /** A method of an object. The class of the object decides which one runs. */
+    | { k: 'send'; x: Expr; name: string; args: Expr[] }
+    /** prmIsDefault */
+    | { k: 'isDefault'; slot: number }
+    /** Both values are anytypes. Their types are known only when the program runs. */
+    | { k: 'anyBinary'; op: BinaryOp; left: Expr; right: Expr }
   );
 
 export interface TypeRef extends Node {
@@ -51,6 +71,8 @@ export interface Variable extends Node {
   name: string;
   init?: Expr;
   isArray: boolean;
+  /** The size of an array. An array without one grows. */
+  size?: Expr;
   /** checker */
   slot?: number;
   /** checker */
@@ -63,17 +85,37 @@ export interface SwitchCase extends Node {
   body: Stmt[];
 }
 
+export interface CatchBlock extends Node {
+  /** Missing in a catch that takes every exception. */
+  what?: Expr;
+  body: Stmt;
+  /** checker: the value of the enum Exception */
+  exception?: number;
+}
+
+export type AssignOp = '=' | '+=' | '-=' | '*=' | '/=';
+
 export type Stmt = Node &
   (
     | { k: 'declare'; type: TypeRef; vars: Variable[]; isConst: boolean }
-    | { k: 'assign'; target: Expr; op: '=' | '+=' | '-=' | '*=' | '/='; value: Expr }
+    | { k: 'function'; method: MethodDecl }
+    | { k: 'assign'; target: Expr; op: AssignOp; value: Expr }
     | { k: 'step'; target: Expr; by: 1 | -1 }
+    /** [a, b] = c */
+    | { k: 'unpack'; targets: Expr[]; value: Expr; /** checker */ slot?: number }
     | { k: 'call'; call: Expr }
     | { k: 'if'; test: Expr; yes: Stmt; no?: Stmt }
     | { k: 'while'; test: Expr; body: Stmt }
     | { k: 'doWhile'; body: Stmt; test: Expr }
     | { k: 'for'; init?: Stmt; test?: Expr; update?: Stmt; body: Stmt }
     | { k: 'switch'; value: Expr; cases: SwitchCase[]; /** checker */ slot?: number }
+    | { k: 'try'; body: Stmt; catches: CatchBlock[]; last?: Stmt; /** checker: two slots for what waits until finally is done */ slot?: number }
+    /** Without a value it throws the caught exception again. */
+    | { k: 'throw'; value?: Expr }
+    | { k: 'retry' }
+    | { k: 'tts'; op: 'begin' | 'commit' | 'abort' }
+    | { k: 'company'; company: Expr; body: Stmt; /** checker */ slot?: number }
+    | { k: 'print'; args: Expr[] }
     | { k: 'break' }
     | { k: 'continue' }
     | { k: 'return'; value?: Expr }
@@ -84,6 +126,7 @@ export type Stmt = Node &
 export interface Parameter extends Node {
   type: TypeRef;
   name: string;
+  isArray: boolean;
   init?: Expr;
 }
 
@@ -105,14 +148,25 @@ export interface MethodInfo {
   index: number;
   returns: Type;
   params: Type[];
-  /** One entry per variable, parameters first. */
+  /** 1 when the first variable is the object the method belongs to. */
+  self: 0 | 1;
+  /** A function inside of a method. */
+  isLocal?: boolean;
+  /** One entry per variable: the object, the parameters, then the others. */
   slots: { name: string; type: Type }[];
+}
+
+export interface FieldDecl extends Node {
+  modifiers: string[];
+  type: TypeRef;
+  variable: Variable;
 }
 
 export interface ClassDecl extends Node {
   name: string;
   nameStart: number;
   nameEnd: number;
+  fields: FieldDecl[];
   methods: MethodDecl[];
 }
 
@@ -120,4 +174,5 @@ export interface FileAst {
   classes: ClassDecl[];
   /** Statements outside a class, as a method without parameters. */
   loose?: MethodDecl;
+  macros: string[];
 }

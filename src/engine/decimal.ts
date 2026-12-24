@@ -122,3 +122,33 @@ export function decToFixed(a: Dec, places: number, thousands = ''): string {
   const sign = a.m < 0n && digits !== 0n ? '-' : '';
   return sign + whole + (places > 0 ? '.' + text.slice(text.length - places) : '');
 }
+
+/** All decimal places the value has: 2.5 stays 2.5. */
+export function decToText(a: Dec): string {
+  return decToFixed(a, a.s);
+}
+
+/** The value of a calculation with floating point numbers. .NET keeps 15 digits of a double. */
+export function decFromNumber(value: number): Dec {
+  if (!Number.isFinite(value) || Math.abs(value) >= 7.9e28) throw new DecimalOverflow();
+  return stripZeros(decParse(value.toPrecision(15)));
+}
+
+export function decToNumber(a: Dec): number {
+  return Number(decToText(a));
+}
+
+/** Rounds to a number of decimal places, also a negative one. A half goes away from zero. */
+export function decRound(a: Dec, places: number): Dec {
+  if (places >= a.s) return a;
+  const drop = a.s - places;
+  if (drop > 60) return DEC_ZERO;
+  const unit = POWERS[drop];
+  const size = (abs(a.m) * 2n + unit) / (unit * 2n);
+  const m = a.m < 0n ? -size : size;
+  return places >= 0 ? { m, s: places } : fit(m * POWERS[-places], 1n, 0);
+}
+
+export function decIsWhole(a: Dec): boolean {
+  return a.m % POWERS[a.s] === 0n;
+}
