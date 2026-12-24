@@ -9,6 +9,7 @@ import {
   compareText, fromAny, RunError, toAny, truthOf, unsupported, type Con, type Context, type Cursor, type Rec, type Value,
 } from '../runtime.ts';
 import { DATAAREAID, fieldAt, RECID, RECVERSION, TABLEID, type TableCode } from '../tables.ts';
+import { currentMoment, validRows } from './periods.ts';
 import { classOfTable, clearRecord, declaredOf, isKind, isTemporary, newRecord, realTable, rowsOf, type Row } from './store.ts';
 
 /** A calculation over the rows of a search. Types are those of typeKey, without the length of a text. */
@@ -47,6 +48,8 @@ export interface QueryPlan {
   first?: number;
   /** Only records of the company the program works in, those of all companies, or those of the companies in a parameter. */
   companies: 'current' | 'all' | number;
+  /** For tables with validity periods: the parameters with the first and the last moment, or all rows. Without it, only the rows that are valid now count. */
+  validTime?: 'all' | [number, number];
   forUpdate: boolean;
   pessimistic: boolean;
 }
@@ -312,6 +315,12 @@ export function search(plan: QueryPlan, params: Value[], buffers: Rec[], context
   const all = buffers.map((buffer, i): Row[] => {
     let list = tables[i].view && !isTemporary(program, buffer) ? viewRows(tables[i], context) : [...rowsOf(context, buffer).values()];
     if (tables[i].kinds) list = list.filter((row) => isKind(tables[i], row));
+    const { periods } = tables[i];
+    if (periods && plan.validTime !== 'all') {
+      const now = currentMoment(periods, context);
+      const [first, last] = plan.validTime?.map((at) => params[at] as number) ?? [now, now];
+      list = validRows(list, periods, first, last);
+    }
     if (!tables[i].company || companies === 'all') return list;
     return list.filter((row) => (wanted ? wanted.has(row[DATAAREAID] as string) : row[DATAAREAID] === state.company));
   });
@@ -406,7 +415,7 @@ const TOTAL_RECID = 1010n;
 export function viewRows({ id, view, company }: TableCode, context: Context): Row[] {
   const { program } = context;
   const { sources, fields } = view!;
-  const plan: QueryPlan = { sources: sources.map(({ where }) => ({ join: 'inner', where })), aggregates: [], group: [], order: [], companies: 'all', forUpdate: false, pessimistic: false };
+  const plan: QueryPlan = { sources: sources.map(({ where }) => ({ join: 'inner', where })), aggregates: [], group: [], order: [], companies: 'all', validTime: 'all', forUpdate: false, pessimistic: false };
   const found = search(plan, [], sources.map(({ cls }) => newRecord(program, cls)), context);
   const own = (recId: Value, area: Value, values: Value[]): Row => [recId, id, area, 1, 0, '', 0, '', ...values];
   const areaOf = ([first]: Tuple): Value => (company ? first![DATAAREAID] : '');

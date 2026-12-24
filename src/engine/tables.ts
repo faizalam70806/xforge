@@ -38,6 +38,17 @@ export interface IndexDesign {
   unique: boolean;
 }
 
+/** Each row counts only for a time: from its field ValidFrom to its field ValidTo. */
+export interface PeriodDesign {
+  type: 'Date' | 'UtcDateTime';
+  /** The unique index with ValidFrom, ValidTo and the fields that say what the rows are about. */
+  index: string;
+  /** Can there be a time without a row? */
+  gaps: boolean;
+}
+export const VALID_FROM = 'ValidFrom';
+export const VALID_TO = 'ValidTo';
+
 /** The part of a table file that is not code. */
 export interface TableDesign {
   label: string;
@@ -53,6 +64,7 @@ export interface TableDesign {
   abstract?: boolean;
   /** The field that keeps to which table a row belongs. A table that others extend needs it. */
   relation?: string;
+  periods?: PeriodDesign;
   fields: FieldDesign[];
   indexes: IndexDesign[];
   view?: ViewDesign;
@@ -98,6 +110,17 @@ export interface TableCode {
   relation?: number;
   isAbstract: boolean;
   view?: ViewCode;
+  periods?: PeriodCode;
+}
+
+export interface PeriodCode {
+  /** The places of ValidFrom and ValidTo. */
+  from: number;
+  to: number;
+  /** The other fields of the key: what the rows are about. */
+  key: number[];
+  isDay: boolean;
+  gaps: boolean;
 }
 
 /** How a view gets its rows. */
@@ -171,7 +194,7 @@ export function withCode(text: string, code: string): string {
 /** One field or index per line. The messages about them and the comparison of versions need that. */
 export function writeTableFile(code: string, d: TableDesign): string {
   const { fields, indexes, view, ...rest } = d;
-  const more = { ...(rest.extends ? { extends: rest.extends } : {}), ...(rest.abstract ? { abstract: true } : {}), ...(rest.relation ? { relation: rest.relation } : {}) };
+  const more = { ...(rest.extends ? { extends: rest.extends } : {}), ...(rest.abstract ? { abstract: true } : {}), ...(rest.relation ? { relation: rest.relation } : {}), ...(rest.periods ? { periods: rest.periods } : {}) };
   const head = JSON.stringify({ label: rest.label, type: rest.type, company: rest.company, created: rest.created, modified: rest.modified, ...more }).slice(0, -1);
   const lines = (list: object[]): string => (list.length ? `${list.map((x) => JSON.stringify(x)).join(',\n')}\n` : '');
   // A label with */ would end the comment.
@@ -211,6 +234,7 @@ export function readDesign(design: string): TableDesign | undefined {
       ...(data.extends ? { extends: String(data.extends) } : {}),
       ...(data.abstract === true ? { abstract: true } : {}),
       ...(data.relation ? { relation: String(data.relation) } : {}),
+      ...(data.periods ? { periods: { type: data.periods.type === 'UtcDateTime' ? 'UtcDateTime' : 'Date', index: String(data.periods.index ?? ''), gaps: data.periods.gaps !== false } } : {}),
       fields: data.fields.map((f) => ({ name: String(f.name ?? ''), type: String(f.type ?? ''), label: String(f.label ?? ''), mandatory: f.mandatory === true })),
       indexes: data.indexes.map((i) => ({ name: String(i.name ?? ''), fields: (Array.isArray(i.fields) ? i.fields : []).map(String), unique: i.unique === true })),
     };

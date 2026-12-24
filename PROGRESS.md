@@ -15,7 +15,7 @@ Read this first in a new session. "Continue" means: go on with the first open st
 
 9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
    - Done: the debugger, exercises that check themselves, share links, F&O files in and out, offline use, a better editor for phones.
-   - More of X++: label files, text files, tables that extend a table and views are done. Next: tables with validity periods.
+   - More of X++: label files, text files, tables that extend a table, views and tables with validity periods are done. Next: simple forms.
    - After that: simple forms.
    - Not started, needs a decision: accounts and cloud storage. They need a server.
 
@@ -47,6 +47,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - Table inheritance: the design of a table has `extends`, `abstract` and `relation` (the field that F&O calls InstanceRelationType). `inherit` in `hierarchy.ts` puts the base table into the class chain, so fields, methods and casts work as for classes. All rows of an inheritance are together under the name of the first table (`TableCode.root`), and `kinds` tells which of them a table sees. Each table is stored for itself.
 - A select into a variable of the base table changes the class of the record to that of its row (`Buffer.declared` keeps the one of the variable). Rules and tests come from Microsoft's pages about AX 2012 and from eight snippets of the real compiler. The practice table DirPartyTable can be a base table, so a DirPerson of one's own works.
 - Views: a view is a table file whose design has `sources` and `ranges` instead of indexes (`src/engine/views.ts`, `ui/view-form.ts`). `linkViews` finds the fields behind it and their types, `viewRows` in `data/query.ts` reads the rows new for each search. Rules from Microsoft's page "View Basics": inner joins only, totals for each field, read-only. Without a company in the first table, the view has none.
+- Tables with validity periods: `periods` in the settings line of the design (type, index with the key, gaps), checked in `src/engine/periods.ts`. `data/periods.ts` finds the valid rows for a search and keeps the periods apart in an update. The rules come from Microsoft's pages "Effects of Valid Time State Tables on Read and Write Operations" and "Date effectivity". What they leave open stops the program: an insert that overlaps, a change that covers a whole other period, a new period for a row that is not valid now or that starts today.
+- Unverified for validity periods: after an update with CreateNewTimePeriod the variable holds the new row, the new row has the new RecId, and the old one ends a day (or a second) before now. SQL scripts see and change all rows without these rules, as a database does.
 - Unverified for views: with totals, the fields without one make the groups, no rows give no group, and RecId is 1010 for each row. Not there: views from a query object, computed columns, outer joins, T-SQL on a view of X++, and views in F&O files.
 - Not with inheritance: temporary tables, T-SQL, handlers for events of tables, `insert` of a record that was read through the base table. Unverified: a derived table takes over company, created and modified from the first table.
 

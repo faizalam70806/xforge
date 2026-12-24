@@ -1,9 +1,12 @@
 // insert_recordset, update_recordset and delete_from: statements that change many records at once.
 
-import { RunError, type Context, type Rec, type Value } from '../runtime.ts';
+import { SYSTEM_ENUM } from '../enums.ts';
+import { RunError, unsupported, type Context, type Rec, type Value } from '../runtime.ts';
 import { RECID, TABLEID } from '../tables.ts';
 import { evaluator, search, type QueryPlan, type Term } from './query.ts';
 import { classOfTable, declaredOf, deleteRows, insertRecords, newRecord, updateRows, type Row } from './store.ts';
+
+const { Correction } = SYSTEM_ENUM.ValidTimeStateUpdate;
 
 export interface ChangePlan {
   kind: 'insert' | 'update' | 'delete';
@@ -22,6 +25,7 @@ export function changeRecords(change: ChangePlan, plan: QueryPlan, params: Value
   const [target] = buffers;
   const { kind, fields } = change;
   const cls = declaredOf(target);
+  if (kind === 'update' && (target.b.periodMode ?? Correction) !== Correction) unsupported('update_recordset with another validTimeStateUpdateMode than Correction');
   const sources = kind === 'insert' ? buffers.slice(1) : buffers;
   const values = evaluator(change.values, params, sources, context);
   let found = search(plan, params, sources, context);

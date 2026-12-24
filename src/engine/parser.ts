@@ -957,7 +957,13 @@ class Parser {
       else if (word === 'crosscompany') {
         this.next();
         query.companies = this.accept(':') ? this.unary() : true;
-      } else if (word === 'validtimestate') this.unsupported('validTimeState');
+      } else if (word === 'validtimestate') {
+        this.next();
+        this.expect('(', 'after validTimeState');
+        query.validTime = [this.expression()];
+        if (this.accept(',')) query.validTime.push(this.expression());
+        this.expect(')', 'after the dates of validTimeState');
+      }
       else break;
     }
     query.sources.push(this.source('inner'));

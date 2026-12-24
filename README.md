@@ -26,7 +26,7 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 - **Share a program as a link.** The code is packed into the address itself, behind the `#`, which a browser does not send to any server. Whoever opens it gets the files as a new project. Nothing starts by itself.
 - **Works without internet.** After the first visit, the page is on your computer and opens offline. Chrome and Edge can install it like an app, with the button under the files. On an iPhone or iPad, use Share and then Add to Home Screen.
 - **26 exercises that check themselves**, from the first `info` to joins and transactions. Run calls your code with more values, says in plain words what is still wrong, and there are hints and a solution.
-- **30 examples** from easy to hard.
+- **31 examples** from easy to hard.
 
 ## What it cannot do
 
@@ -44,8 +44,8 @@ I have no F&O environment. The most important source is therefore a file with 81
 
 | Snippets | |
 | --- | --: |
-| Same result as the real compiler | 741 |
-| Left out, each with a [written reason](COMPATIBILITY.md#snippets-that-are-left-out-and-why) | 76 |
+| Same result as the real compiler | 743 |
+| Left out, each with a [written reason](COMPATIBILITY.md#snippets-that-are-left-out-and-why) | 74 |
 | Different result | 0 |
 
 Whatever these snippets do not cover follows [Microsoft's reference](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference). Points that no source answers are listed as [unverified](PROGRESS.md#unverified).

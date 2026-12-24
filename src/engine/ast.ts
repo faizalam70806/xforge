@@ -208,6 +208,8 @@ export interface Query extends Node {
   noFetch: boolean;
   /** true, or the container with the names of the companies. */
   companies?: true | Expr;
+  /** validTimeState: one moment, or the first and the last one. */
+  validTime?: Expr[];
   /** checker */
   plan?: QueryPlan;
   buffers?: Expr[];

@@ -1,6 +1,6 @@
 // The editor of a table file. Its fields and indexes are in a grid, its methods in the code editor.
 
-import { readDesign, relationOf, splitTableFile, TABLE_KINDS, writeTableFile, type FieldDesign, type IndexDesign, type TableDesign } from '../engine/tables.ts';
+import { readDesign, relationOf, splitTableFile, TABLE_KINDS, VALID_FROM, VALID_TO, writeTableFile, type FieldDesign, type IndexDesign, type PeriodDesign, type TableDesign } from '../engine/tables.ts';
 import type { Diagnostic, Fix } from '../engine/source.ts';
 import { h } from './dom.ts';
 import type { CodeEditor, EditorEvents, ShowOptions } from './editor.ts';
@@ -11,6 +11,10 @@ const KIND_TEXT: Record<TableDesign['type'], string> = {
   Regular: 'Regular: the rows stay',
   InMemory: 'InMemory: each variable has its own rows',
   TempDB: 'TempDB: temporary, but it can be joined',
+};
+const PERIOD_TEXT: Record<PeriodDesign['type'], string> = {
+  Date: `Days: from ${VALID_FROM} to ${VALID_TO}`,
+  UtcDateTime: `Days with a time: from ${VALID_FROM} to ${VALID_TO}`,
 };
 const EMPTY: TableDesign = { label: '', type: 'Regular', company: true, created: false, modified: false, fields: [], indexes: [] };
 
@@ -45,13 +49,21 @@ export class TableEditor implements CodeEditor {
   private readonly kind = h('select', { onchange: () => this.set({ type: this.kind.value as TableDesign['type'] }) }, ...TABLE_KINDS.map((k) => h('option', { value: k }, KIND_TEXT[k])));
   private readonly base = h('select', { onchange: () => this.extend(this.base.value) });
   private readonly above = h('p', { class: 'form-note' });
+  private readonly periods = h(
+    'select', { onchange: () => this.setPeriods((this.periods.value || undefined) as PeriodDesign['type'] | undefined) },
+    h('option', { value: '' }, 'None: a row always counts'), ...Object.entries(PERIOD_TEXT).map(([value, text]) => h('option', { value }, text)),
+  );
+  private readonly periodKey = h('select', { onchange: () => this.set({ periods: { ...this.design.periods!, index: this.periodKey.value } }) });
+  private readonly periodKeyLine = h('label', {}, 'Index with the key of the periods', this.periodKey);
   private readonly checks = {
     abstract: h('input', { type: 'checkbox', onchange: () => this.set({ abstract: this.checks.abstract.checked || undefined }) }),
     company: h('input', { type: 'checkbox', onchange: () => this.set({ company: this.checks.company.checked }) }),
     created: h('input', { type: 'checkbox', onchange: () => this.set({ created: this.checks.created.checked }) }),
     modified: h('input', { type: 'checkbox', onchange: () => this.set({ modified: this.checks.modified.checked }) }),
+    gaps: h('input', { type: 'checkbox', onchange: () => this.set({ periods: { ...this.design.periods!, gaps: this.checks.gaps.checked } }) }),
   };
   private readonly abstractLine = h('label', { class: 'form-check' }, this.checks.abstract, 'Abstract: only the tables that extend it have rows');
+  private readonly gapsLine = h('label', { class: 'form-check' }, this.checks.gaps, 'There can be a gap between two periods');
   private readonly host: TableHost;
   private readonly fields: Grid<FieldDesign>;
   private readonly indexes: Grid<IndexDesign>;
@@ -91,7 +103,10 @@ export class TableEditor implements CodeEditor {
         { label: 'Unique', className: 'grid-check', check: true, get: (x) => x.unique, set: (x, v) => (x.unique = v === true) },
       ],
       create: (all) => ({ name: `Idx${all.length + 1}`, fields: [], unique: false }),
-      changed: () => this.store(),
+      changed: () => {
+        this.store();
+        this.showPeriods();
+      },
     });
     this.form = h(
       'div',
@@ -102,6 +117,8 @@ export class TableEditor implements CodeEditor {
         h('label', {}, 'Label', this.label),
         h('label', {}, 'Rows', this.kind),
         h('label', {}, 'Extends', this.base),
+        h('label', {}, 'Validity periods', this.periods),
+        this.periodKeyLine,
         h(
           'div',
           { class: 'form-checks' },
@@ -109,6 +126,7 @@ export class TableEditor implements CodeEditor {
           h('label', { class: 'form-check' }, this.checks.created, 'Keep who created a row, and when'),
           h('label', { class: 'form-check' }, this.checks.modified, 'Keep who changed a row, and when'),
           this.abstractLine,
+          this.gapsLine,
         ),
       ),
       h('h2', {}, 'Fields'),
@@ -150,6 +168,7 @@ export class TableEditor implements CodeEditor {
     this.label.value = this.design.label;
     this.label.readOnly = readOnly;
     this.showBase();
+    this.showPeriods();
     this.fields.load(this.design.fields, readOnly);
     this.indexes.load(this.design.indexes, readOnly);
   }
@@ -184,6 +203,45 @@ export class TableEditor implements CodeEditor {
     this.abstractLine.hidden = !design.abstract && !relationOf(design) && !all.some((t) => t.design.extends?.toLowerCase() === own.toLowerCase());
     this.above.hidden = !bases.length;
     this.above.replaceChildren(...bases.toReversed().flatMap((t, i) => [`${i ? '. ' : ''}From `, h('b', {}, t.name), `: ${t.design.fields.map((f) => f.name).join(', ')}`]));
+  }
+
+  private showPeriods(): void {
+    const { design: { periods, indexes }, readOnly } = this;
+    this.periods.value = periods?.type ?? '';
+    this.periods.disabled = readOnly || (!periods && Boolean(this.design.extends));
+    this.periodKeyLine.hidden = this.gapsLine.hidden = !periods;
+    if (!periods) return;
+    const names = indexes.map((x) => x.name).filter(Boolean);
+    const own = names.find((n) => n.toLowerCase() === periods.index.toLowerCase());
+    this.periodKey.replaceChildren(...[...(own ? [] : [periods.index]), ...names].map((n) => h('option', { value: n }, n || 'None')));
+    this.periodKey.value = own ?? periods.index;
+    this.periodKey.disabled = this.checks.gaps.disabled = readOnly;
+    this.checks.gaps.checked = periods.gaps;
+  }
+
+  /** F&O adds the two fields itself. Their index is made here too, with the first field as the thing that the rows are about. */
+  private setPeriods(type: PeriodDesign['type'] | undefined): void {
+    const { design } = this;
+    const names = [VALID_FROM, VALID_TO];
+    const isOne = (name: string): boolean => names.some((n) => n.toLowerCase() === name.toLowerCase());
+    if (!type) design.periods = undefined;
+    else {
+      for (const name of names) {
+        const field = design.fields.find((f) => f.name.toLowerCase() === name.toLowerCase());
+        const wanted = type === 'Date' ? 'date' : 'utcdatetime';
+        if (field) field.type = wanted;
+        else design.fields.push({ name, type: wanted, label: '', mandatory: true });
+      }
+      let index = design.indexes.find((x) => x.unique && names.every((n) => x.fields.some((f) => f.toLowerCase() === n.toLowerCase())));
+      if (!index) {
+        const about = design.fields.find((f) => f.name && !isOne(f.name));
+        index = { name: ['PeriodIdx', 'PeriodIdx2'].find((n) => !design.indexes.some((x) => x.name.toLowerCase() === n.toLowerCase())) ?? 'ValidIdx', fields: [...(about ? [about.name] : []), ...names], unique: true };
+        design.indexes.push(index);
+      }
+      design.periods = { type, index: index.name, gaps: design.periods?.gaps ?? true };
+    }
+    this.store();
+    this.load(this.text);
   }
 
   private name(): string {

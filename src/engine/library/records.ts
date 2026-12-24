@@ -13,6 +13,7 @@ import { ANYTYPE, BOOLEAN, CONTAINER, EXTENDED, INT, INT64, STR, type Type } fro
 import { params, type Builtin, type BuiltinParameter } from './builtin.ts';
 import { create, method, VOID } from './objects.ts';
 
+const UPDATE_MODE: Type = { k: 'enum', name: 'ValidTimeStateUpdate' };
 const COMMON: Type = { k: 'record', name: 'Common', cls: -1 };
 
 function record(name: string, list: BuiltinParameter[], returns: Builtin['returns'], help: string, run: (rec: Rec, args: Value[], context: Context) => Value): Builtin {
@@ -79,6 +80,11 @@ const RECORDS: Builtin[] = [
   record('selectLocked', params(['_locked?', BOOLEAN]), BOOLEAN, 'Says whether a select reads locked records. In the playground nobody else locks one.', (_, [on]) => (on ?? true)),
   record('concurrencyModel', [{ name: '_model', type: { k: 'enum', name: 'ConcurrencyModel' }, optional: true }], { k: 'enum', name: 'ConcurrencyModel' }, 'Says how a select for update locks. In the playground nobody else works with the tables.', (_, [model]) =>
     (model ?? SYSTEM_ENUM.ConcurrencyModel.Auto)),
+  record('validTimeStateUpdateMode', [{ name: '_mode', type: UPDATE_MODE, optional: true }], UPDATE_MODE, 'Says what update does in a table with validity periods: correct the record, or close it and add a new one that starts now.', (rec, [mode], { program }) => {
+    if (!realTable(program, rec).periods) unsupported('validTimeStateUpdateMode for a table without validity periods');
+    if (mode !== undefined) rec.b.periodMode = mode as number;
+    return rec.b.periodMode ?? SYSTEM_ENUM.ValidTimeStateUpdate.Correction;
+  }),
   record('getFieldValue', params(['_fieldName', STR]), ANYTYPE, 'Gives the value of the field with this name.', (rec, [name], { program }) => {
     const { at, type } = named(rec, name, program);
     return toAny(rec.f[at], type);

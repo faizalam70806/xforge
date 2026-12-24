@@ -90,6 +90,7 @@ export const SYSTEM_ENUMS: EnumInfo[] = [
   ]),
   names('SysOperationExecutionMode', ['Synchronous', 'Asynchronous', 'ReliableAsynchronous', 'ScheduledBatch']),
   names('SysOperationStartResult', ['Started', 'Canceled', 'ValidationFailed', 'AlreadyScheduled', 'NothingToDo']),
+  names('ValidTimeStateUpdate', ['Correction', 'CreateNewTimePeriod', 'EffectiveBased']),
   names('ConcurrencyModel', ['Auto', 'Optimistic', 'Pessimistic', 'RepeatableRead']),
   // The list is in the reference, on the page of intvMax.
   names('IntvScale', ['None', 'YearMonthDay', 'YearMonth', 'Year', 'MonthDay', 'Month', 'Day', 'YearQuarter', 'Quarter', 'YearWeek', 'Week', 'WeekDay']),

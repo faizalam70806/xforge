@@ -247,3 +247,9 @@ i C0003 Greenfield Garden Supplies: 2,113.50 in 5 lines
 i C0008 Riverside School: 1,820.00 in 1 lines
 i C0001 Harbour Bikes: 1,431.00 in 4 lines
 i 50.00 more for C0007
+
+## Prices with validity periods
+i Today: 4.50
+i A week ago: 4.00
+i 4.00 for 100 days
+i 4.50 without an end

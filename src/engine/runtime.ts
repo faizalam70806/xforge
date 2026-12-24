@@ -67,6 +67,8 @@ export interface Buffer {
   count?: number;
   /** skipDataMethods(true) */
   skipMethods?: boolean;
+  /** validTimeStateUpdateMode: what an update does with the periods. */
+  periodMode?: number;
 }
 
 /** A record of a table. cls is always a number, and f has the fields of the system first. */

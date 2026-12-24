@@ -5,7 +5,7 @@ import { readEnumFile, writeEnumFile } from '../engine/enums.ts';
 import { tokenize, type Token } from '../engine/lexer.ts';
 import { readLabels, writeLabels } from '../engine/labels.ts';
 import { DiagnosticBag } from '../engine/source.ts';
-import { readDesign, splitTableFile, TABLE_KINDS, RELATION, relationOf, writeTableFile, type FieldDesign, type TableDesign } from '../engine/tables.ts';
+import { readDesign, splitTableFile, TABLE_KINDS, RELATION, relationOf, VALID_FROM, VALID_TO, writeTableFile, type FieldDesign, type IndexDesign, type TableDesign } from '../engine/tables.ts';
 import { EXTENDED_TYPES, isExtended } from '../engine/types.ts';
 import { isClassName, NameProblem, type FileKind, type Item, type Workspace } from './workspace.ts';
 import { cdata, child, childrenOf, encode, readXml, valueOf, type Element } from './xml.ts';
@@ -149,7 +149,13 @@ function readTable(xml: Element, edts: Map<string, Element>, lost: Set<string>, 
   if (child(xml, 'DeleteActions')?.children.length) lost.add('the delete actions of tables');
   if (childrenOf(xml, 'FieldGroups', 'AxTableFieldGroup').some((g) => child(g, 'Fields')?.children.length)) lost.add('the field groups of tables');
   const [base, relation] = [valueOf(xml, 'Extends'), valueOf(xml, 'InstanceRelationType')];
-  if (valueOf(xml, 'ValidTimeStateFieldType')) lost.add('the validity periods of tables');
+  const periods = /^(date|utcdatetime)$/i.exec(valueOf(xml, 'ValidTimeStateFieldType') ?? '')?.[0].toLowerCase();
+  const key = childrenOf(xml, 'Indexes', 'AxTableIndex').find((x) => isYes(x, 'ValidTimeStateKey'));
+  const mode = valueOf(key, 'ValidTimeStateMode')?.toLowerCase();
+  if (periods && !mode) lost.add('whether the validity periods of a table can have gaps, because the file does not say it');
+  const fields = childrenOf(xml, 'Fields', 'AxTableField').map((f): FieldDesign => ({ name: valueOf(f, 'Name') ?? '', type: fieldType(f, edts, unknown), label: valueOf(f, 'Label') ?? '', mandatory: isYes(f, 'Mandatory') }));
+  // F&O adds these two fields itself.
+  if (periods) for (const name of [VALID_FROM, VALID_TO]) if (!fields.some((f) => f.name.toLowerCase() === name.toLowerCase())) fields.push({ name, type: periods, label: '', mandatory: true });
   return writeTableFile(readCode(xml, `public class ${valueOf(xml, 'Name')} extends common\n{\n}`), {
     label: valueOf(xml, 'Label') ?? '',
     type: TABLE_KINDS.find((k) => k.toLowerCase() === valueOf(xml, 'TableType')?.toLowerCase()) ?? 'Regular',
@@ -159,7 +165,8 @@ function readTable(xml: Element, edts: Map<string, Element>, lost: Set<string>, 
     ...(base ? { extends: base } : {}),
     ...(isYes(xml, 'Abstract') ? { abstract: true } : {}),
     ...(relation && relation !== RELATION ? { relation } : {}),
-    fields: childrenOf(xml, 'Fields', 'AxTableField').map((f): FieldDesign => ({ name: valueOf(f, 'Name') ?? '', type: fieldType(f, edts, unknown), label: valueOf(f, 'Label') ?? '', mandatory: isYes(f, 'Mandatory') })),
+    ...(periods ? { periods: { type: periods === 'date' ? 'Date' : 'UtcDateTime', index: valueOf(key, 'Name') ?? '', gaps: mode !== 'nogap' } } : {}),
+    fields,
     indexes: childrenOf(xml, 'Indexes', 'AxTableIndex').map((x) => ({
       name: valueOf(x, 'Name') ?? '', unique: valueOf(x, 'AllowDuplicates')?.toLowerCase() === 'no', fields: childrenOf(x, 'Fields', 'AxTableIndexField').map((f) => valueOf(f, 'DataField') ?? ''),
     })),
@@ -367,12 +374,13 @@ function tableXml(d: TableDesign): string {
   const yes = (tag: string, isOn: boolean): string => (isOn ? `\t<${tag}>Yes</${tag}>\n` : '');
   const list = (tag: string, items: string[]): string => (items.length ? `\t<${tag}>\n${items.join('')}\t</${tag}>\n` : `\t<${tag} />\n`);
   const groups = ['AutoReport', 'AutoLookup', 'AutoIdentification', 'AutoSummary', 'AutoBrowse'].map((g) => `\t\t<AxTableFieldGroup>\n\t\t\t<Name>${g}</Name>\n\t\t\t<Fields />\n\t\t</AxTableFieldGroup>\n`);
-  const indexes = d.indexes.map((x) => `\t\t<AxTableIndex>\n\t\t\t<Name>${encode(x.name)}</Name>\n${x.unique ? '\t\t\t<AllowDuplicates>No</AllowDuplicates>\n' : ''}\t\t\t<Fields>\n${x.fields.map((f) => `\t\t\t\t<AxTableIndexField>\n\t\t\t\t\t<DataField>${encode(f)}</DataField>\n\t\t\t\t</AxTableIndexField>\n`).join('')}\t\t\t</Fields>\n\t\t</AxTableIndex>\n`);
+  const isKey = (x: IndexDesign): boolean => d.periods?.index.toLowerCase() === x.name.toLowerCase();
+  const indexes = d.indexes.map((x) => `\t\t<AxTableIndex>\n\t\t\t<Name>${encode(x.name)}</Name>\n${x.unique ? '\t\t\t<AllowDuplicates>No</AllowDuplicates>\n' : ''}${isKey(x) ? `\t\t\t<AlternateKey>Yes</AlternateKey>\n\t\t\t<ValidTimeStateKey>Yes</ValidTimeStateKey>\n\t\t\t<ValidTimeStateMode>${d.periods!.gaps ? 'Gap' : 'NoGap'}</ValidTimeStateMode>\n` : ''}\t\t\t<Fields>\n${x.fields.map((f) => `\t\t\t\t<AxTableIndexField>\n\t\t\t\t\t<DataField>${encode(f)}</DataField>\n\t\t\t\t</AxTableIndexField>\n`).join('')}\t\t\t</Fields>\n\t\t</AxTableIndex>\n`);
   const relation = d.extends ? undefined : relationOf(d);
   return [
     optional('Label', d.label), yes('Abstract', d.abstract === true), yes('CreatedBy', d.created), yes('CreatedDateTime', d.created),
     optional('Extends', d.extends ?? ''), optional('InstanceRelationType', relation?.name ?? ''), yes('ModifiedBy', d.modified), yes('ModifiedDateTime', d.modified),
-    d.company ? '' : '\t<SaveDataPerCompany>No</SaveDataPerCompany>\n', yes('SupportInheritance', relation !== undefined || d.extends !== undefined), d.type === 'Regular' ? '' : `\t<TableType>${d.type}</TableType>\n`,
+    d.company ? '' : '\t<SaveDataPerCompany>No</SaveDataPerCompany>\n', yes('SupportInheritance', relation !== undefined || d.extends !== undefined), d.type === 'Regular' ? '' : `\t<TableType>${d.type}</TableType>\n`, optional('ValidTimeStateFieldType', d.periods?.type ?? ''),
     '\t<DeleteActions />\n', list('FieldGroups', groups), list('Fields', d.fields.map(fieldXml)), '\t<FullTextIndexes />\n', list('Indexes', indexes), '\t<Mappings />\n\t<Relations />\n\t<StateMachines />\n',
   ].join('');
 }

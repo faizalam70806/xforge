@@ -16,7 +16,7 @@ A function counts as checked when at least one snippet that uses it gives the ri
 | Snippets | All | Same result | Left out, see below | Wrong result |
 | --- | --: | --: | --: | --: |
 | Without Dynamics 365 | 381 | 366 | 15 | 0 |
-| With tables or classes of Dynamics 365 | 436 | 375 | 61 | 0 |
+| With tables or classes of Dynamics 365 | 436 | 377 | 59 | 0 |
 
 54 of the snippets with the same result are code that the real compiler refuses. The playground refuses it too.
 
@@ -29,10 +29,10 @@ The number says how many snippets with the same result use this part of the lang
 | Whole numbers that wrap at 32 and 64 bits, `div` and `mod` | 51 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
 | `real` with 28 digits | 31 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
 | `str`, also with a length | 178 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
-| `date`, `timeOfDay` and `utcdatetime` | 27 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
+| `date`, `timeOfDay` and `utcdatetime` | 29 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
 | `boolean`, `guid` and `anytype` | 30 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
 | `var` and constants | 24 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-variables-data-types) |
-| Enums | 243 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
+| Enums | 244 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-primitive) |
 | Arrays | 33 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-collection) |
 | Containers | 24 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data-collection) |
 | `&&` and `||` with the same precedence, left to right | 7 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-operators) |
@@ -51,11 +51,12 @@ The number says how many snippets with the same result use this part of the lang
 | Delegates and `eventhandler` | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-events) |
 | Extension methods | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/extensibility/class-extensions) |
 | Chain of Command with `next` | docs only | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/extensibility/method-wrapping-coc) |
-| `select` and `while select` | 145 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select) |
+| `select` and `while select` | 147 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select) |
 | `join`, `outer join`, `exists join` and `notexists join` | 25 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
-| `order by`, `group by`, `sum`, `avg`, `count`, `minof` and `maxof` | 72 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
+| `order by`, `group by`, `sum`, `avg`, `count`, `minof` and `maxof` | 74 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-select-statement) |
 | Tables that extend a table | 8 cases | [page](https://learn.microsoft.com/en-us/previous-versions/dynamicsax-2012/developer/selecting-data-from-a-table-inheritance-hierarchy) |
 | Views | 1 case | [page](https://learn.microsoft.com/en-us/previous-versions/dynamicsax-2012/developer/view-basics) |
+| Tables with validity periods and `validTimeState` | 2 cases | [page](https://learn.microsoft.com/en-us/previous-versions/dynamicsax-2012/developer/effects-of-valid-time-state-tables-on-read-and-write-operations) |
 | `insert`, `update` and `delete` | 64 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-insert) |
 | `insert_recordset`, `update_recordset` and `delete_from` | 16 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-update) |
 | `ttsbegin`, `ttscommit` and `ttsabort` | 86 cases | [page](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-data/xpp-transaction) |
@@ -79,7 +80,7 @@ Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyT
 | AsciiIo | none | `new`, `write`, `writeExp`, `read`, `status`, `inFieldDelimiter`, `inRecordDelimiter`, `outFieldDelimiter`, `outRecordDelimiter`, `finalize` |
 | Box | none | `yesNo`, `okCancel`, `yesNoCancel`, `info`, `warning`, `stop` |
 | ClassFactory | none | `globalCache` |
-| Common | `insert`, `doInsert`, `update`, `doUpdate`, `delete`, `doDelete`, `clear`, `data`, `orig`, `RowCount`, `selectForUpdate`, `validateWrite`, `initValue`, `isTmp`, `isTempDb`, `setTmp`, `setTmpData`, `linkPhysicalTableInstance`, `skipDataMethods`, `skipEvents`, `skipDatabaseLog` | `write`, `validateField`, `validateDelete`, `modifiedField`, `skipDeleteActions`, `skipAosValidation` |
+| Common | `insert`, `doInsert`, `update`, `doUpdate`, `delete`, `doDelete`, `clear`, `data`, `orig`, `RowCount`, `selectForUpdate`, `validateWrite`, `initValue`, `isTmp`, `isTempDb`, `setTmp`, `setTmpData`, `linkPhysicalTableInstance`, `skipDataMethods`, `skipEvents`, `skipDatabaseLog` | `write`, `validTimeStateUpdateMode`, `validateField`, `validateDelete`, `modifiedField`, `skipDeleteActions`, `skipAosValidation` |
 | DateTimeUtil | `newDateTime`, `getToday`, `utcNow`, `getUserPreferredTimeZone`, `toStr`, `year`, `day`, `hour`, `parse`, `addDays`, `getDifference` | `month`, `minute`, `second`, `date`, `time`, `addHours`, `addMinutes`, `addSeconds` |
 | Debug | `assert` | none |
 | Dialog | none | `new`, `caption`, `addField`, `addText`, `run`, `closedOk` |
@@ -96,7 +97,7 @@ Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyT
 | Map | `new`, `insert`, `lookup`, `exists`, `elements`, `toString`, `definitionString`, `pack`, `create`, `getEnumerator` | `add`, `remove`, `empty`, `keyType`, `valueType`, `keySet`, `valueSet` |
 | MapEnumerator | `moveNext`, `currentKey`, `currentValue` | `new`, `reset` |
 | MapIterator | `new`, `more`, `begin`, `key`, `value` | `next`, `end`, `delete`, `domainValue`, `rangeValue`, `find`, `valuePair` |
-| Query | `new`, `addDataSource` | `dataSourceCount`, `dataSourceNo`, `dataSourceTable`, `allowCrossCompany` |
+| Query | `new`, `addDataSource` | `dataSourceCount`, `dataSourceNo`, `dataSourceTable`, `allowCrossCompany`, `validTimeStateAsOfDate`, `validTimeStateDateRange`, `validTimeStateAsOfDateTime`, `validTimeStateDateTimeRange` |
 | QueryBuildDataSource | `addRange` | `addDataSource`, `table`, `name`, `findRange`, `rangeCount`, `range`, `clearRanges`, `addSortField`, `addLink`, `joinMode`, `fetchMode`, `update` |
 | QueryBuildRange | `value` | `field` |
 | QueryRun | `new`, `next`, `get` | `getNo`, `query` |
@@ -139,7 +140,6 @@ Some examples and what the playground says about them:
 | Forms and reports | `FormRun form;` | The type FormRun does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
 | Data entities | `CustCustomerGroupEntity entity;` | The type CustCustomerGroupEntity does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
 | Labels of Microsoft | `info("@SYS1");` | Not supported yet: the labels of F&O. The project has no label file SYS |
-| `validTimeState` | `CustGroup g; select validtimestate(today()) g;` | Not supported yet: validTimeState |
 | Full text search and SysDa | `SysDaQueryObject query;` | The type SysDaQueryObject does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
 | Batch jobs | `BatchHeader header;` | The type BatchHeader does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
 | Number sequences | `NumberSeq number;` | The type NumberSeq does not exist in this project. If it belongs to Dynamics 365, it is not supported yet. |
@@ -171,5 +171,4 @@ Some examples and what the playground says about them:
 - `pL26_jObjectIndexer`: Newtonsoft.Json is a library of its own. The engine says "Not supported yet" where the real compiler refuses the [ ].
 - `pL33_dateToDateTimeKind`: The Kind of a System.DateTime depends on how the utcdatetime was made, which a value does not show. The engine stops when a program asks for it.
 - `pM53_modInWhere`: The real kernel ends with an internal error, so there is no value to compare. The engine says that it does not support this.
-- `pM33_validTimeStateEqualsRangeWhere`, `pM87_validTimeStateDateCounts`: The table keeps records with a validity period (validTimeState). The playground has none of these, and the engine says so.
 - `pN17_selectFromEntity`, `pN18_countFromEntity`: CustCustomerGroupEntity is a data entity. The playground has no data entities, and the engine says so.

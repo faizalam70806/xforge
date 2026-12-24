@@ -41,6 +41,7 @@ export const WORD_HELP: Record<string, { help: string; example?: string }> = {
   finally: { help: 'Runs at the end of a try, with or without an exception.', example: 'try\n{\n    this.work();\n}\nfinally\n{\n    info("Done");\n}' },
   firstonly: { help: 'Stops the select after the first row. Use it when you need just one.', example: SELECT },
   for: { help: 'A loop with a start, a condition and a step. It runs while the condition is true.', example: 'int i;\n\nfor (i = 1; i <= 10; i++)\n{\n    info(int2Str(i));\n}' },
+  validtimestate: { help: 'For a table with validity periods: finds the rows that are valid on a day, or at some time between two days. Without it, a select finds those that are valid now.', example: 'select validTimeState(today() - 7) price;' },
   forupdate: { help: 'Reads rows that you want to change. update and delete need it.', example: 'ttsbegin;\nselect forupdate firstonly custTable\n    where custTable.AccountNum == "C0001";\ncustTable.CreditMax = 5000;\ncustTable.update();\nttscommit;' },
   from: { help: 'Names the table of a select that lists fields.', example: 'select AccountNum, CreditMax from custTable;' },
   group: { help: 'group by makes one row out of all rows with the same value. Use it with sum, count, avg, minof or maxof.', example: 'while select CustGroup, sum(CreditMax) from custTable\n    group by CustGroup\n{\n    info(strFmt("%1: %2", custTable.CustGroup, custTable.CreditMax));\n}' },

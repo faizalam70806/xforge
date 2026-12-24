@@ -1714,4 +1714,85 @@ class BestCustomers
       },
     ],
   },
+  {
+    title: 'Prices with validity periods',
+    files: [
+      {
+        name: 'TicketPrices',
+        text: code`// A price counts only for a time. TicketPrice is a table with validity periods: each row is valid
+// from its ValidFrom to its ValidTo, and the periods of the same ticket never overlap.
+
+class TicketPrices
+{
+    public static void main(Args _args)
+    {
+        TicketPrice price;
+
+        ttsbegin;
+        price.TicketId = "DAY";
+        price.Price = 4;
+        price.ValidFrom = today() - 100;
+        price.ValidTo = maxDate();
+        price.insert();
+        ttscommit;
+
+        // The price changes today. This closes the row of the old price and adds one for the new price.
+        ttsbegin;
+        price.validTimeStateUpdateMode(ValidTimeStateUpdate::CreateNewTimePeriod);
+        select forupdate price
+            where price.TicketId == "DAY";
+        price.Price = 4.5;
+        price.update();
+        ttscommit;
+
+        // Without validTimeState, a select finds only what is valid today.
+        select price
+            where price.TicketId == "DAY";
+        info(strFmt("Today: %1", price.Price));
+
+        select validTimeState(today() - 7) price
+            where price.TicketId == "DAY";
+        info(strFmt("A week ago: %1", price.Price));
+
+        // With two dates, it finds everything that is valid at some time between them.
+        while select validTimeState(today() - 365, maxDate()) price
+            order by ValidFrom
+        {
+            if (price.ValidTo == maxDate())
+            {
+                info(strFmt("%1 without an end", price.Price));
+            }
+            else
+            {
+                info(strFmt("%1 for %2 days", price.Price, price.ValidTo - price.ValidFrom + 1));
+            }
+        }
+
+        // delete_from works with all rows, also with those that are not valid any more.
+        ttsbegin;
+        delete_from price;
+        ttscommit;
+    }
+}
+`,
+      },
+      {
+        name: 'TicketPrice',
+        kind: 'table',
+        text: writeTableFile(code`public class TicketPrice extends common
+{
+}
+`, {
+          label: 'Ticket prices', type: 'Regular', company: true, created: false, modified: false, periods: { type: 'Date', index: 'TicketIdx', gaps: true },
+          fields: [
+            { name: 'TicketId', type: 'str 10', label: 'Ticket', mandatory: true },
+            { name: 'Price', type: 'real', label: '', mandatory: false },
+            { name: 'ValidFrom', type: 'date', label: 'Valid from', mandatory: true },
+            { name: 'ValidTo', type: 'date', label: 'Valid to', mandatory: true },
+          ],
+          indexes: [{ name: 'TicketIdx', fields: ['TicketId', 'ValidFrom', 'ValidTo'], unique: true }],
+        }),
+      },
+    ],
+  },
 ];

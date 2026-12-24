@@ -33,6 +33,12 @@ export function ymd(day: number): Ymd {
 }
 
 /** A utcdatetime for the milliseconds that the clock of a computer counts. */
+/** The date on the computer of the user. */
+export function todayOf(milliseconds = Date.now()): number {
+  const now = new Date(milliseconds);
+  return dayNumber(now.getFullYear(), now.getMonth() + 1, now.getDate())!;
+}
+
 export function secondsNow(milliseconds = Date.now()): number {
   return Math.floor(milliseconds / 1000) - EPOCH / 1000;
 }

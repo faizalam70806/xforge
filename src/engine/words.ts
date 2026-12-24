@@ -20,7 +20,7 @@ export const SUPPORTED_KEYWORDS = [
   'protected', 'readonly', 'real', 'retry', 'return', 'static', 'str', 'super', 'switch', 'this', 'throw', 'timeofday', 'true', 'try',
   'ttsabort', 'ttsbegin', 'ttscommit', 'utcdatetime', 'using', 'var', 'void', 'while', 'byref',
   'asc', 'avg', 'by', 'count', 'crosscompany', 'delete_from', 'desc', 'exists', 'firstonly', 'forupdate', 'from', 'group', 'in', 'index',
-  'insert_recordset', 'join', 'maxof', 'minof', 'nofetch', 'notexists', 'order', 'outer', 'reverse', 'select', 'setting', 'sum', 'update_recordset', 'where',
+  'insert_recordset', 'join', 'maxof', 'minof', 'nofetch', 'notexists', 'order', 'outer', 'reverse', 'select', 'setting', 'sum', 'update_recordset', 'validtimestate', 'where',
 ];
 
 /** Everything the editor colours as a keyword. */

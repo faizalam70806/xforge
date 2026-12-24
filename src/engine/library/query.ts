@@ -6,7 +6,7 @@ import { SYSTEM_ENUM } from '../enums.ts';
 import { enumInfo, kindOf, RunError, there, unsupported, type Box, type Con, type Context, type Cursor, type Obj, type Rec, type Value } from '../runtime.ts';
 import { RELATIONS } from '../practice/relations.ts';
 import { fieldId, RECID, type TableCode } from '../tables.ts';
-import { ANYTYPE, BOOLEAN, INT, INT64, STR, type Type } from '../types.ts';
+import { ANYTYPE, BOOLEAN, DATE, INT, INT64, STR, UTCDATETIME, type Type } from '../types.ts';
 import { params, type Builtin } from './builtin.ts';
 import { classType, create, method, VOID } from './objects.ts';
 import { recordOf, theTable } from './records.ts';
@@ -20,7 +20,7 @@ const DATASOURCE = classType('QueryBuildDataSource');
 const RANGE = classType('QueryBuildRange');
 
 // The variables of the objects:
-// Query: data sources in their order, all companies
+// Query: data sources in their order, all companies, first and last moment of the validity periods with their type
 // QueryBuildDataSource: table, name, ranges, order (field, desc), parent, links (parent field, field), join mode, fetch mode, for update, query,
 //   enabled, first only, order mode, group by (fields), selection (field, function), relations of the tables
 // QueryBuildRange: field, value, data source
@@ -40,7 +40,7 @@ function numbered(list: Obj[], n: Value, what: string): Obj {
 }
 
 const QUERY: Builtin[] = [
-  create('Query', [], 'A search that the program puts together.', () => [empty(), false]),
+  create('Query', [], 'A search that the program puts together.', () => [empty(), false, null]),
   { ...method('Query', 'addDataSource', params(['_table', INT], ['_name?', STR]), DATASOURCE, 'Adds a table: query.addDataSource(tableNum(CustTable)).', () => null), run: ([self, table, name], context) => {
     if (items((self as Obj).f[0]).length) unsupported('a second data source beside the first one. Use addDataSource of the first one');
     return source(self as Obj, table, name, null, context);
@@ -49,6 +49,11 @@ const QUERY: Builtin[] = [
   method('Query', 'dataSourceNo', params(['_number', INT]), DATASOURCE, 'Gives a data source. The first one is 1.', (f, [n]) => numbered(items(f[0]), n, 'dataSourceNo')),
   method('Query', 'dataSourceTable', params(['_table', INT]), DATASOURCE, 'Gives the first data source of a table.', (f, [table]) => items(f[0]).find((d) => d.f[0] === table) ?? null),
   method('Query', 'allowCrossCompany', params(['_value?', BOOLEAN]), BOOLEAN, 'With true, the query finds the records of all companies.', (f, [on]) => (on === undefined ? f[1] : (f[1] = on))),
+
+  ...([['AsOfDate', 'DateRange', DATE, 'day'], ['AsOfDateTime', 'DateTimeRange', UTCDATETIME, 'moment']] as const).flatMap(([one, two, type, word]) => [
+    method('Query', `validTimeState${one}`, [{ name: '_asOf', type }], VOID, `The query finds the records that are valid at this ${word}.`, (f, [at]) => ((f[2] = { items: [at, at, type.k] }), null)),
+    method('Query', `validTimeState${two}`, [{ name: '_from', type }, { name: '_to', type }], VOID, `The query finds the records that are valid at some ${word} between these two.`, (f, [from, to]) => ((f[2] = { items: [from, to, type.k] }), null)),
+  ]),
 
   { ...method('QueryBuildDataSource', 'addDataSource', params(['_table', INT], ['_name?', STR]), DATASOURCE, 'Joins another table.', () => null), run: ([self, table, name], context) =>
     source((self as Obj).f[9] as Obj, table, name, self as Obj, context) },
@@ -126,7 +131,7 @@ function relation(above: TableCode, table: TableCode): Value[] | undefined {
 
 const KINDS: [number, JoinKind][] = [[JoinMode.InnerJoin, 'inner'], [JoinMode.OuterJoin, 'outer'], [JoinMode.ExistsJoin, 'exists'], [JoinMode.NoExistsJoin, 'notexists']];
 
-function build(query: Obj, context: Context): { plan: QueryPlan; records: Rec[] } {
+function build(query: Obj, context: Context): { plan: QueryPlan; params: Value[]; records: Rec[] } {
   const isOn = ({ f }: Obj): boolean => f[10] === true && (f[4] === null || isOn(f[4] as Obj));
   const sources = items(query.f[0]).filter(isOn);
   if (!sources.length) throw new RunError('This query has no data source.');
@@ -194,7 +199,15 @@ function build(query: Obj, context: Context): { plan: QueryPlan; records: Rec[] 
     const wrong = plan.order.find((o) => !plan.group.some((g) => g.source === o.source && g.at === o.at));
     if (wrong) unsupported('a query with groups that is ordered by a field outside of them');
   }
-  return { plan, records };
+  const params = (query.f[2] as Con | null)?.items ?? [];
+  if (params.length) {
+    plan.validTime = [0, 1];
+    for (const { f } of sources) {
+      const table = theTable(f[0], context);
+      if (table.periods && table.periods.isDay !== (params[2] === 'date')) unsupported(`this method for ${table.name}, whose validity periods have the type ${table.periods.isDay ? 'date' : 'utcdatetime'}`);
+    }
+  }
+  return { plan, params, records };
 }
 
 /** The text of a value in a range (conformance pG36). */
@@ -226,8 +239,8 @@ const RUN: Builtin[] = [
   }),
   method('QueryRun', 'next', [], BOOLEAN, 'Reads the next record.', (f, _, context) => {
     if (f[1] === null) {
-      const { plan, records } = build(f[0] as Obj, context);
-      f[1] = openCursor(plan, [], records, context);
+      const { plan, params: moments, records } = build(f[0] as Obj, context);
+      f[1] = openCursor(plan, moments, records, context);
       f[2] = { items: records };
     }
     return fetch(f[1] as Cursor, context);
@@ -287,8 +300,8 @@ export const QUERIES: Builtin[] = [
   {
     name: 'countTotal', cls: 'SysQuery', params: [{ name: '_queryRun', type: classType('QueryRun') }], returns: INT64, help: 'Counts the records that a query finds.',
     run: ([run], context) => {
-      const { plan, records } = build(there(run).f[0] as Obj, context);
-      return BigInt(openCursor(plan, [], records, context).rows.length);
+      const { plan, params: moments, records } = build(there(run).f[0] as Obj, context);
+      return BigInt(openCursor(plan, moments, records, context).rows.length);
     },
   },
   { name: 'queryRange', global: true, params: params(['_from', ANYTYPE], ['_to', ANYTYPE]), returns: STR, help: 'Gives a range from one value to another: 1..2', run: ([a, b], context) => `${rangeValue(a, context)}..${rangeValue(b, context)}` },

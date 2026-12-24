@@ -47,7 +47,7 @@ if (process.argv.includes('--write')) writeFileSync(EXPECTED, EXAMPLE_LIST.map((
 const expected = new Map(readFileSync(EXPECTED, 'utf8').split(/^## /m).slice(1).map((part) => [part.slice(0, part.indexOf('\n')), part.slice(part.indexOf('\n') + 1).trim()]));
 
 test('there are 30 examples, and each has an expected output', () => {
-  assert.equal(EXAMPLE_LIST.length, 30);
+  assert.equal(EXAMPLE_LIST.length, 31);
   assert.deepEqual([...expected.keys()], EXAMPLE_LIST.map((e) => e.title));
 });
 

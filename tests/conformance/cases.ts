@@ -56,7 +56,6 @@ const SQL_TEXT = 'The case compares the SQL text that goes to the database serve
 const LABELS = 'The texts behind @SYS1 are in label files of Microsoft, which do not belong in this project. The engine says so. tests/labels.test.ts runs the case with a label file of its own.';
 
 const MAPS = 'CustVendTable is a table map of Microsoft. Table maps are not part of the playground, and the engine says so.';
-const VALID_TIME = 'The table keeps records with a validity period (validTimeState). The playground has none of these, and the engine says so.';
 const ENVIRONMENT = 'EnvironmentFactory tells about the installation of a real environment, which the playground does not have. The engine says so.';
 const ENTITY = 'CustCustomerGroupEntity is a data entity. The playground has no data entities, and the engine says so.';
 
@@ -83,8 +82,6 @@ export const SKIPPED: Record<string, string> = {
   pH07_queryRange: 'The query Cust is a query file of Microsoft. The playground has no query files, and the engine says so.',
   pH08_sysDa: 'The SysDa classes are not part of the playground, and the engine says so.',
   pH71_selectGenerateOnly: SQL_TEXT,
-  pM33_validTimeStateEqualsRangeWhere: VALID_TIME,
-  pM87_validTimeStateDateCounts: VALID_TIME,
   pM53_modInWhere: 'The real kernel ends with an internal error, so there is no value to compare. The engine says that it does not support this.',
   pN17_selectFromEntity: ENTITY,
   pN18_countFromEntity: ENTITY,

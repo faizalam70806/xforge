@@ -5,7 +5,7 @@ import type { FileChecker } from './checker.ts';
 import { findField, tableIndexes, type ClassSymbol, type FieldSymbol } from './classes.ts';
 import type { PlanField, QueryPlan, Term } from './data/query.ts';
 import { SYSTEM_FIELDS } from './tables.ts';
-import { ANYTYPE, aType, BOOLEAN, CONTAINER, ERROR, isNumber, typeKey } from './types.ts';
+import { ANYTYPE, aType, BOOLEAN, CONTAINER, DATE, ERROR, isNumber, typeKey, UTCDATETIME } from './types.ts';
 
 interface Place {
   start: number;
@@ -163,11 +163,27 @@ export class QueryChecker {
     this.byIndex(q, tables, plan);
     if (q.companies === true) plan.companies = 'all';
     else if (q.companies) plan.companies = this.param(checker.assignable(checker.value(q.companies), CONTAINER, 'crosscompany needs the companies as a container, and this is'));
+    if (q.validTime) this.validTime(q, tables, plan);
     q.sources.forEach((s, i) => {
       if (s.where) plan.sources[i].where = this.where(s.where, tables.slice(0, i + 1));
     });
     this.fromCache(plan, tables);
     return plan;
+  }
+
+  /** validTimeState(day) or validTimeState(first, last). It belongs to all tables of the select that have validity periods. */
+  private validTime(q: Query, tables: Table[], plan: QueryPlan): void {
+    const { checker } = this;
+    const types = new Set(tables.flatMap(({ cls }) => (cls.table?.periods ? [cls.table.periods.type] : [])));
+    if (!types.size) return checker.unsupported('validTimeState in a select without a table that has validity periods', q.validTime![0]);
+    if (types.size > 1) return checker.unsupported('validTimeState for tables with days and tables with times', q.validTime![0]);
+    const type = types.has('Date') ? DATE : UTCDATETIME;
+    const [first, last = first] = q.validTime!.map((e) => {
+      const value = checker.value(e);
+      if (value.type!.k !== type.k && value.type!.k !== 'error') checker.report('type', `The validity periods of this table have the type ${type.k}, but this is ${aType(value.type!)}.`, e);
+      return this.param(value);
+    });
+    plan.validTime = [first, last];
   }
 
   /** index Name and index hint Name order by the fields of the index. An order by wins (conformance pM78). */
@@ -243,6 +259,9 @@ export class QueryChecker {
     if (!tables) return;
     const [{ cls }] = tables;
     this.real(cls, q.sources[0]);
+    // The reference: these two statements work with all rows, also with those that are not valid now.
+    if (q.plan) q.plan.validTime = 'all';
+    tables.slice(1).forEach((t, i) => t.cls.table?.periods && checker.unsupported(`a join with ${t.cls.name} in this statement, because that table has validity periods`, q.sources[i + 1]));
     const fields: number[] = [];
     const values: Term[] = [];
     c.fields.forEach((ref, i) => {
@@ -250,6 +269,10 @@ export class QueryChecker {
       const value = this.searching(tables, () => checker.value(c.values[i]));
       if (!field || value.type!.k === 'error') return;
       if (fields.includes(field.index)) return checker.report('name', `${field.name} gets two values in this statement.`, ref);
+      const { periods, indexes = [] } = cls.table ?? {};
+      if (periods && indexes.find((x) => x.name.toLowerCase() === periods.index.toLowerCase())?.fields.some((name) => findField(cls, name) === field)) {
+        return checker.unsupported(`update_recordset for ${field.name}, which belongs to the key of the validity periods`, ref);
+      }
       fields.push(field.index);
       values.push(this.term(checker.assignable(value, field.type, `The field ${field.name} is`)));
     });

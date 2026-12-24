@@ -9,6 +9,7 @@ import {
 } from './classes.ts';
 import { endOfLine, RELATION, relationOf } from './tables.ts';
 import { sameType, typeName, type Type } from './types.ts';
+import { checkPeriods } from './periods.ts';
 import { checkViews, linkViews } from './views.ts';
 
 interface Entry {
@@ -191,6 +192,7 @@ function level(m: MethodDecl): number {
 /** The rules between a class and the ones it belongs to. The signatures are known here, the code is not checked yet. */
 export function checkMembers(symbols: ProjectSymbols): void {
   checkViews(symbols);
+  checkPeriods(symbols);
   for (const { cls, unit } of entries(symbols)) {
     const { decl, name } = cls;
     const { bag } = unit;

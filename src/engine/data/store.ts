@@ -6,6 +6,7 @@ import { secondsNow } from '../dates.ts';
 import { decToText, type Dec } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import type { Disk } from './disk.ts';
+import { checkNewPeriods, checkRemovedPeriods, correctedRows, currentMoment, makesNewPeriod } from './periods.ts';
 import type { SqlStore } from '../sql/tables.ts';
 import { RunError, unsupported, type Context, type Rec, type Value } from '../runtime.ts';
 import {
@@ -142,10 +143,10 @@ export function copyRecord(rec: Rec): Rec {
 
 /** Empties a record. What the program told the variable, such as setTmp, stays. */
 export function clearRecord(program: Program, rec: Rec): void {
-  const { temp, forUpdate, skipMethods } = rec.b;
+  const { temp, forUpdate, skipMethods, periodMode } = rec.b;
   rec.cls = declaredOf(rec);
   rec.f = program.classes[rec.cls as number].fields.slice();
-  rec.b = { temp, forUpdate, skipMethods };
+  rec.b = { temp, forUpdate, skipMethods, periodMode };
 }
 
 export function isTemporary(program: Program, rec: Rec): boolean {
@@ -298,10 +299,13 @@ export function insertRecords(context: Context, target: Rec, list: Row[]): Row[]
     stamp(context, table, row, true);
     return row;
   });
+  if (table.periods) checkNewPeriods(table, table.periods, rows, added, periodKey(table));
   change(context, table, target, program);
   putRows(table, rows, added);
   return added;
 }
+
+const periodKey = (table: TableCode) => (row: Row): string => keyOf(row, table.periods!.key, table.company);
 
 export function insertRecord(context: Context, rec: Rec): void {
   const [row] = insertRecords(context, rec, [rec.f]);
@@ -337,18 +341,44 @@ function writable(context: Context, rec: Rec, verb: string): { table: TableCode;
 }
 
 export function updateRecord(context: Context, rec: Rec): void {
-  const { table, rows } = writable(context, rec, 'update');
+  const { table, rows, stored } = writable(context, rec, 'update');
   const row = rec.f.slice();
-  row[RECVERSION] = (row[RECVERSION] as number) + 1;
-  stamp(context, table, row, false);
+  const beside = table.periods ? keepPeriods(context, table, rows, rec, stored, row) : [];
+  if (!beside) return;
+  const changed = [row, ...beside];
+  for (const r of changed) {
+    r[RECVERSION] = (r[RECVERSION] as number) + 1;
+    stamp(context, table, r, false);
+  }
   change(context, table, rec, context.program);
-  putRows(table, rows, [row]);
+  putRows(table, rows, changed);
   rec.f = row.slice();
   rec.b.orig = row;
 }
 
+/** The rows beside this one that change with it. Without a list, the update has put the new values into a new row, for the time from now on. */
+function keepPeriods(context: Context, table: TableCode, rows: Rows, rec: Rec, stored: Row, row: Row): Row[] | undefined {
+  const periods = table.periods!;
+  const now = currentMoment(periods, context);
+  if (!makesNewPeriod(table, periods, stored, row, rec.b.periodMode ?? SYSTEM_ENUM.ValidTimeStateUpdate.Correction, now, periodKey(table))) return correctedRows(table, periods, rows, stored, row, periodKey(table));
+  const old = stored.slice();
+  old[periods.to] = now - 1;
+  old[RECVERSION] = (old[RECVERSION] as number) + 1;
+  stamp(context, table, old, false);
+  row[periods.from] = now;
+  row[RECID] = context.state.data.nextRecId++;
+  row[RECVERSION] = 1;
+  stamp(context, table, row, true);
+  change(context, table, rec, context.program);
+  putRows(table, rows, [old, row]);
+  rec.f = row.slice();
+  rec.b = { ...rec.b, orig: row, update: undefined, inserted: true };
+  return undefined;
+}
+
 export function deleteRecord(context: Context, rec: Rec): void {
   const { table, rows, stored } = writable(context, rec, 'delete');
+  if (table.periods) checkRemovedPeriods(table, table.periods, rows, [stored], periodKey(table));
   change(context, table, rec, context.program);
   removeRows(table, rows, [stored]);
   rec.b.update = undefined;
@@ -374,6 +404,7 @@ export function updateRows(context: Context, target: Rec, list: Row[]): void {
 
 export function deleteRows(context: Context, target: Rec, list: Row[]): void {
   const table = realTable(context.program, target);
+  if (table.periods) checkRemovedPeriods(table, table.periods, rowsOf(context, target), list, periodKey(table));
   change(context, table, target, context.program, list);
   removeRows(table, rowsOf(context, target), list);
 }

@@ -154,7 +154,7 @@ test('every keyword has an explanation, and the examples are code without a mist
   const parts = new Set(['catch', 'delegate', 'finally', 'next', 'order', 'retry', 'this']);
   const others = ['class Animal { }', 'class Dog extends Animal { }', 'interface Shape { }', 'class Book { public void new(str _title) { } }', 'class Price { public static real total(int _n, real _price) { return _n * _price; } }', 'class Stock { public static void reduce() { } }', 'class Shop { delegate void sold() { } }'];
   const variables: Record<string, string> = {
-    custTable: 'CustTable custTable;', custGroup: 'CustGroup custGroup;', salesTable: 'SalesTable salesTable;', i: 'int i;', day: 'int day;', amount: 'real amount;', name: 'str name;', animal: 'Animal animal;', shop: 'Shop shop;', target: 'Goal target;',
+    custTable: 'CustTable custTable;', custGroup: 'CustGroup custGroup;', salesTable: 'SalesTable salesTable;', i: 'int i;', day: 'int day;', amount: 'real amount;', name: 'str name;', animal: 'Animal animal;', shop: 'Shop shop;', target: 'Goal target;', price: 'TicketPrice price;',
   };
   for (const [word, { example }] of Object.entries(WORD_HELP)) {
     if (!example || parts.has(word)) continue;
@@ -163,7 +163,7 @@ test('every keyword has an explanation, and the examples are code without a mist
     const files: SourceFile[] = [
       { id: 'x', name: 'x', text: own ? example : `${need}\n${example}` },
       ...others.filter((o) => !new RegExp(`^(class|interface) ${own}\\b`).test(o)).map((text, n): SourceFile => ({ id: `o${n}`, name: `o${n}`, text })),
-    ].concat({ id: 'goal', name: 'Goal', kind: 'table', text: GOAL });
+    ].concat({ id: 'goal', name: 'Goal', kind: 'table', text: GOAL }, { id: 'ticket', name: 'TicketPrice', kind: 'table', text: EXAMPLE_LIST.flatMap((x) => x.files).find((f) => f.name === 'TicketPrice')!.text });
     assert.deepEqual(compile(files).diagnostics.map((d) => d.message), [], word);
   }
 });

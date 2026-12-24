@@ -3,7 +3,8 @@
 import { practiceData } from '../../src/engine/practice/rows.ts';
 import type { StoredData } from '../../src/engine/data/store.ts';
 import type { SourceFile } from '../../src/engine/source.ts';
-import { DATAAREAID, SYSTEM_FIELDS, writeTableFile, type TableDesign, type TableKind } from '../../src/engine/tables.ts';
+import { DATAAREAID, SYSTEM_FIELDS, VALID_FROM, VALID_TO, writeTableFile, type TableDesign, type TableKind } from '../../src/engine/tables.ts';
+import { dayNumber } from '../../src/engine/dates.ts';
 import { typeKey } from '../../src/engine/types.ts';
 
 const table = (name: string, fields: [string, string][], type: TableKind = 'Regular', code = ''): SourceFile => {
@@ -33,7 +34,19 @@ const PARTY_VIEW: SourceFile = {
   }),
 };
 
+/** A table with validity periods. */
+const timed = (name: string, key: [string, string], type: 'Date' | 'UtcDateTime', company: boolean): SourceFile => {
+  const design: TableDesign = {
+    label: '', type: 'Regular', company, created: false, modified: false, periods: { type, index: 'KeyIdx', gaps: true },
+    indexes: [{ name: 'KeyIdx', fields: [key[0], VALID_FROM, VALID_TO], unique: true }],
+    fields: [key, [VALID_FROM, type], [VALID_TO, type]].map(([field, of]) => ({ name: field, type: of.toLowerCase(), label: '', mandatory: true })),
+  };
+  return { id: name, name, kind: 'table', text: writeTableFile('', design) };
+};
+
 const TABLES: SourceFile[] = [
+  timed('DirPersonName', ['Person', 'int64'], 'UtcDateTime', false),
+  timed('CustInterestVersion', ['CustInterest', 'int64'], 'Date', true),
   PARTY_VIEW,
   derived('DirPerson', 'DirPartyTable', [['BirthYear', 'int'], ['Hobbies', 'str 60']]),
   table('TmpRecIdFilter', [['RefRecId', 'int64']], 'TempDB'),
@@ -58,6 +71,18 @@ export function rowsFor(files: SourceFile[]): StoredData {
       fields: [...SYSTEM_FIELDS.map((f) => f.name), 'PartyNumber', 'Name', 'NameAlias', 'InstanceRelationType', 'BirthYear', 'Hobbies'],
       types: [...SYSTEM_FIELDS.map((f) => typeKey(f.type)), 'str:20', 'str:60', 'str:20', 'int64', 'int', 'str:60'],
       rows: [[data.nextRecId++, 0, '', 1, 0, '', 0, '', 'P900', 'Mira Holm', 'Mira', 0n, 1990, 'Chess']],
+    };
+  }
+  // One row that ended in 2010 and one that is valid since then, so that each count of the snippets has a row to leave out.
+  for (const { name, key, type, area, scale } of [
+    { name: 'DirPersonName', key: 'Person', type: 'utcdatetime', area: '', scale: 86_400 }, { name: 'CustInterestVersion', key: 'CustInterest', type: 'date', area: 'usmf', scale: 1 },
+  ]) {
+    if (!files.some((f) => f.name === name)) continue;
+    const from2011 = dayNumber(2011, 1, 1)! * scale;
+    data.tables[name.toLowerCase()] = {
+      fields: [...SYSTEM_FIELDS.map((f) => f.name), key, VALID_FROM, VALID_TO],
+      types: [...SYSTEM_FIELDS.map((f) => typeKey(f.type)), 'int64', type, type],
+      rows: [[dayNumber(2001, 1, 1)! * scale, from2011 - 1], [from2011, dayNumber(2154, 12, 31)! * scale]].map(([from, to]) => [data.nextRecId++, 0, area, 1, 0, '', 0, '', 1n, from, to]),
     };
   }
   if (files.some((f) => f.name === 'CustTrans')) {

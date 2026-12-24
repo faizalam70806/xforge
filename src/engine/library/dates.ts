@@ -1,6 +1,6 @@
 // Date and time functions.
 
-import { addMonths, DAY_NAMES, DAY_SECONDS, dayNumber, daysInMonth, isoText, isoWeek, MAX_DATE, MONTH_NAMES, secondsNow, timeText, two, weekDay, ymd } from '../dates.ts';
+import { addMonths, DAY_NAMES, DAY_SECONDS, dayNumber, daysInMonth, isoText, isoWeek, MAX_DATE, MONTH_NAMES, secondsNow, timeText, todayOf, two, weekDay, ymd } from '../dates.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import { unsupported, type Context, type Value } from '../runtime.ts';
 import { DATE, INT, INT64, STR, UTCDATETIME, type Type } from '../types.ts';
@@ -16,11 +16,7 @@ function clock({ host }: Context): Date {
   return new Date(host.now?.() ?? Date.now());
 }
 
-/** The date on the computer of the user. */
-function today(context: Context): number {
-  const now = clock(context);
-  return dayNumber(now.getFullYear(), now.getMonth() + 1, now.getDate())!;
-}
+const today = ({ host }: Context): number => todayOf(host.now?.());
 
 /** The order of day (1), month (2) and year (3): 321 is year, month, day. */
 function sequenceOf(sequence: number): number[] {

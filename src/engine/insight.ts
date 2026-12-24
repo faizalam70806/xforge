@@ -405,7 +405,8 @@ export class Scene {
       const names = cls.table ? [cls, ...ancestors(cls)].reverse().flatMap((c) => c.table?.fields.map((f) => f.name) ?? []) : [];
       const fields = names.length ? `Its fields: ${names.length > 8 ? `${names.slice(0, 8).join(', ')} and ${names.length - 8} more` : names.join(', ')}.` : undefined;
       const above = cls.base && cls.base.name !== 'Common' ? ` extends ${cls.base.name}` : '';
-      return { title: `${what} ${cls.name}${above}`, help: commentAbove(text, cls.decl.nameStart).help ?? fields, type: typeOf(cls), isType: true, place: placeOf(cls) };
+      const periods = cls.table?.periods ? 'Each row is valid from its ValidFrom to its ValidTo. A select without validTimeState finds those that are valid now.' : undefined;
+      return { title: `${what} ${cls.name}${above}`, help: [commentAbove(text, cls.decl.nameStart).help ?? fields, periods].filter(Boolean).join(' ') || undefined, type: typeOf(cls), isType: true, place: placeOf(cls) };
     }
     const extended = EXTENDED.find((t) => t.name.toLowerCase() === word);
     if (extended) return { title: `${typeName(extended.type)} ${extended.name}`, help: `An extended data type: ${typeName(extended.type)} with a name that says what it is for.`, type: extended.type, isType: true };

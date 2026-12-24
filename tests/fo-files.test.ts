@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { compile } from '../src/engine/engine.ts';
 import { isViewFile } from '../src/engine/tables.ts';
 import { EXAMPLE_LIST } from '../src/examples.ts';
 import { addModel, looksLikeFo, readModel, writeModel, type FoFile } from '../src/store/fo-files.ts';
@@ -97,6 +98,26 @@ test('enums and tables come with their labels, types and indexes', () => {
   assert.match(table, /"IdIdx","fields":\["Id"\],"unique":true/);
   assert.deepEqual(left, ['2 extended data types', 'one form', 'the relations of tables', 'the names of 2 data types (ToyId, ToyName). The fields have the plain type', 'one file that cannot be read (Broken.xml)']);
   assert.deepEqual(back([...files, labels]), [...files, labels]);
+});
+
+test('a table with validity periods', () => {
+  const timed = (kind: string, more: string, fields = ''): { text: string; left: string[] } => {
+    const { files, left } = readModel([entry('M/AxTable/Rate.xml', xml('AxTable', 'Rate', `<SourceCode><Declaration><![CDATA[\npublic class Rate extends common\n{\n}\n]]></Declaration><Methods/></SourceCode><ValidTimeStateFieldType>${kind}</ValidTimeStateFieldType>
+      <Fields><AxTableField xmlns="" i:type="AxTableFieldInt"><Name>Car</Name></AxTableField>${fields}</Fields>
+      <Indexes><AxTableIndex><Name>CarIdx</Name><AllowDuplicates>No</AllowDuplicates><AlternateKey>Yes</AlternateKey><ValidTimeStateKey>Yes</ValidTimeStateKey>${more}<Fields>${['Car', 'ValidFrom', 'ValidTo'].map((f) => `<AxTableIndexField><DataField>${f}</DataField></AxTableIndexField>`).join('')}</Fields></AxTableIndex></Indexes>`))]);
+    assert.deepEqual(compile([{ id: 'r', name: 'Rate', kind: 'table', text: files[0].text }]).diagnostics, []);
+    if (more) assert.deepEqual(back(files), files);
+    return { text: files[0].text, left };
+  };
+  const days = timed('Date', '<ValidTimeStateMode>NoGap</ValidTimeStateMode>');
+  assert.match(days.text, /"periods":\{"type":"Date","index":"CarIdx","gaps":false\}/);
+  assert.match(days.text, /"ValidFrom","type":"date","label":"","mandatory":true/);
+  assert.deepEqual(days.left, []);
+  const field = (name: string): string => `<AxTableField xmlns="" i:type="AxTableFieldUtcDateTime"><Name>${name}</Name></AxTableField>`;
+  const times = timed('UtcDateTime', '<ValidTimeStateMode>Gap</ValidTimeStateMode>', field('ValidFrom') + field('ValidTo'));
+  assert.match(times.text, /"periods":\{"type":"UtcDateTime","index":"CarIdx","gaps":true\}/);
+  assert.equal(times.text.match(/"name":"Valid/g)!.length, 2);
+  assert.deepEqual(timed('Date', '').left, ['whether the validity periods of a table can have gaps, because the file does not say it']);
 });
 
 test('what the playground writes for F&O can be read again and still runs', () => {
