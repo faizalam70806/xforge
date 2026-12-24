@@ -2,6 +2,7 @@
 
 import type { Suggestion } from '../engine/complete.ts';
 import type { Breakpoint, Go, RunFailure, Shown, Stop, StoredData, TableView } from '../engine/engine.ts';
+import type { Checks, Verdict } from '../engine/judge.ts';
 import type { CallHint, Hint, Place as TextPlace } from '../engine/insight.ts';
 import type { Answer, Question } from '../engine/library/dialogs.ts';
 import type { Renamed } from '../engine/rename.ts';
@@ -56,6 +57,8 @@ export type Request =
   | { t: 'breaks'; id: number; breaks: Breakpoint[] }
   /** What is inside of a value of a paused program, or of one that an error has ended. */
   | { t: 'inside'; id: number; ref: number }
+  /** Checks the answer to an exercise, which is the first file. */
+  | { t: 'judge'; id: number; files: SourceFile[]; checks: Checks }
   /** What somebody has chosen in the window of a Dialog or Box. */
   | { t: 'answer'; id: number; answer: Answer }
   | { t: 'stop'; id: number };
@@ -68,6 +71,7 @@ export type Reply =
   | { t: 'formatted'; id: number; text?: string }
   | { t: 'view'; id: number; view?: TableView }
   | { t: 'log'; id: number; update: LogUpdate }
+  | { t: 'judged'; id: number; verdict: Verdict }
   | { t: 'lines'; id: number; lines?: number[] }
   | { t: 'paused'; id: number; stop: Stop }
   | { t: 'inside'; id: number; ref: number; list: Shown[] }

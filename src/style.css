@@ -976,8 +976,292 @@ main {
   overflow: hidden;
 }
 
-.editor-top:has(.editor-bar:not([hidden])) + .editor-host {
+.editor-top:has(.editor-bar:not([hidden])) + .stage > .editor-host {
   border-radius: 0 0 14px 14px;
+}
+
+/* The sheet of an exercise lies beside the code. */
+.stage {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+}
+
+.stage:has(.task:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) clamp(270px, 32%, 380px);
+  gap: 10px;
+}
+
+.task {
+  grid-area: 1 / 2;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 16px 18px 18px;
+  border-radius: 14px;
+  background: var(--sheet);
+  box-shadow: 0 0 0 1px var(--edge-line), 0 1px 2px var(--depth), 0 10px 24px -14px var(--depth);
+  font-size: 14.5px;
+  line-height: 1.55;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.task[hidden] {
+  display: none;
+}
+
+.task > * {
+  flex: none;
+}
+
+.task p,
+.task pre {
+  margin: 0;
+}
+
+.task-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.task h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.task-steps {
+  display: flex;
+  align-items: center;
+  margin: -2px -8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.task-steps .back .icon {
+  transform: scaleX(-1);
+}
+
+.task-fold {
+  display: none;
+}
+
+.task-text,
+.hints {
+  display: grid;
+  gap: 10px;
+}
+
+.hints:empty {
+  display: none;
+}
+
+.task code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--well);
+  font: 0.94em var(--code);
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.task pre {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--well);
+  font: 13px/1.5 var(--code);
+  overflow: auto;
+}
+
+.given summary {
+  color: var(--accent);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.given pre {
+  margin-top: 8px;
+}
+
+.verdict {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+
+.verdict-none {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+}
+
+.verdict-none .icon {
+  color: var(--fresh);
+}
+
+.verdict-passed,
+.verdict-open {
+  padding: 13px 14px 15px;
+  border-radius: 10px;
+}
+
+.verdict-passed {
+  background: var(--given);
+}
+
+.verdict-open {
+  background: var(--well);
+}
+
+.verdict-word {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 650;
+}
+
+.verdict-passed .verdict-word {
+  font-size: 18px;
+}
+
+/* A smith stamps a piece that is good. */
+.seal {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--fresh);
+  color: var(--given);
+}
+
+.news .seal {
+  animation: stamp 0.34s cubic-bezier(0.5, 0, 0.3, 1) backwards;
+}
+
+.news.verdict-passed {
+  animation: struck 0.22s 0.24s var(--glide);
+}
+
+@keyframes stamp {
+  from {
+    transform: scale(2.6) rotate(-16deg);
+    opacity: 0;
+  }
+
+  70% {
+    transform: scale(0.9);
+  }
+}
+
+@keyframes struck {
+  40% {
+    transform: translateY(3px);
+  }
+}
+
+.verdict ul {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.verdict li {
+  display: flex;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.verdict li .icon {
+  flex: none;
+  margin-top: 4px;
+}
+
+.verdict li > span {
+  min-width: 0;
+}
+
+.right {
+  color: var(--muted);
+}
+
+.right .icon {
+  color: var(--fresh);
+}
+
+.wrong .icon {
+  color: var(--error);
+}
+
+.verdict .detail {
+  display: block;
+  color: var(--muted);
+}
+
+.hint {
+  padding-left: 12px;
+  border-left: 3px solid var(--accent);
+}
+
+.task-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.task-again {
+  margin-left: auto;
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.task-again:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.log .total + .total {
+  margin-top: 0;
+  padding-top: 2px;
+  border-top: 0;
+}
+
+.total.total-passed {
+  color: var(--fresh);
+  font-weight: 600;
+}
+
+.row-note {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.solved {
+  display: grid;
+  place-items: center;
+  color: var(--fresh);
+}
+
+.solved .icon {
+  width: 15px;
+  height: 15px;
 }
 
 .monaco-host,
@@ -2504,6 +2788,57 @@ footer {
 
   .key.run {
     min-width: 0;
+  }
+}
+
+/* Without room for two sheets, the task lies above the code. */
+@media (max-width: 1000px) {
+  .stage:has(.task:not([hidden])) {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .task {
+    grid-area: 1 / 1;
+    max-height: min(38vh, 300px);
+    padding: 0 14px 14px;
+  }
+
+  .task-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 0 -14px -8px;
+    padding: 10px 14px 6px;
+    background: var(--sheet);
+  }
+
+  .stage .editor-host {
+    grid-row: auto / -1;
+  }
+
+  .task-fold {
+    display: grid;
+    order: 1;
+    margin: -2px -4px 0 0;
+  }
+
+  .task-fold .icon {
+    transform: rotate(-90deg);
+    transition: transform 0.16s var(--glide);
+  }
+
+  .task.folded .task-fold .icon {
+    transform: rotate(90deg);
+  }
+
+  .task.folded {
+    padding-bottom: 12px;
+    overflow: hidden;
+  }
+
+  .task.folded > :not(.task-head) {
+    display: none;
   }
 }
 

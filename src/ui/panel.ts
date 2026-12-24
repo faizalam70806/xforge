@@ -229,6 +229,12 @@ export class Panel {
     if (rows) log.scrollTop = Math.min(log.scrollTop, rows.offsetTop - this.list.offsetTop);
   }
 
+  /** What the check of an exercise says, below the messages of the program. */
+  verdict(passed: boolean, text: string): void {
+    this.list.append(h('li', { class: `total ${passed ? 'total-passed' : 'total-failed'} fresh` }, passed && icon('check'), text));
+    this.views.log.scrollTop = this.views.log.scrollHeight;
+  }
+
   /** What Build found. The errors themselves are in the Error List. */
   built(project: string, files: number, diagnostics: Diagnostic[], ms: number): void {
     this.clear();

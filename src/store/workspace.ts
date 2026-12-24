@@ -20,6 +20,10 @@ export interface Item {
   fixed?: true;
   /** The name of a copy. Only items with one can be copied. */
   copyAs?: string;
+  /** An exercise: its text can change, but not its name or place. */
+  task?: string;
+  /** When somebody has solved it for the first time. */
+  solved?: number;
 }
 
 export interface Change {
@@ -41,6 +45,8 @@ const FORBIDDEN = /[\\/:*?"<>|\u0000-\u001f]/;
 
 /** Does the file declare a class or table with its own name? */
 export const hasClass = (kind: ItemKind): boolean => kind === 'class' || kind === 'table';
+/** Comes with the playground, so nobody can rename, move or delete it. */
+export const isBound = (item: Item): boolean => item.fixed === true || item.task !== undefined;
 export const isFile = (item: Item): boolean => item.kind !== 'project' && item.kind !== 'folder';
 
 export class Workspace {
@@ -49,8 +55,12 @@ export class Workspace {
   private readonly listeners: ((change: Change, remote: boolean) => void)[] = [];
 
   constructor(items: Item[] = [], fixed: Item[] = []) {
-    for (const item of items) this.items.set(item.id, item);
-    for (const item of fixed) this.items.set(item.id, { ...item, fixed: true });
+    for (const item of items) if (item.task === undefined) this.items.set(item.id, item);
+    const answers = new Map(items.map((i) => [i.id, i]));
+    for (const item of fixed) {
+      const { text = item.text, solved, changed = item.changed } = (item.task !== undefined && answers.get(item.id)) || {};
+      this.items.set(item.id, item.task === undefined ? { ...item, fixed: true } : { ...item, text, solved, changed });
+    }
   }
 
   /** "remote" is true for a change that another tab of the browser made and stored. */
@@ -81,7 +91,7 @@ export class Workspace {
 
   private sorted(items: Item[]): Item[] {
     // The examples go from easy to hard, so their folders stay in the order of their numbers.
-    const rank = (i: Item): number => (i.kind === 'folder' || i.fixed ? 0 : 1);
+    const rank = (i: Item): number => (i.kind === 'folder' || isBound(i) ? 0 : 1);
     return items.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
   }
 
@@ -158,7 +168,7 @@ export class Workspace {
 
   rename(id: string, name: string): Item {
     const item = this.items.get(id)!;
-    if (item.fixed) throw new NameProblem(READ_ONLY);
+    if (isBound(item)) throw new NameProblem(READ_ONLY);
     const clean = this.checkName(item.kind, name, item.parent, id);
     if (clean === item.name) return item;
     // In F&O the file and the class always have the same name, so the class follows.
@@ -171,9 +181,17 @@ export class Workspace {
     if (item && isFile(item) && !item.fixed && item.text !== text) this.update(id, { text });
   }
 
+  /** Notes that somebody has solved the exercise. Gives back false when that is not new. */
+  solve(id: string): boolean {
+    const item = this.items.get(id);
+    if (item?.task === undefined || item.solved) return false;
+    this.update(id, { solved: Date.now() });
+    return true;
+  }
+
   canMove(id: string, parent: string): boolean {
     const item = this.items.get(id);
-    if (!item || item.fixed || item.kind === 'project' || item.parent === parent || !this.canHold(parent)) return false;
+    if (!item || isBound(item) || item.kind === 'project' || item.parent === parent || !this.canHold(parent)) return false;
     return !this.tree(id).some((i) => i.id === parent);
   }
 
@@ -186,7 +204,8 @@ export class Workspace {
 
   /** Deletes the item with everything inside it. undoDelete brings it back. */
   remove(id: string): Item[] {
-    if (this.items.get(id)?.fixed) throw new NameProblem(READ_ONLY);
+    const item = this.items.get(id);
+    if (item && isBound(item)) throw new NameProblem(READ_ONLY);
     const gone = this.tree(id);
     for (const item of gone) this.items.delete(item.id);
     this.deleted.push(gone);
@@ -235,7 +254,7 @@ export class Workspace {
     if (!wanted) return [];
     const byName: SearchHit[] = [];
     const byText: SearchHit[] = [];
-    for (const item of [...this.sorted([...this.items.values()].filter((i) => !i.fixed)), ...this.sorted([...this.items.values()].filter((i) => i.fixed))]) {
+    for (const item of [...this.sorted([...this.items.values()].filter((i) => !isBound(i))), ...this.sorted([...this.items.values()].filter(isBound))]) {
       if (item.name.toLowerCase().includes(wanted)) {
         byName.push({ item });
       } else if (isFile(item)) {

@@ -8,7 +8,9 @@ import { withoutRows } from './engine/sql/stored.ts';
 import type { SqlStore } from './engine/sql/tables.ts';
 import { readDesign, splitTableFile, withCode } from './engine/tables.ts';
 import { EXTENDED } from './engine/types.ts';
-import { EXAMPLES, fixedItems, PRACTICE } from './fixed.ts';
+import type { Verdict } from './engine/judge.ts';
+import { EXERCISE_LIST, type Exercise } from './exercises.ts';
+import { EXAMPLES, EXERCISES, exerciseFile, exerciseOf, fixedItems, givenFile, hasFreshRows, PRACTICE } from './fixed.ts';
 import { FIRST_PROJECT, newFileText, SAMPLES } from './samples.ts';
 import { Database, Saver } from './store/db.ts';
 import { canOpenFolders } from './store/folder-links.ts';
@@ -26,6 +28,7 @@ import { showMenuAt, showToast } from './ui/overlay.ts';
 import { showPalette, type PaletteItem } from './ui/palette.ts';
 import { duration, Panel, type PanelView } from './ui/panel.ts';
 import { designLines, TableCodeEditor, TableEditor } from './ui/table-editor.ts';
+import { TaskView } from './ui/task-view.ts';
 import { Transfer } from './ui/transfer.ts';
 import { timeOf, versionContent, VersionList, type VersionPart } from './ui/versions-view.ts';
 import { loadView, saveView, type Theme, type ViewState } from './ui/view-state.ts';
@@ -72,7 +75,10 @@ export class App {
   /** The old versions that the code editor has seen since then. */
   private readonly oldCode = new Set<string>();
   /** The files of the running program as they were at its start, and what it said. */
-  private started: { files: Map<string, Item>; file: string; project: string; output: LogItem[]; count: number } | undefined;
+  private started: { sources: SourceFile[]; files: Map<string, Item>; file: string; project: string; output: LogItem[]; count: number } | undefined;
+  /** What the last check of each exercise has said. */
+  private readonly verdicts = new Map<string, Verdict>();
+  private readonly task = new TaskView({ open: (step) => this.nextExercise(step), restart: () => this.restartExercise() });
   private readonly debug: Debugger;
   private cursorLine = 1;
   private readonly explorer: Explorer;
@@ -245,8 +251,9 @@ export class App {
         if (this.view.breaks[id]) this.debug.setLines(id, []);
       }
       // Typing changes only the text, which the tree and the tabs do not show.
-      const outline = change.put.filter((i) => this.outline.get(i.id) !== `${i.parent} ${i.name}`);
-      for (const item of outline) this.outline.set(item.id, `${item.parent} ${item.name}`);
+      const shown = (i: Item): string => `${i.parent} ${i.name} ${i.solved ?? ''}`;
+      const outline = change.put.filter((i) => this.outline.get(i.id) !== shown(i));
+      for (const item of outline) this.outline.set(item.id, shown(item));
       for (const id of change.remove) this.outline.delete(id);
       if (outline.length || change.remove.length) {
         this.explorer.render();
@@ -295,11 +302,13 @@ export class App {
       ),
       this.explorer.element,
       splitter({ label: 'Width of the file list', direction: 'vertical', get: () => view.sidebar, set: setSidebar, sign: 1 }),
-      h('main', {}, h('div', { class: 'editor-top' }, this.tabBar, this.bar), this.editorHost, splitter({ label: 'Height of the results', direction: 'horizontal', get: () => view.panel, set: setPanel, sign: -1 }), this.panel.element),
+      h('main', {}, h('div', { class: 'editor-top' }, this.tabBar, this.bar), h('div', { class: 'stage' }, this.task.element, this.editorHost), splitter({ label: 'Height of the results', direction: 'horizontal', get: () => view.panel, set: setPanel, sign: -1 }), this.panel.element),
       h('footer', {}, this.statusText, this.cursorText, this.savedText),
       h('div', { class: 'shade', onclick: () => root.classList.remove('files-open') }),
     );
     drawSizes();
+    // On a phone there is no room for both, so the task makes way for the code.
+    this.editorHost.addEventListener('pointerdown', () => this.task.fold(true));
     this.editorHost.append(this.emptyEditor, this.enumEditor.element, this.tableEditor.element, this.versionHost, this.debug.bar);
   }
 
@@ -342,7 +351,7 @@ export class App {
       same: async (id, offset) => (await this.language.look(this.sources(id), id, offset, 'same')).same ?? [],
       rename: (id, offset, to) => this.renameSymbol(id, offset, to),
       format: (text) => this.language.format(text),
-      textOf: (id) => this.workspace.get(id)?.text,
+      textOf: (id) => this.workspace.get(id)?.text ?? EXERCISE_LIST.flatMap(givenFile).find((f) => f.id === id)?.text,
       goTo: (id, line, col) => this.goTo(id, line, col),
     });
     this.tableCode = new TableCodeEditor(this.codeEditor);
@@ -420,7 +429,9 @@ export class App {
     const files = this.sources(id);
     const result = await this.language.rename(files, id, to, offset);
     if (!result.ok) return result.reason;
-    if (files.some((f) => this.workspace.get(f.id)?.text !== f.text)) return 'The code has changed in the meantime. Try it again.';
+    const exercise = exerciseOf(this.workspace.get(id));
+    if (exercise && (result.isClass || result.uses.some((u) => u.file !== id))) return 'The exercise needs this name.';
+    if (files.some((f) => this.workspace.get(f.id) && this.workspace.get(f.id)!.text !== f.text)) return 'The code has changed in the meantime. Try it again.';
     const uses = Map.groupBy(result.uses, (u) => u.file);
     for (const [file, places] of uses) this.change(file, places.map(({ start, end }) => ({ start, end, text: to })));
     // In F&O a class and its file have the same name.
@@ -494,6 +505,7 @@ export class App {
     this.renderTabs();
     this.explorer.render();
     this.renderBar(item);
+    this.showTask();
     this.showSaved(this.saveState);
     if (item?.kind === 'table') this.dataView.choose(item.name);
     this.refreshPanel();
@@ -520,6 +532,7 @@ export class App {
     } else {
       this.cursorText.textContent = '';
       const keys: [string, string][] = [['Find a file', isMac ? '⌘P' : 'Ctrl P'], ['Run', 'F5'], ['Build', isMac ? '⌘⇧B' : 'Ctrl Shift B'], ['All commands', 'F1']];
+      const exercise = this.openExercise;
       this.emptyEditor.replaceChildren(
         h('h2', {}, 'No file is open'),
         h(
@@ -528,6 +541,7 @@ export class App {
           h('button', { type: 'button', class: 'key', onclick: () => this.explorer.startCreate('class') }, icon('class'), 'New class'),
           h('button', { type: 'button', class: 'key', onclick: () => void this.transfer.openFolder() }, icon('drive'), 'Open a folder'),
           h('button', { type: 'button', class: 'key', onclick: () => this.find() }, icon('search'), 'Find a file'),
+          exercise && h('button', { type: 'button', class: 'key', onclick: () => this.open(exerciseFile(exercise)) }, icon('book'), 'Do an exercise'),
         ),
         h('dl', { class: 'shortcuts' }, ...keys.flatMap(([name, k]) => [h('dt', {}, name), h('dd', {}, h('kbd', {}, k))])),
       );
@@ -592,13 +606,17 @@ export class App {
 
   /** All files of the project the given file is in. */
   private sources(id: string): SourceFile[] {
+    const item = this.workspace.get(id);
+    const exercise = exerciseOf(item);
+    // Each exercise stands for itself. In the tree it has a title and not the name of its class.
+    if (exercise) return [{ id, name: exercise.name, text: item!.text ?? '', kind: 'class' }, ...givenFile(exercise)];
     const project = this.workspace.projectOf(id);
     return project ? this.projectSources(project.id) : [];
   }
 
   private projectSources(project: string): SourceFile[] {
-    // The engine knows the practice tables without the page.
-    if (project === PRACTICE) return [];
+    // The engine knows the practice tables without the page, and an exercise uses only these.
+    if (project === PRACTICE || project === EXERCISES) return [];
     return this.workspace.files(project).map((f) => ({ id: f.id, name: f.name, text: f.text ?? '', kind: f.kind as FileKind }));
   }
 
@@ -688,10 +706,9 @@ export class App {
   private async startRun(active: string, mode: RunMode): Promise<void> {
     const project = this.workspace.projectOf(active)!.id;
     const files = this.sources(active);
-    const run = { files: new Map(files.map((f) => [f.id, this.workspace.get(f.id)!])), file: active, project, output: [] as LogItem[], count: 0 };
+    const run = { sources: files, files: new Map(files.flatMap((f) => this.workspace.get(f.id) ?? []).map((i) => [i.id, i])), file: active, project, output: [] as LogItem[], count: 0 };
     this.started = run;
-    // An example always starts with the same rows, so that it always gives the same result.
-    if (project === EXAMPLES) await this.rows.set(EXAMPLES, undefined, false);
+    if (hasFreshRows(project)) await this.rows.set(project, undefined, false);
     const data = await this.rows.of(project);
     const breaks = mode === 'plain' ? [] : this.debug.breaksIn(files);
     this.debug.start(files);
@@ -750,6 +767,7 @@ export class App {
     }
     this.panel.finish(outcome, this.tableNames(changes));
     if (outcome.kind === 'failed' || outcome.kind === 'errors') tap([14, 60, 14]);
+    if (outcome.kind !== 'stopped') void this.judge();
     void this.keepResults(outcome, changes);
     const words = { done: 'Finished in', stopped: 'Stopped after', failed: 'Ended by an error after' };
     this.statusText.textContent = 'ms' in outcome ? `${words[outcome.kind]} ${duration(outcome.ms)}` : 'Not started';
@@ -767,11 +785,11 @@ export class App {
     const { started } = this;
     this.started = undefined;
     if (!started) return;
-    const isExample = started.project === EXAMPLES;
+    const isKept = !hasFreshRows(started.project);
     try {
-      if (changes) await this.rows.merge(started.project, changes, !isExample);
-      if (changes && !isExample) void this.transfer.saveRows(started.project);
-      if (outcome.kind === 'done' && outcome.isClean && !isExample) {
+      if (changes) await this.rows.merge(started.project, changes, isKept);
+      if (changes && isKept) void this.transfer.saveRows(started.project);
+      if (outcome.kind === 'done' && outcome.isClean) {
         const { output, count, file } = started;
         for (const id of outcome.files) {
           const item = started.files.get(id);
@@ -792,6 +810,57 @@ export class App {
   private mergeErrors(fresh: Diagnostic[]): Diagnostic[] {
     const files = new Set(fresh.map((d) => d.file));
     return [...fresh, ...[...this.errors.values()].flat().filter((d) => !files.has(d.file))];
+  }
+
+  // ---- exercises
+
+  /** The exercise that somebody can do next. */
+  private get openExercise(): Exercise | undefined {
+    return EXERCISE_LIST.find((e) => this.workspace.get(exerciseFile(e))?.solved === undefined);
+  }
+
+  private showTask(): void {
+    const item = this.version ? undefined : this.activeItem;
+    const exercise = exerciseOf(item);
+    this.task.show(exercise && { exercise, number: EXERCISE_LIST.indexOf(exercise) + 1, count: EXERCISE_LIST.length, isSolved: item!.solved !== undefined, verdict: this.verdicts.get(item!.id) });
+  }
+
+  private nextExercise(step: number): void {
+    const next = EXERCISE_LIST[EXERCISE_LIST.indexOf(exerciseOf(this.activeItem)!) + step];
+    if (!next) return;
+    // The answers are safe, so the tabs need not pile up.
+    const before = this.view.active!;
+    this.open(exerciseFile(next));
+    this.closeTab(before);
+    this.panel.clear();
+    if (!this.runner.running) this.statusText.textContent = 'Ready';
+  }
+
+  private restartExercise(): void {
+    const item = this.activeItem;
+    const exercise = exerciseOf(item);
+    if (!item || !exercise || item.text === exercise.starter) return;
+    const before = item.text!;
+    this.verdicts.delete(item.id);
+    this.workspace.setText(item.id, exercise.starter);
+    this.showTask();
+    showToast('The first code is back', { label: 'Undo', run: () => this.workspace.setText(item.id, before) });
+  }
+
+  /** Looks closer at the answer that has just run. */
+  private async judge(): Promise<void> {
+    const { file, sources } = this.started ?? {};
+    const exercise = file === undefined ? undefined : exerciseOf(this.workspace.get(file));
+    if (!exercise) return;
+    const verdict = await this.runner.judge(sources!, exercise.checks);
+    if (!verdict) return;
+    this.verdicts.set(file!, verdict);
+    if (verdict.passed) this.workspace.solve(file!);
+    if (this.runner.running || this.view.active !== file) return;
+    this.panel.verdict(verdict.passed, verdict.passed ? 'Passed' : 'Not yet: look at the task');
+    this.statusText.textContent = verdict.passed ? 'Passed' : 'Not yet';
+    this.showTask();
+    if (verdict.passed) tap([12, 50, 24]);
   }
 
   // ---- the line above the editor
@@ -888,7 +957,7 @@ export class App {
 
   private async resetRows(): Promise<void> {
     const project = this.dataProject;
-    const isKept = project !== EXAMPLES;
+    const isKept = !hasFreshRows(project);
     const before = await this.rows.reset(project);
     void this.transfer.saveRows(project);
     this.refreshPanel();
@@ -916,6 +985,8 @@ export class App {
     const item = workspace.get(id)!;
     const folder = item.parent && workspace.get(item.parent)?.copyAs !== undefined ? item.parent : id;
     const copy = workspace.copy(folder, target.id);
+    const given = exerciseOf(item)?.given;
+    if (given && !workspace.files(target.id).some((f) => f.name.toLowerCase() === given.name.toLowerCase())) workspace.create('class', given.name, target.id, given.text);
     const files = workspace.tree(copy.id).filter(isFile);
     this.expanded.add(target.id);
     this.open(files.find((f) => f.name === item.copyAs)?.id ?? Transfer.firstFile(workspace, copy.id)!);
@@ -987,6 +1058,7 @@ export class App {
         : [{ label: 'Run step by step', icon: 'over', keys: 'F10', run: () => this.step('over') } as const]),
       { label: 'Set or remove a breakpoint', icon: 'pin', keys: 'F9', run: () => this.breakAtCursor() },
       ...(this.debug.hasBreaks() ? [{ label: 'Remove all breakpoints', icon: 'pin', run: () => this.debug.removeAll() }, { label: 'Run without breakpoints', icon: 'play', run: () => this.run('plain') }] as const : []),
+      ...(this.openExercise ? [{ label: 'Do the next exercise', icon: 'book', run: () => this.open(exerciseFile(this.openExercise!)) } as const] : []),
       { label: 'Build the project', icon: 'build', keys: `${ctrl}Shift+B`, run: () => void this.buildProject() },
       { label: 'Put the code in order', icon: 'wand', keys: 'Shift+Alt+F', run: () => (this.editor?.focus(), this.editor?.format?.()) },
       fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), fresh('New SQL script', 'sql'), fresh('New folder', 'folder'), fresh('New project', 'project'),

@@ -14,8 +14,8 @@ Read this first in a new session. "Continue" means: go on with the first open st
 8. **Done: published.** Repo https://github.com/faizalam70806/xforge, page https://faizalam70806.github.io/xforge/. Each push to main runs all tests and then updates the page.
 
 9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
-   - Done: the debugger.
-   - Next: exercises that check themselves, share links, F&O XML, offline use, a better editor for phones, more of X++, simple forms.
+   - Done: the debugger, exercises that check themselves.
+   - Next: share links, F&O XML, offline use, a better editor for phones, more of X++, simple forms.
    - Not started, needs a decision: accounts and cloud storage. They need a server.
 
 ## State of step 9
@@ -23,6 +23,9 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - Debugger, engine (`src/engine/debug.ts`): a program that starts with `debug` gets a `HALT` in front of each statement, all others stay as they are and lose no time. `state.debug` holds the breakpoints and how to go on. `Inspector` turns the values into text and gives what is inside of them on request. `linesToStop` tells which lines have a statement.
 - Debugger, page: `src/debugger.ts` (breakpoints, bar with the steps, values under the pointer), `ui/debug-view.ts` (Variables). The breakpoints are part of the look of the page (`view-state.ts`), not of the project. Run uses them when there are some.
 - Not in the debugger: conditions on breakpoints, changing a value, own expressions to watch, SQL scripts. On phones a click beside a line does nothing yet, but the steps work.
+
+- Exercises: `src/exercises.ts` has the tasks, `src/engine/judge.ts` checks an answer (output, calls with expected values, small programs that look closer, words that the code must have; 3 seconds at most), `ui/task-view.ts` is the sheet beside the code. In the tree they are items with `task`: the text can change and is stored, the name and the place cannot. Each one runs alone, on fresh practice rows.
+- `tests/exercises.test.ts` solves each exercise and checks that nobody passes with the first code. To add one, add it to the list; its `id` must never change, because the answers are stored with it.
 
 ## State of step 7
 

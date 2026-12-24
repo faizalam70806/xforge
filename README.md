@@ -22,6 +22,7 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 - **T-SQL.** A `.sql` file runs SELECT, INSERT, UPDATE, DELETE, MERGE, CREATE TABLE, procedures and more on the same rows. X++ can send SQL too, with `Connection` and `Statement`.
 - **Working versions.** Each run without an error keeps that version of the file, the last 20 of them. You can open, compare and restore them.
 - **Unit tests.** A class that extends SysTestCase shows for each test method whether it passed.
+- **26 exercises that check themselves**, from the first `info` to joins and transactions. Run calls your code with more values, says in plain words what is still wrong, and there are hints and a solution.
 - **26 examples** from easy to hard.
 
 ## What it cannot do

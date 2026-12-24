@@ -1,6 +1,6 @@
 // The tree of projects, folders and files.
 
-import { NameProblem, isFile, type Item, type ItemKind, type Workspace } from '../store/workspace.ts';
+import { isBound, NameProblem, isFile, type Item, type ItemKind, type Workspace } from '../store/workspace.ts';
 import { h, icon, iconButton, type IconName } from './dom.ts';
 import { choosePlace, showMenu, showMenuAt, type MenuEntry } from './overlay.ts';
 
@@ -147,7 +147,7 @@ export class Explorer {
         class: `row${item.id === host.activeFile() ? ' active' : ''}${errors ? ' has-errors' : ''}${item.fixed ? ' fixed' : ''}`,
         role: 'treeitem',
         tabindex: -1,
-        draggable: item.kind !== 'project' && !item.fixed,
+        draggable: item.kind !== 'project' && !isBound(item),
         'data-id': item.id,
         'aria-level': level + 1,
         'aria-expanded': folder && !hit ? String(this.isOpen(item)) : undefined,
@@ -162,6 +162,8 @@ export class Explorer {
       hit ? undefined : h('span', { class: 'twist' }, folder && icon('chevron')),
       icon(item.fixed && item.kind === 'project' ? 'book' : linked ? 'drive' : ICON[item.kind]),
       h('span', { class: 'row-name' }, item.name, item.kind === 'sql' && h('span', { class: 'ending' }, '.sql'), hit?.excerpt !== undefined && h('span', { class: 'excerpt' }, `${hit.line}: ${hit.excerpt}`)),
+      item.kind === 'project' && this.solved(item.id),
+      item.solved !== undefined && h('span', { class: 'solved', role: 'img', 'aria-label': 'Solved', title: 'Solved' }, icon('check')),
       linked && linked.status !== 'connected' && iconButton('unplugged', linked.status === 'lost' ? `Cannot find the folder ${linked.name}. Try again` : `Reconnect the folder ${linked.name}`, () => host.connect(item.id), 'row-link'),
       errors > 0 && h('span', { class: 'count', title: `${errors} ${errors === 1 ? 'error' : 'errors'}` }, String(errors)),
       this.itemMenu(item).length > 0 && iconButton('more', `More for ${item.name}`, (e) => showMenuAt(this.itemMenu(item), e.currentTarget as Element), 'row-more'),
@@ -169,6 +171,13 @@ export class Explorer {
     row.querySelector<HTMLElement>('.row-more')?.setAttribute('tabindex', '-1');
     this.makeDraggable(row, item);
     return row;
+  }
+
+  /** How many exercises of a project are solved. */
+  private solved(project: string): HTMLElement | undefined {
+    const tasks = this.host.workspace.children(project).filter((i) => i.task !== undefined);
+    const done = tasks.filter((i) => i.solved !== undefined).length;
+    return tasks.length ? h('span', { class: 'row-note' }, `${done} of ${tasks.length}`) : undefined;
   }
 
   private makeDraggable(row: HTMLElement, item: Item): void {
@@ -267,7 +276,7 @@ export class Explorer {
     let parent: string | null = null;
     if (kind !== 'project') {
       const near = workspace.get(inside ?? this.selected ?? this.host.activeFile() ?? '');
-      const place = near && !near.fixed ? near : workspace.projects[0];
+      const place = near && !isBound(near) ? near : workspace.projects[0];
       if (!place) return this.startCreate('project');
       parent = isFile(place) ? place.parent! : place.id;
       expanded.add(parent);
@@ -323,7 +332,7 @@ export class Explorer {
 
   private itemMenu(item: Item): MenuEntry[] {
     const { workspace } = this.host;
-    if (item.fixed) {
+    if (isBound(item)) {
       return [
         ...(isFile(item) ? [{ label: 'Open', run: () => this.host.open(item.id) }] : []),
         ...(item.copyAs !== undefined ? [{ label: 'Copy to my files', run: () => this.host.copy(item.id) }] : []),

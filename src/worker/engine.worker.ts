@@ -6,6 +6,8 @@ import { checkScript, compile as compileFresh, linesToStop, start, startScript, 
 import { format } from '../engine/format.ts';
 import { Scene } from '../engine/insight.ts';
 import type { Answer, Question } from '../engine/library/dialogs.ts';
+import { judge } from '../engine/judge.ts';
+import { practiceData } from '../engine/practice/rows.ts';
 import { occurrences, rename, usesOfType } from '../engine/rename.ts';
 import type { Host } from '../engine/runtime.ts';
 import { lineStarts, positionAt, type SourceFile } from '../engine/source.ts';
@@ -70,6 +72,8 @@ scope.onmessage = ({ data }) => {
       return scope.postMessage({ t: 'lines', id: data.id, lines: linesToStop(compile(data.files), data.file) });
     case 'run':
       return run(data);
+    case 'judge':
+      return scope.postMessage({ t: 'judged', id: data.id, verdict: judge(data.files, data.checks, practiceData, () => performance.now()) });
     case 'go':
       if (current?.id === data.id) current.go?.(data.go);
       return;

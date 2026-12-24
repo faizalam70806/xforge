@@ -3,6 +3,7 @@
 import type { Answer, Question } from '../engine/library/dialogs.ts';
 import type { Suggestion } from '../engine/complete.ts';
 import type { Breakpoint, Go, Shown, Stop, StoredData, TableView } from '../engine/engine.ts';
+import type { Checks, Verdict } from '../engine/judge.ts';
 import type { CallHint, Hint, Place } from '../engine/insight.ts';
 import type { Renamed } from '../engine/rename.ts';
 import type { Diagnostic, SourceFile } from '../engine/source.ts';
@@ -107,6 +108,7 @@ export class Runner {
     this.forget();
     this.started = performance.now();
     this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+      if (data.t === 'judged') return this.judging?.(data.verdict);
       if (data.id !== this.id) return;
       if (data.t === 'log') this.listener?.log(data.update);
       else if (data.t === 'ask') void this.ask(data.question);
@@ -124,6 +126,19 @@ export class Runner {
       this.replace(`The playground itself has a mistake: ${e.message}`);
     };
     this.worker.postMessage({ t: 'run', id: ++this.id, files, file, data, debug } satisfies Request);
+  }
+
+  private judging: ((verdict?: Verdict) => void) | undefined;
+
+  /** Checks the answer to an exercise after it has run. This ends by itself after a few seconds. */
+  judge(files: SourceFile[], checks: Checks): Promise<Verdict | undefined> {
+    this.judging?.();
+    // A worker that has replaced another one has not run anything yet.
+    if (!this.worker.onmessage) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      this.judging = (verdict) => (this.judging = undefined, resolve(verdict));
+      this.worker.postMessage({ t: 'judge', id: this.id, files, checks } satisfies Request);
+    });
   }
 
   /** Lets a paused program go on. */
@@ -170,6 +185,7 @@ export class Runner {
   private replace(problem?: string): void {
     this.worker.terminate();
     this.worker = createWorker();
+    this.judging?.();
     this.forget();
     this.end(problem ? { kind: 'nothing', reason: problem } : { kind: 'stopped', ms: performance.now() - this.started });
   }
