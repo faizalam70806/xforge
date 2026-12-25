@@ -16,7 +16,7 @@ Read this first in a new session. "Continue" means: go on with the first open st
 9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
    - Done: the debugger, exercises that check themselves, share links, F&O files in and out, offline use, a better editor for phones.
    - Done, more of X++: label files, text files, tables that extend a table, views, tables with validity periods, simple forms.
-   - Not started, needs a decision: accounts and cloud storage. They need a server.
+   - Not started, needs a decision: accounts and cloud storage. See "Accounts: what to decide".
 
 ## State of step 9
 
@@ -55,6 +55,19 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - Not in forms: more than one data source, other controls, lookups, a check of foreign keys, choosing several rows, temporary tables, menu items, form extensions and event handlers, forms in F&O files.
 - Unverified for forms, because only two pages about AX 2012 describe the order: `init` and `run` of the form run around those of the data source. A changed row is saved in front of another row, a click on a button and closing. `active` also runs when there is no row. What the code changes shows without `refresh`. `validateDelete` asks the question. A form reads 1,000 rows at most.
 - Not with inheritance: temporary tables, T-SQL, handlers for events of tables, `insert` of a record that was read through the base table. Unverified: a derived table takes over company, created and modified from the first table.
+
+- Before a push: the version that is live was opened, a program changed and run, then this version at the same address. The code, the kept version and the rows were still there. All tests pass in a fresh clone too.
+
+## Accounts: what to decide
+
+Nothing of this is built. The page still has no login and no server, and says so. Looked up in December 2026:
+
+- **Stay without accounts.** Costs nothing, and nobody else's data is in our hands. To take work to another computer there are the .zip file, a real folder (Chrome and Edge) and the share link.
+- **Firebase, plan Spark.** 1 GiB and each day 50,000 reads and 20,000 writes without cost; over that it stops instead of sending a bill (https://firebase.google.com/docs/projects/billing/firebase-pricing-plans, https://firebase.google.com/pricing).
+- **Supabase, plan Free.** 50,000 users a month and 500 MB, but a project pauses after a week with little use (https://supabase.com/pricing). For a small page that can happen often.
+- **Files in the GitHub account of the student.** The storage would be theirs, but the way back from the login needs a secret that a page without a server cannot keep (https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/authorizing-oauth-apps). Not settled whether it works without one.
+
+Proposal: stay without accounts until students ask for it. If it is wanted, take Firebase, as something that nobody has to use. It then needs a project that the owner creates, a privacy page (which data, where, how long), a button that deletes the account with all files, rules that let everybody read only their own files, and a way to deal with two computers that changed the same file.
 
 ## State of step 7
 
