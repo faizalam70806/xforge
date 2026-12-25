@@ -16,4 +16,8 @@ export const CODE_COLOURS: Record<Theme, Record<CodeColour, string>> = {
     surface: '241214', raised: '2b1618', ink: 'efe5e3', faint: '8f7270', line: '2f191b', rule: '4c2c2e', selection: '5e3337', hover: '3a2022',
     comment: 'a68c89', keyword: 'e2938f', type: 'dba0bd', function: 'e3b487', string: 'a4bcd4', number: 'b0b4e6', error: 'f6ab9b', warning: 'e9c68f',
   },
+  navy: {
+    surface: '0f1930', raised: '17233f', ink: 'e2e8f3', faint: '71809e', line: '14203b', rule: '2a3959', selection: '2c4473', hover: '1d2b4a',
+    comment: '8a99b6', keyword: '93b8ee', type: 'bcb3ec', function: 'e6cb9a', string: '98d0bd', number: 'e6abc2', error: 'f3a49d', warning: 'e8c690',
+  },
 };

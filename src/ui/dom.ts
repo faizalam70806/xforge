@@ -41,6 +41,7 @@ const ICONS = {
   close: 'M4 4l8 8 M12 4l-8 8',
   search: 'M7 2.8a4.2 4.2 0 1 0 0 8.4a4.2 4.2 0 0 0 0-8.4 M10.2 10.2l3.3 3.3',
   chevron: 'M6 3.8l4.2 4.2L6 12.2',
+  anchor: 'M8 2a1.600 1.600 0 1 0 0 3.200a1.600 1.600 0 0 0 0-3.200 M8 5.200v8.600 M5.500 7.400h5 M2.600 9.300c.3 2.800 2.500 4.500 5.400 4.500s5.100-1.700 5.400-4.500',
   flame: 'M8.2 1.6c.5 2.7 4 4.100 4 7.700a4.200 4.200 0 0 1-8.400 0c0-1.700.9-2.800 1.800-3.500.1 1.100.6 1.700 1.200 1.900C6.500 5.500 6.900 3.300 8.200 1.600z',
   sun: 'M8 5.2a2.8 2.8 0 1 0 0 5.6a2.8 2.8 0 0 0 0-5.6 M8 1.3v1.4 M8 13.3v1.4 M1.3 8h1.4 M13.3 8h1.4 M3.3 3.3l1 1 M11.7 11.7l1 1 M12.7 3.3l-1 1 M4.3 11.7l-1 1',
   moon: 'M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8z',
@@ -87,7 +88,7 @@ export function press(button: HTMLElement): void {
 /** A phone answers a key with a short tap. */
 export function addTaps(): void {
   addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch' && (e.target as Element).closest?.('.key:not(:disabled), .themes label, .choice button, .panel-tabs button')) tap(8);
+    if (e.pointerType === 'touch' && (e.target as Element).closest?.('.key:not(:disabled), .themes label, .next-theme, .choice button, .panel-tabs button')) tap(8);
   }, { passive: true });
 }
 

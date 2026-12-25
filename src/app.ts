@@ -45,8 +45,8 @@ import type { LogItem, Outcome } from './worker/protocol.ts';
 type RunMode = 'usual' | 'step' | 'plain';
 
 const CHECK_DELAY = 250;
-const THEMES: { theme: Theme; name: string; sign: 'sun' | 'moon' | 'flame' }[] = [
-  { theme: 'light', name: 'White', sign: 'sun' }, { theme: 'dark', name: 'Dark', sign: 'moon' }, { theme: 'red', name: 'Red', sign: 'flame' },
+const THEMES: { theme: Theme; name: string; sign: 'sun' | 'moon' | 'flame' | 'anchor' }[] = [
+  { theme: 'light', name: 'White', sign: 'sun' }, { theme: 'dark', name: 'Dark', sign: 'moon' }, { theme: 'red', name: 'Red', sign: 'flame' }, { theme: 'navy', name: 'Navy', sign: 'anchor' },
 ];
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
@@ -124,6 +124,8 @@ export class App {
   private readonly stepButton: HTMLButtonElement;
   private readonly stopButton: HTMLButtonElement;
   private readonly themeChoice: HTMLElement;
+  /** A phone has no room for the choice. There, one button goes from theme to theme. */
+  private readonly nextTheme: HTMLButtonElement;
   private readonly root: HTMLElement;
   private readonly statusText = h('span', { class: 'status-text', role: 'status' }, 'Ready');
   private readonly cursorText = h('span', { class: 'status-cursor' });
@@ -282,6 +284,7 @@ export class App {
     this.stopButton = h('button', { type: 'button', class: 'key stop', title: 'Stop the program (Shift+F5)', 'aria-label': 'Stop', disabled: true, onclick: () => this.runner.stop() }, icon('stop'));
     this.themeChoice = h('div', { class: 'themes', role: 'radiogroup', 'aria-label': 'Theme' }, ...THEMES.map(({ theme, name }) =>
       h('label', { title: `${name} theme`, 'data-choice': theme }, h('input', { type: 'radio', name: 'theme', value: theme, 'aria-label': name, onchange: () => this.useTheme(theme) }), h('span', {}))));
+    this.nextTheme = h('button', { type: 'button', class: 'next-theme', onclick: () => this.useTheme(this.themeAfter) }, h('span', {}));
     this.build();
     this.applyTheme();
     this.dark.addEventListener('change', () => this.applyTheme());
@@ -342,7 +345,7 @@ export class App {
           logo(),
         ),
         h('button', { type: 'button', class: 'finder', 'aria-label': 'Find a file or a command', onclick: () => this.find() }, icon('search'), h('span', {}, 'Find a file or a command'), h('kbd', {}, isMac ? '⌘P' : 'Ctrl P')),
-        h('div', { class: 'header-end' }, this.themeChoice, h('div', { class: 'keys' }, this.buildButton, this.stopButton, this.stepButton, this.runButton)),
+        h('div', { class: 'header-end' }, this.themeChoice, this.nextTheme, h('div', { class: 'keys' }, this.buildButton, this.stopButton, this.stepButton, this.runButton)),
       ),
       this.explorer.element,
       splitter({ label: 'Width of the file list', direction: 'vertical', get: () => view.sidebar, set: setSidebar, sign: 1 }),
@@ -1217,6 +1220,10 @@ export class App {
     return this.dark.matches ? 'dark' : 'light';
   }
 
+  private get themeAfter(): Theme {
+    return THEMES[(THEMES.findIndex(({ theme }) => theme === this.theme) + 1) % THEMES.length].theme;
+  }
+
   private useTheme(theme: Theme): void {
     this.view.theme = theme;
     this.storeView();
@@ -1231,6 +1238,9 @@ export class App {
     page.dataset.theme = theme;
     setTimeout(() => page.classList.remove('no-fade'), 60);
     for (const input of this.themeChoice.querySelectorAll('input')) input.checked = input.value === theme;
+    const nameOf = (one: Theme): string => THEMES.find((t) => t.theme === one)!.name.toLowerCase();
+    this.nextTheme.dataset.choice = theme;
+    this.nextTheme.title = this.nextTheme.ariaLabel = `Change from the ${nameOf(theme)} to the ${nameOf(this.themeAfter)} theme`;
     // The browser of a phone paints its own bar in this colour.
     document.querySelector<HTMLMetaElement>('meta[name=theme-color]')!.content = getComputedStyle(page).getPropertyValue('--body').trim();
     this.codeEditor?.setTheme(theme);

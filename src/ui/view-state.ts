@@ -1,7 +1,7 @@
 // What the page looks like: open tabs, open folders, sizes, theme. Only this browser needs it.
 // The page can be open twice. Then each browser tab keeps its own look, and a new one starts with the look saved last.
 
-export type Theme = 'light' | 'dark' | 'red';
+export type Theme = 'light' | 'dark' | 'red' | 'navy';
 
 export interface ViewState {
   tabs: string[];
