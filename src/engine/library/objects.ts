@@ -37,7 +37,7 @@ function parm(cls: string, name: string, at: number, type: Type, help: string): 
 // ---- Args: parm, the value and enum of parmEnum, parmObject, caller
 
 const ARGS: Builtin[] = [
-  create('Args', params(['_name?', STR]), 'Carries values to main or to a form.', () => ['', 0, null, null]),
+  create('Args', params(['_name?', STR]), 'Carries values to main or to a form. The name is that of the form.', ([name = '']) => ['', 0, null, null, name]),
   parm('Args', 'parm', 0, STR, 'A text for the called method.'),
   method('Args', 'parmEnum', [{ name: '_value', optional: true, onlyEnum: true }], INT, 'The value of an enum for the called method.', (f, [v], { program }) => {
     if (v !== undefined) f[1] = enumNumber(program, (v as Box).e!, (v as Box).v as number);
@@ -193,6 +193,11 @@ const SESSION: Builtin[] = [
     name: 'getPrefix', params: [], returns: STR, help: 'Gives what setPrefix put in front of the messages, also in the calling methods.',
     run: (_, context) => prefixes(context).join('\t'),
   },
+  method('ClassFactory', 'formRunClass', [{ name: '_args', type: classType('Args') }], classType('FormRun'), 'Makes the form that args.name names: args.name(formStr(MyForm)).', (_, [args], { program }) => {
+    const open = program.classes.find((c) => c.name === 'FormRun')?.statics.playgroundopen;
+    if (open === undefined || !program.classes.some((c) => c.form)) throw new RunError('This program knows no form. Write args.name(formStr(MyForm)) with the name of your form.');
+    throw new Invoke(open, [args]);
+  }),
   method('ClassFactory', 'globalObjectCache', [], classType('SysGlobalObjectCache'), 'Keeps containers while the program runs.', objectCache),
   { ...method('SysGlobalObjectCache', 'new', [], classType('SysGlobalObjectCache'), '', () => null), instance: false, help: 'Keeps containers while the program runs.', run: (_, context) => objectCache([], [], context) },
   method('SysGlobalObjectCache', 'insert', [...params(['_scope', STR], ['_key', CONTAINER], ['_value', CONTAINER])], VOID, 'Keeps a container under a scope and a key.', (f, [scope, key, v], { program }) => {

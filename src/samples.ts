@@ -1,6 +1,7 @@
 // The first project a new visitor finds. A test runs each file.
 
 import { writeEnumFile } from './engine/enums.ts';
+import { writeFormFile } from './engine/forms.ts';
 import { writeTableFile } from './engine/tables.ts';
 import { isClassName, type ItemKind } from './store/workspace.ts';
 
@@ -166,6 +167,7 @@ export function newFileText(kind: ItemKind, name: string): string {
       indexes: [{ name: 'IdIdx', fields: [key], unique: true }],
     });
   }
+  if (kind === 'form') return newFormText(name);
   if (kind === 'label') return 'Hello=Hello\n';
   if (kind === 'text') return '';
   if (kind === 'sql') return NEW_SCRIPT;
@@ -176,6 +178,25 @@ export const newViewText = (name: string): string => writeTableFile(`public clas
   label: '', type: 'Regular', company: false, created: false, modified: false, indexes: [],
   fields: ['CustTable.AccountNum', 'CustTable.CustGroup', 'CustGroup.Name'].map((from) => ({ name: from === 'CustGroup.Name' ? 'GroupName' : from.split('.')[1], type: '', label: '', mandatory: false, from })),
   view: { sources: [{ table: 'CustTable', name: '', on: '' }, { table: 'CustGroup', name: '', on: 'CustGroup.CustGroup == CustTable.CustGroup' }], ranges: [] },
+});
+
+/** A new form shows a practice table, so Run opens something at once. */
+const newFormText = (name: string): string => writeFormFile(`[Form]
+public class ${name} extends FormRun
+{
+    [Control("Button")]
+    class HelloButton
+    {
+        public void clicked()
+        {
+            super();
+            info("Hello from ${name}");
+        }
+    }
+}
+`, {
+  caption: name, table: 'CustGroup', edit: true, create: true, delete: true, buttons: [{ name: 'HelloButton', text: 'Say hello' }],
+  fields: [{ name: 'CustGroup', label: '', edit: false }, { name: 'Name', label: '', edit: true }, { name: 'PaymTermId', label: '', edit: true }],
 });
 
 function newClassText(name: string): string {

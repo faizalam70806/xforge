@@ -1,6 +1,7 @@
 // What a name in the code stands for: its type, its explanation and the place where it was written.
 // The hover help, the help with parameters, the suggestions behind a point and "go to definition" use it.
 
+import { outerField } from './forms.ts';
 import { findLabel, LABEL_ID } from './labels.ts';
 import type { MethodDecl, Stmt, Using } from './ast.ts';
 import { BUILTINS, builtinIndex, builtinSignature, memberIndex, SYSTEM_CLASSES, SYSTEM_OBJECTS, type Builtin } from './builtins.ts';
@@ -74,7 +75,7 @@ export function commentAbove(text: string, start: number): { help?: string; para
     const line = lines.pop()!.trim();
     // An attribute can stand between the comment and the name.
     if (!found.length && /^\[.*\]$/.test(line)) continue;
-    const comment = /^\/\/+ ?(.*)$/.exec(line);
+    const comment = /^\/\/+ ?(.*)$/.exec(line) ?? /^\/\*\* ?(.*?) ?\*\/$/.exec(line);
     if (!comment) break;
     found.unshift(comment[1]);
   }
@@ -107,7 +108,9 @@ export class Scene {
 
   /** The class around a position. */
   classAt(offset: number): ClassSymbol | undefined {
-    return [...this.symbols.classes.values()].find((c) => c.file === this.file && c.decl.start <= offset && offset <= c.decl.end);
+    // A form has classes inside of its class. The innermost one counts.
+    const around = [...this.symbols.classes.values()].filter((c) => c.file === this.file && c.decl.start <= offset && offset <= c.decl.end);
+    return around.sort((a, b) => a.decl.end - a.decl.start - (b.decl.end - b.decl.start))[0];
   }
 
   private methodAt(offset: number): MethodDecl | undefined {
@@ -266,6 +269,8 @@ export class Scene {
     const cls = this.classAt(offset);
     const field = cls && (cls.fields.get(word) ?? findField(cls.target ?? cls, word));
     if (field) return this.field(field);
+    const outer = cls?.form && word === 'element' ? { form: cls, field: undefined } : outerField(this.symbols, cls, word);
+    if (outer) return outer.field ? this.field(outer.field) : { title: `${outer.form.name} element`, help: 'The form itself.', type: typeOf(outer.form), place: placeOf(outer.form) };
     const system = SYSTEM_OBJECTS.get(word);
     return system ? { title: `${system} ${word}`, help: 'An object that every program has.', type: { k: 'class', name: system } } : undefined;
   }
@@ -276,7 +281,8 @@ export class Scene {
     const design = table?.fields.find((f) => f.name.toLowerCase() === name.toLowerCase());
     const text = this.symbols.units.find((u) => u.id === owner.file)?.bag.file.text ?? '';
     const own = !table ? commentAbove(text, decl.variable.start).help : undefined;
-    const kind = table ? `A field of the table ${owner.name}.` : isStatic ? `A variable of the class ${owner.name}, the same for all objects.` : `A variable of each ${owner.name}.`;
+    const part = decl.type.isHidden && (type.k === 'record' ? `The row of ${type.name} that is current in the form.` : /_ds$/i.test(name) ? `The data source of the form. It reads and saves the rows.` : 'A button of the form.');
+    const kind = part ? part : table ? `A field of the table ${owner.name}.` : isStatic ? `A variable of the class ${owner.name}, the same for all objects.` : `A variable of each ${owner.name}.`;
     return {
       title: `${typeName(type)} ${owner.name}${isStatic ? '::' : '.'}${name}`,
       help: [design?.label && design.label !== name ? `${design.label}.` : '', own ?? kind].filter(Boolean).join(' '), type,

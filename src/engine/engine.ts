@@ -5,7 +5,7 @@ import type { MethodDecl } from './ast.ts';
 import { sourceOffset, type ClassInfo, type FunctionCode, type Program } from './bytecode.ts';
 import { checkProject, type FieldSymbol, type FileUnit, type ProjectSymbols } from './checker.ts';
 import { ancestors, derivesFrom, dispatchTable, findAttribute, findField, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
-import { arrayStart, calculation, constantValue, defaultValue, generate, maker, starter, staticsOf, testStarter } from './codegen.ts';
+import { arrayStart, calculation, constantValue, defaultValue, formStarter, generate, maker, starter, staticsOf, testStarter } from './codegen.ts';
 import { showTable, type TableView } from './data/show.ts';
 import { Inspector, placeBreaks, stopLines, type Breakpoint, type Debugging, type Go, type OpenCall, type Shown, type Stop } from './debug.ts';
 import { loadData, storeTable, type Data, type StoredData } from './data/store.ts';
@@ -19,6 +19,7 @@ import type { Suggestion } from './complete.ts';
 import { suggestSql } from './sql/complete.ts';
 import { openSession, sessions } from './sql/run.ts';
 import { checkSql, type SqlHost } from './sql/session.ts';
+import { formCode, parseForm } from './forms.ts';
 import { DiagnosticBag, positionAt, type Diagnostic, type SourceFile } from './source.ts';
 import { isSystemFile, systemFiles } from './system/files.ts';
 import { eventsOf, HANDLER_FILE, writeHandlers } from './system/handlers.ts';
@@ -51,9 +52,10 @@ export function compile(all: SourceFile[]): Compilation {
     return {
       id: file.id,
       name: file.name,
-      ast: isEnum || isLabel ? { classes: [], usings: [], macros: [] } : parseFile(file.text, bag, isSystemFile(file.id)),
+      ast: isEnum || isLabel ? { classes: [], usings: [], macros: [] } : parseFile(file.text, bag, isSystemFile(file.id), file.kind === 'form'),
       enum: isEnum ? parseEnum(file, bag) : undefined,
       labels: isLabel ? parseLabels(file, bag) : undefined,
+      form: file.kind === 'form' ? parseForm(file, bag) : undefined,
       table: table && (practice ? { ...table, practice, cached: CACHED.has(file.name) } : table),
       bag,
       locals: [],
@@ -62,7 +64,7 @@ export function compile(all: SourceFile[]): Compilation {
   };
   const units: FileUnit[] = [...files, ...PRACTICE_TABLES].map(read);
   const handlers = writeHandlers(units);
-  units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' || f.kind === 'label' ? [] : [f.text])), handlers?.file.text ?? '']).map(read));
+  units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' || f.kind === 'label' ? [] : f.kind === 'form' ? [f.text, 'FormRun'] : [f.text])), handlers?.file.text ?? '']).map(read));
   if (handlers) units.push(read(handlers.file));
   const symbols = checkProject(units);
   handlers?.report(units.at(-1)!.bag);
@@ -192,6 +194,7 @@ function prepare(compilation: Compilation, file: string, host: Host, entry?: Sta
   if (unit.enum) return { ok: false, reason: 'An enum cannot run. Open a class to start it.' };
   if (unit.labels) return { ok: false, reason: 'A label file cannot run. Open a class to start it.' };
   if (unit.table && !entry) return { ok: false, reason: 'A table cannot run. Open a class to start it.' };
+  if (unit.form && !entry) return startForm(symbols, used, unit, host, options);
   const candidates = unit.ast.classes.map((c) => symbols.classes.get(c.name.toLowerCase())!);
   const tested = candidates.find((c) => isTestClass(c) && !c.methods.has('main'));
   let index = unit.ast.loose?.info!.index;
@@ -220,6 +223,16 @@ function prepare(compilation: Compilation, file: string, host: Host, entry?: Sta
   if (wrong) return { ok: false, diagnostics: [wrong] };
   const entryPoint = symbols.methods[index];
   program.functions.push(starter(entryPoint.method, entryPoint.unit.id, symbols.staticInits.filter((m) => used.includes(symbols.methods[m.info!.index].unit))));
+  return { ok: true, execution: new Execution(symbols, program, host, options) };
+}
+
+/** Run on a form opens it. */
+function startForm(symbols: ProjectSymbols, used: FileUnit[], unit: FileUnit, host: Host, options?: StartOptions): StartResult {
+  const program = link(symbols, new Set(used), Boolean(options?.debug));
+  const wrong = fillStartValues(program, symbols, new Set(used));
+  if (wrong) return { ok: false, diagnostics: [wrong] };
+  const start = symbols.classes.get('formrun')!.methods.get('playgroundstart')!;
+  program.functions.push(formStarter(start, unit.name, unit.id, symbols.staticInits.filter((m) => used.includes(symbols.methods[m.info!.index].unit))));
   return { ok: true, execution: new Execution(symbols, program, host, options) };
 }
 
@@ -270,6 +283,7 @@ function link(symbols: ProjectSymbols, used: Set<FileUnit>, canPause = false): P
       kinds: ancestors(cls).map((c) => c.name.toLowerCase()),
       system: cls.system,
       table: cls.table && tableCode(cls, cls.table, tables),
+      form: usable ? formCode(symbols, cls) : undefined,
       about: aboutClass(cls),
       events: files.has(HANDLER_FILE) && cls.table ? eventFunctions(symbols, cls) : undefined,
     };
@@ -428,6 +442,7 @@ export class Execution {
     this.symbols = symbols;
     this.program = program;
     this.options = options;
+    host = { ...host, placeOf: (file, offset) => ({ file, ...this.place(file, offset) }) };
     this.host = host;
     if (tests) {
       this.tests = { ...tests, at: 0, passed: 0, steps: 0 };

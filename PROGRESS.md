@@ -15,8 +15,7 @@ Read this first in a new session. "Continue" means: go on with the first open st
 
 9. **In work: more upgrades**, in this order. Each one is tested and committed before the next.
    - Done: the debugger, exercises that check themselves, share links, F&O files in and out, offline use, a better editor for phones.
-   - More of X++: label files, text files, tables that extend a table, views and tables with validity periods are done. Next: simple forms.
-   - After that: simple forms.
+   - Done, more of X++: label files, text files, tables that extend a table, views, tables with validity periods, simple forms.
    - Not started, needs a decision: accounts and cloud storage. They need a server.
 
 ## State of step 9
@@ -50,6 +49,11 @@ Read this first in a new session. "Continue" means: go on with the first open st
 - Tables with validity periods: `periods` in the settings line of the design (type, index with the key, gaps), checked in `src/engine/periods.ts`. `data/periods.ts` finds the valid rows for a search and keeps the periods apart in an update. The rules come from Microsoft's pages "Effects of Valid Time State Tables on Read and Write Operations" and "Date effectivity". What they leave open stops the program: an insert that overlaps, a change that covers a whole other period, a new period for a row that is not valid now or that starts today.
 - Unverified for validity periods: after an update with CreateNewTimePeriod the variable holds the new row, the new row has the new RecId, and the old one ends a day (or a second) before now. SQL scripts see and change all rows without these rules, as a database does.
 - Unverified for views: with totals, the fields without one make the groups, no rows give no group, and RecId is 1010 for each row. Not there: views from a query object, computed columns, outer joins, T-SQL on a view of X++, and views in F&O files.
+- Simple forms: a form file is a class that extends FormRun, with a design behind it as in a table file (`src/engine/forms.ts`: caption, table, what somebody may do, fields, buttons). The checker gives the form the hidden variables `Table`, `Table_ds` and one for each button, and turns the classes inside of it into classes such as `Form.CustTable`. FormRun, FormDataSource, FormButtonControl, FormDataObject and FormDesign are X++ (`system/forms.ts`). `library/forms.ts` makes the parts and the `FormView` that the page shows.
+- The form and the page take turns: `formEvent` stops the program with a question of the kind `form`, and the answer is one thing that somebody did (`row`, `edit`, `new`, `save`, `undo`, `delete`, `click`, `close`). `ui/form-window.ts` shows it over the editor and keeps what somebody does while the program is busy. An error in a method goes to the Infolog, and the form stays open.
+- The record of a form is one object, shared by the form and its data source. So these stop with "Not supported yet": another value for it, a select into it, and `update` or `delete` of it in the code. `Table_ds.write()` and `delete()` do that.
+- Not in forms: more than one data source, other controls, lookups, a check of foreign keys, choosing several rows, temporary tables, menu items, form extensions and event handlers, forms in F&O files.
+- Unverified for forms, because only two pages about AX 2012 describe the order: `init` and `run` of the form run around those of the data source. A changed row is saved in front of another row, a click on a button and closing. `active` also runs when there is no row. What the code changes shows without `refresh`. `validateDelete` asks the question. A form reads 1,000 rows at most.
 - Not with inheritance: temporary tables, T-SQL, handlers for events of tables, `insert` of a record that was read through the base table. Unverified: a derived table takes over company, created and modified from the first table.
 
 ## State of step 7
@@ -180,6 +184,7 @@ No source answers these. The behaviour here is an assumption:
 - The time zone of the user is always UTC.
 - An array as a parameter is shared with the caller. For an assignment this is confirmed (case pH93).
 - What the variable of a `while select` holds after the loop ends (here it is empty).
+- List, Set, Map, Array and Struct keep a copy of a record, and give a copy. For a container this is confirmed (case pM88). Until December 2026 they shared it, so a list that a `while select` had filled held the same record many times.
 - update_recordset, delete_from and insert_recordset outside of a transaction work here when the table has no method of its own for it.
 - Reals are stored with all their digits. A real database cuts them at the number of decimals of the field.
 - Only CustGroup gives all fields for a `select` with a list of fields over its unique index (case pM24). Other cached tables of F&O probably do the same.

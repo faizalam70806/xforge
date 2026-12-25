@@ -16,6 +16,7 @@ import { QueryChecker } from './select.ts';
 import { FUNCTION_HABITS, METHOD_HABITS, TEXT_HABITS, TEXT_HINTS, TYPE_HABITS } from './habits.ts';
 import { near, nearest } from './near.ts';
 import { change, type DiagnosticBag, type DiagnosticCode, type Fix } from './source.ts';
+import { checkForm, formDecls, outerField, type FormInfo } from './forms.ts';
 import { endOfLine, fieldDecl, fieldId, isOff, SYSTEM_FIELDS, tableDecl, type TableInfo } from './tables.ts';
 import {
   ANYTYPE, aType, BOOLEAN, CONTAINER, DATE, ERROR, EXTENDED, EXTENDED_TYPES, GUID, INT, INT64, isMembered, isNumber, isWhole, NULL, REAL, sameType, STR,
@@ -43,6 +44,8 @@ export interface FileUnit {
   labels?: LabelFile;
   /** Set for a table file. */
   table?: TableInfo;
+  /** Set for a form file. */
+  form?: FormInfo;
   bag: DiagnosticBag;
   locals: LocalInfo[];
   /** Ids of the files whose classes and enums this file uses. */
@@ -101,12 +104,21 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
   }
   // Fields and values of enums can have an id for a label.
   for (const unit of units) {
-    for (const named of [...(unit.enum?.elements ?? []), ...(unit.table ? [unit.table, ...unit.table.fields] : [])]) {
+    for (const named of [...(unit.enum?.elements ?? []), ...(unit.table ? [unit.table, ...unit.table.fields] : []), ...(unit.form?.fields ?? [])]) {
       const found = named.label.startsWith('@') ? findLabel(symbols.labels, named.label) : undefined;
       if (!found?.row) continue;
       named.label = found.row.text;
       unit.uses.add(found.file.file);
     }
+    const { form } = unit;
+    if (!form) continue;
+    const shown = (text: string): string => {
+      const found = text.startsWith('@') ? findLabel(symbols.labels, text) : undefined;
+      if (found?.row) unit.uses.add(found.file.file);
+      return found?.row?.text ?? text;
+    };
+    form.caption = shown(form.caption);
+    for (const button of form.buttons) button.text = shown(button.text);
   }
   for (const unit of units) {
     if (unit.enum) {
@@ -117,8 +129,9 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
     }
   }
   for (const unit of units) {
-    const { table } = unit;
+    const { table, form } = unit;
     if (table) unit.ast.classes = [tableDecl(unit.bag.file, table, unit.ast.classes, unit.bag)];
+    if (form) unit.ast.classes = formDecls(unit.bag.file, form, unit.ast.classes, unit.bag);
     for (const decl of unit.ast.classes) {
       const key = decl.name.toLowerCase();
       const where = taken(key, unit);
@@ -136,7 +149,7 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
         }
       }
       symbols.classes.set(key, {
-        name: decl.name, file: unit.id, decl, index: symbols.classes.size, methods, fields: new Map(), system: 'Object', interfaces: [], extensions: [], size: 0, starters: [], table,
+        name: decl.name, file: unit.id, decl, index: symbols.classes.size, methods, fields: new Map(), system: 'Object', interfaces: [], extensions: [], size: 0, starters: [], table, form: decl.outer ? undefined : form,
       });
     }
   }
@@ -147,6 +160,7 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
   for (const checker of checkers) checker.signatures();
   layout(symbols.classes.values());
   checkMembers(symbols);
+  for (const cls of symbols.classes.values()) if (cls.form) checkForm(symbols, cls, units.find((u) => u.id === cls.file)!.bag);
   for (const checker of checkers) checker.bodies();
   return symbols;
 }
@@ -300,12 +314,17 @@ export class FileChecker {
   }
 
   isVariable(name: string): boolean {
-    return this.find(name) !== undefined || this.ownField(name.toLowerCase()) !== undefined;
+    return this.find(name) !== undefined || this.anyField(name.toLowerCase()) !== undefined;
+  }
+
+  /** A variable of the class, or of the form around it. */
+  private anyField(key: string): FieldSymbol | undefined {
+    return this.ownField(key) ?? outerField(this.symbols, this.cls, key)?.field;
   }
 
   /** The table of a variable. */
   recordOf(name: string): ClassSymbol | undefined {
-    const type = this.find(name)?.type ?? this.ownField(name.toLowerCase())?.type;
+    const type = this.find(name)?.type ?? this.anyField(name.toLowerCase())?.type;
     return type?.k === 'record' ? this.classOf(type.name) : undefined;
   }
 
@@ -530,6 +549,11 @@ export class FileChecker {
   }
 
   private resolve(ref: TypeRef, isField = false): Type {
+    if (ref.isHidden) {
+      const cls = this.symbols.classes.get(ref.name.toLowerCase());
+      if (cls) this.unit.uses.add(cls.file);
+      return !cls ? ERROR : cls.table ? recordType(cls) : { k: 'class', name: cls.name };
+    }
     if (ref.args || ref.ranks || ref.name.includes('.')) return this.net.type(ref)!;
     const word = ref.name.toLowerCase();
     // A project can have a class Price. The practice tables still mean the type of the system, and so does a field, which cannot be a class.
@@ -593,7 +617,7 @@ export class FileChecker {
   /** The names of all types, for "Did you mean". */
   private typeNames(): string[] {
     const own = [...this.symbols.classes.values(), ...this.symbols.enums.values()].map((x) => x.name);
-    return [...own, ...SYSTEM_CLASSES.values(), ...EXTENDED.map((t) => t.name), ...Object.keys(PRIMITIVES)].filter((n) => !/^playground/i.test(n));
+    return [...own, ...SYSTEM_CLASSES.values(), ...EXTENDED.map((t) => t.name), ...Object.keys(PRIMITIVES)].filter((n) => !/^playground|\./i.test(n));
   }
 
   /** The names of the methods and variables that a value has. */
@@ -986,6 +1010,12 @@ export class FileChecker {
   }
 
   /** Something that gets a value. */
+  /** The record, the data source or a button of a form. The form itself makes them, and they belong together. */
+  isPartOfForm(e: Expr, name: string): boolean {
+    const owner = e.k === 'field' && e.x.type?.k === 'class' ? this.symbols.classes.get(e.x.type.name.toLowerCase()) : undefined;
+    return owner?.form !== undefined && findField(owner, name)?.decl.type.isHidden === true;
+  }
+
   private target(e: Expr): Expr {
     if (e.k === 'name' || e.k === 'member' || e.k === 'staticMember') {
       const { start, end } = e;
@@ -997,6 +1027,9 @@ export class FileChecker {
         found.type = ERROR;
       } else if (found.k === 'field' && found.x.type?.k === 'record' && found.index < SYSTEM_FIELDS.length) {
         this.bag.unsupported(`a value for the field ${name}, which the system fills`, start, end);
+        found.type = ERROR;
+      } else if (this.isPartOfForm(found, name)) {
+        this.bag.unsupported(`another value for ${name}, which belongs to the form. Change its fields, or declare another variable`, start, end);
         found.type = ERROR;
       } else if (found.k !== 'name' && found.k !== 'static' && found.k !== 'field') {
         this.bag.add('name', `${name} cannot get a value.`, start, end);
@@ -1308,6 +1341,8 @@ export class FileChecker {
       e.type = ERROR;
       return e;
     }
+    const outer = this.outside(key, e);
+    if (outer) return outer;
     const system = SYSTEM_OBJECTS.get(key);
     if (!system && isNamespace(e.name)) {
       this.bag.add('name', `${e.name} is a namespace of .NET. A static method or value needs :: in front of its name, such as System.Math::Abs(-1).`, e.start, e.end);
@@ -1323,6 +1358,17 @@ export class FileChecker {
       e.start, e.end, better === undefined ? [] : [change(better, e.start, e.end)],
     );
     return e;
+  }
+
+  /** element, which is the form, and the variables of the form for the code of its data source and buttons. */
+  private outside(key: string, { start, end }: { start: number; end: number }): Expr | undefined {
+    if (key === 'element' && this.cls?.form) return this.self(start, end);
+    const found = outerField(this.symbols, this.cls, key);
+    if (!found) return undefined;
+    const { form, field, link } = found;
+    if (field?.isStatic) return this.staticField(field, start, end);
+    const element: Expr = { k: 'field', x: this.self(start, end), index: link, type: { k: 'class', name: form.name }, start, end };
+    return field ? { k: 'field', x: element, index: field.index, type: field.type, start, end } : element;
   }
 
   /** A variable of this class, of its base classes, or of the class that it extends. */
@@ -1790,6 +1836,10 @@ export class FileChecker {
       case 'formstr':
       case 'menuitemdisplaystr':
         if (word === 'literalstr' && first?.k === 'str') return text(first.value);
+        if (word === 'formstr' && first?.k === 'name' && e.args.length === 1) {
+          const form = this.symbols.classes.get(first.name.toLowerCase());
+          if (form?.form) return (this.use(form), text(form.name));
+        }
         return first?.k === 'name' && e.args.length === 1 ? text(first.name) : wrong('a name');
       case 'funcname':
         if (e.args.length) return undefined;
@@ -2008,9 +2058,14 @@ export class FileChecker {
   }
 
   private new(e: Extract<Expr, { k: 'new' }>): Expr {
+    const cls = e.ref ? undefined : this.classOf(e.cls);
+    // new FormRun(args) makes the form that args names, as classFactory.formRunClass(args) does.
+    if (cls?.name === 'FormRun' && isSystemFile(cls.file) && !isSystemFile(this.unit.id)) {
+      const { start, end, args } = e;
+      return this.value({ k: 'staticCall', cls: cls.name, name: 'playgroundOpen', nameStart: start, nameEnd: end, args, start, end });
+    }
     e.args = e.args.map((a) => this.value(a));
     e.type = ERROR;
-    const cls = e.ref ? undefined : this.classOf(e.cls);
     if (!cls && (e.ref || !SYSTEM_CLASSES.has(e.cls.toLowerCase()))) {
       const net = this.net.type(e.ref ?? { name: e.cls, start: e.start, end: e.end });
       if (net) return net.k === 'clr' ? this.net.create(net.name, e) : e;

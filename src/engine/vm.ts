@@ -4,8 +4,7 @@
 import type { BinaryOp } from './ast.ts';
 import { anyBinary, divisionByZero } from './anytype.ts';
 import { BUILTINS, type Builtin } from './builtins.ts';
-import { isSystemFile } from './system/files.ts';
-import { ANY_OPERATORS, GOES_ON_THROWING, sourceOffset, type ArrayStart, type FunctionCode, type Program } from './bytecode.ts';
+import { ANY_OPERATORS, GOES_ON_THROWING, placeOf, sourceOffset, type ArrayStart, type FunctionCode, type Program } from './bytecode.ts';
 import { systemMember } from './classes.ts';
 import { pausesAt, type Breakpoint, type Debugging, type Go } from './debug.ts';
 import { catches, rememberException, runClr } from './clr/run.ts';
@@ -877,13 +876,6 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
 export function goOn(state: VmState, go: Go): void {
   Object.assign(state.debug!, { go, depth: state.frames.length });
   state.status = 'running';
-}
-
-/** Where the program stands. Inside of a class of the system, this is the line of the project that called it. */
-function placeOf(program: Program, frames: Frame[]): { file: string; offset: number } {
-  const frame = frames.findLast((f) => !isSystemFile(program.functions[f.fn].file)) ?? frames.at(-1)!;
-  const fn = program.functions[frame.fn];
-  return { file: fn.file, offset: sourceOffset(fn, frame.ip - 1) };
 }
 
 /** Lets a waiting program go on. */

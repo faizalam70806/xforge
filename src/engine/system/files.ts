@@ -2,6 +2,7 @@
 // and methods come from Dynamics 365. A file takes part when the project, or another one of these files, names its class.
 
 import type { SourceFile } from '../source.ts';
+import { FORM_SOURCES } from './forms.ts';
 
 const SOURCES: Record<string, string> = {
   RunBase: `public abstract class RunBase
@@ -762,6 +763,8 @@ const SOURCES: Record<string, string> = {
 `,
 };
 
+Object.assign(SOURCES, FORM_SOURCES);
+
 const FILES = new Map(Object.entries(SOURCES).map(([name, text]) => [name.toLowerCase(), { id: `system:${name}`, name, text } as SourceFile]));
 
 /** The names of these classes, for the editor and for the check that no class of a project has the same one. */
@@ -776,7 +779,9 @@ export function systemFiles(texts: string[]): SourceFile[] {
   const found = new Set<SourceFile>();
   const read = (text: string): void => {
     for (const [word] of text.matchAll(WORD)) {
-      const file = FILES.get(word.toLowerCase());
+      const key = word.toLowerCase();
+      // classFactory.formRunClass(args) gives a FormRun.
+      const file = FILES.get(key === 'formrunclass' ? 'formrun' : key);
       if (!file || found.has(file)) continue;
       found.add(file);
       read(file.text);

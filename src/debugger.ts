@@ -235,9 +235,11 @@ export class Debugger {
     let found: Shown | undefined;
     for (const [i, name] of path.entries()) {
       found = named(list, name);
-      const self = i === 0 && !found ? named(list, 'this') : undefined;
-      // A variable of the object can stand there without this.
-      if (self?.ref !== undefined) found = named(await this.host.runner.inside(self.ref), name);
+      // A variable of the object can stand there without this. In a button of a form, so can one of the form.
+      for (const around of ['this', 'element']) {
+        const self = i === 0 && !found ? named(list, around) : undefined;
+        if (self?.ref !== undefined) found = named(await this.host.runner.inside(self.ref), name);
+      }
       if (!found) return undefined;
       if (i < path.length - 1) list = found.ref === undefined ? [] : await this.host.runner.inside(found.ref);
     }

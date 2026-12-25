@@ -322,6 +322,7 @@ function writable(context: Context, rec: Rec, verb: string): { table: TableCode;
     throw new RunError(`${table.name}: ${message}`);
   };
   if (!rec.f[RECID]) stop(`This record is empty, so there is nothing to ${verb}.`);
+  if (rec.b.ofForm) unsupported(`${verb} of the record of a form in the code. Use ${table.name}_ds.${verb === 'update' ? 'write' : 'delete'}(), or select the row into another variable`);
   if (rec.b.update === undefined) {
     if (rec.b.forUpdate) unsupported(`${verb} of a record that was read before selectForUpdate`);
     if (rec.b.inserted) unsupported(`${verb} after insert without a new select forupdate`);

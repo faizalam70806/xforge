@@ -10,6 +10,7 @@ import {
 import { endOfLine, RELATION, relationOf } from './tables.ts';
 import { sameType, typeName, type Type } from './types.ts';
 import { checkPeriods } from './periods.ts';
+import { isSystemFile } from './system/files.ts';
 import { checkViews, linkViews } from './views.ts';
 
 interface Entry {
@@ -20,6 +21,9 @@ interface Entry {
 function entries(symbols: ProjectSymbols): Entry[] {
   return [...symbols.classes.values()].map((cls) => ({ cls, unit: symbols.units.find((u) => u.id === cls.file)! }));
 }
+
+/** Only the parts of a form file extend these. */
+const FORM_PARTS = /^Form(Run|Design|DataSource|DataObject|ButtonControl)$/i;
 
 const missing = (what: string): string => `The ${what} does not exist in this project. If it belongs to Dynamics 365, it is not supported yet.`;
 
@@ -48,6 +52,8 @@ export function linkClasses(symbols: ProjectSymbols): void {
         else cls.system = system;
       } else {
         unit.uses.add(found.file);
+        const part = FORM_PARTS.test(found.name) && isSystemFile(found.file) && !base.isHidden && !isSystemFile(unit.id);
+        if (part) report(found.name.toLowerCase() === 'formrun' ? 'A form needs a file of its own kind. Make one with New form.' : `A class cannot extend ${found.name}. Put it inside of a form file.`);
         if (found.decl.isInterface !== decl.isInterface) {
           report(decl.isInterface ? `${found.name} is a class. An interface extends another interface.` : `${found.name} is an interface. Use implements.`);
         } else if (found.decl.modifiers.includes('final')) report(`${found.name} is final, so no class can extend it.`);
@@ -347,7 +353,8 @@ function attributes(symbols: ProjectSymbols, { bag, uses }: FileUnit, list: Meth
     const key = a.name.toLowerCase();
     const cls = symbols.classes.get(key) ?? symbols.classes.get(`${key}attribute`);
     if (!cls) {
-      if (/^form\w*eventhandler$/.test(key)) bag.unsupported(`${a.name}, because the playground has no forms`, a.start, a.end);
+      if (/^form\w*eventhandler$/.test(key)) bag.unsupported(`${a.name}. Put the code into the form itself`, a.start, a.end);
+      else if (/^form(attribute)?$/.test(key)) bag.add('name', 'A form needs a file of its own kind. Make one with New form.', a.start, a.end);
       else bag.add('unknown', missing(`attribute ${a.name}`), a.start, a.end);
     } else {
       uses.add(cls.file);

@@ -3,7 +3,7 @@
 import { decCompare, type Dec } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import {
-  aKind, compareText, isObj, kindOf, RunError, there, unsupported, type Box, type Con, type Kind, type Obj, type Value,
+  aKind, compareText, element as ownRecord, isObj, kindOf, RunError, there, unsupported, type Box, type Con, type Kind, type Obj, type Value,
 } from '../runtime.ts';
 import { ANYTYPE, BOOLEAN, CONTAINER, INT, STR, type Type } from '../types.ts';
 import type { Builtin, BuiltinParameter } from './builtin.ts';
@@ -28,11 +28,11 @@ export function typesName(type: number): string {
   return Object.entries(Types).find(([, value]) => value === type)![0];
 }
 
-/** Collections take only values of their type (reference, collection classes). */
+/** Collections take only values of their type (reference, collection classes). Of a record they keep a copy, as a container does (conformance pM88). */
 function element(type: number, v: Value, isKey = false): Value {
   // The reference: null is neither an element of a Set nor a key of a Map.
   if (isKey && v === null) throw new RunError('null cannot be an element of a Set or a key of a Map.');
-  if (type === Types.AnyType || FITS[type]?.includes(kindOf(v))) return v;
+  if (type === Types.AnyType || FITS[type]?.includes(kindOf(v))) return ownRecord(v);
   return unsupported(`${aKind(v)} in a collection of Types::${typesName(type)}`);
 }
 
@@ -94,7 +94,7 @@ const method = (
   owner: string, name: string, params: BuiltinParameter[], returns: Type, help: string, run: (self: Obj, args: Value[]) => Value, isStatic = false,
 ): Builtin => ({
   name, cls: owner, instance: !isStatic, params, returns, help, elements: true,
-  run: isStatic ? (args) => run(null!, args) : ([self, ...args]) => run(there(self), args),
+  run: isStatic ? (args) => run(null!, args) : ([self, ...args]) => ownRecord(run(there(self), args)),
 });
 const create = (owner: string, params: BuiltinParameter[], help: string, run: (args: Value[]) => Value[]): Builtin =>
   ({ name: 'new', cls: owner, params, returns: cls(owner), help, elements: true, run: (args) => ({ cls: owner, f: run(args) }) });
@@ -406,7 +406,7 @@ const STRUCT: Builtin[] = [
   method('Struct', 'valueIndex', [INDEX, SETS], ANYTYPE, 'Gives the value at a position from 1 on, or replaces it.', (o, [index, v]) => change(o, atIndex(o, index), v)),
   method('Struct', 'add', [NAME, VALUE], BOOLEAN, 'Adds a field with a value. It is false when the name is there already.', (o, [name, v]) => {
     const type = Number(Object.entries(FITS).find(([, kinds]) => kinds.includes(kindOf(v)))?.[0]);
-    return addField(o, name as string, type, v);
+    return addField(o, name as string, type, ownRecord(v));
   }),
   method('Struct', 'exists', [NAME], BOOLEAN, 'Tells whether there is a field with this name.', (o, [name]) => list(o, 0).some((n) => compareText(n as string, name as string) === 0)),
   method('Struct', 'fields', [], INT, 'Counts the fields.', (o) => list(o, 0).length),

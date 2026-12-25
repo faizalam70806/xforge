@@ -132,6 +132,11 @@ test('what the playground writes for F&O can be read again and still runs', () =
       assert.match(writeModel('Mine', files.map((f): FoFile => ({ ...f, kind: f.kind ?? 'class' }))).left.join(), /^CustOrderTotals: views are not written for F&O yet$/);
       continue;
     }
+    // A form here is far from one of F&O, so nothing pretends to be one.
+    if (files.some((f) => f.kind === 'form')) {
+      assert.match(writeModel('Mine', files.map((f): FoFile => ({ ...f, kind: f.kind ?? 'class' }))).left.join(), /^LendingDesk: a form of the playground is much simpler than one of F&O\./);
+      continue;
+    }
     const own = files.filter((f) => f.kind !== 'sql').map((f): FoFile => ({ name: f.name, kind: f.kind ?? 'class', text: f.text }));
     const { left } = writeModel('Mine', own);
     assert.deepEqual(left, [], title);

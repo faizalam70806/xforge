@@ -5,6 +5,7 @@ import { decParse, decToText, type Dec } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import { Ask, enumInfo, RunError, unsupported, type Con, type Obj, type Value } from '../runtime.ts';
 import type { Program } from '../bytecode.ts';
+import type { FormView } from './forms.ts';
 import { ANYTYPE, BOOLEAN, EXTENDED_TYPES, STR, typeKey, type Type } from '../types.ts';
 import { params, type Builtin } from './builtin.ts';
 import { classType, create, method, VOID } from './objects.ts';
@@ -26,7 +27,7 @@ export interface QuestionField {
 }
 
 /** What the program wants to know. The page shows it, and answers with a button and the texts of the fields. */
-export interface Question {
+export interface DialogQuestion {
   kind: 'dialog' | 'box';
   level: 'info' | 'warning' | 'error' | 'question';
   title: string;
@@ -37,7 +38,10 @@ export interface Question {
   fields: QuestionField[];
 }
 
+export type Question = DialogQuestion | FormView;
+
 export interface Answer {
+  /** For a form: what somebody did, such as click or row, with the details as values. */
   button: string;
   values?: string[];
 }
@@ -53,7 +57,7 @@ function nameOf(button: Value): string {
   return Object.entries(DialogButton).find(([, v]) => v === button)![0];
 }
 
-function choice(name: string, buttons: Question['buttons'], help: string): Builtin {
+function choice(name: string, buttons: DialogQuestion['buttons'], help: string): Builtin {
   return {
     name, cls: 'Box', help, returns: BUTTON,
     params: params(['_text', STR], ['_defaultButton', BUTTON], ['_title?', STR]),
@@ -63,7 +67,7 @@ function choice(name: string, buttons: Question['buttons'], help: string): Built
   };
 }
 
-function notice(name: string, level: Question['level'], help: string): Builtin {
+function notice(name: string, level: DialogQuestion['level'], help: string): Builtin {
   return {
     name, cls: 'Box', help, returns: VOID,
     params: params(['_text', STR], ['_title?', STR]),
@@ -106,7 +110,7 @@ function toInput(field: Obj, program: Program): QuestionField {
   return { ...inputOf(key, label, value, program), ...(help ? { help } : {}), ...(isLocked ? { isLocked } : {}) };
 }
 
-function inputOf(key: string, label: string, value: Value, program: Program): QuestionField {
+export function inputOf(key: string, label: string, value: Value, program: Program): QuestionField {
   const [kind, detail] = key.split(':');
   switch (kind) {
     case 'group':
@@ -126,7 +130,7 @@ function inputOf(key: string, label: string, value: Value, program: Program): Qu
   }
 }
 
-function fromInput(key: string, text: string): Value {
+export function fromInput(key: string, text: string): Value {
   const [kind, detail] = key.split(':');
   switch (kind) {
     case 'boolean':
@@ -136,7 +140,7 @@ function fromInput(key: string, text: string): Value {
     case 'date': {
       const [year, month, day] = text.split('-').map(Number);
       const date = text ? dayNumber(year, month, day) : 0;
-      return date !== undefined && date <= MAX_DATE ? date : unsupported(`the date ${text}`);
+      return date !== undefined && date >= 0 && date <= MAX_DATE ? date : unsupported(`the date ${text}`);
     }
     case 'enum':
       return Number(text);
@@ -212,8 +216,14 @@ const DIALOG: Builtin[] = [
   method('DialogField', 'label', params(['_label?', STR]), STR, 'Gives the text in front of the field, or sets it.', (f, [t]) => (t === undefined ? f[1] : (f[1] = t))),
 ];
 
+/** The number of a row from 1 on, or that of a field. */
+function numberOf(view: FormView, what: string, value: string): number {
+  return what === 'row' ? Number(value) + 1 : view.columns.find((c) => c.name === value)!.id;
+}
+
 /** The value the program goes on with. */
 export function answerValue(question: Question, target: Value, answer: Answer): Value {
+  if (question.kind === 'form') return { items: [answer.button, ...(answer.values ?? []).map((v, i) => (i === 0 && ['row', 'edit'].includes(answer.button) ? numberOf(question, answer.button, v) : v))] };
   if (question.kind === 'box') return DialogButton[answer.button];
   const { f } = target as Obj;
   f[2] = answer.button === 'Ok';

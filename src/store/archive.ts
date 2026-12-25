@@ -7,7 +7,7 @@ import { readStore } from '../engine/sql/stored.ts';
 import { NameProblem, type FileKind, type Item, type Workspace } from './workspace.ts';
 import { ZipProblem, type Entry } from './zip.ts';
 
-const ENDINGS: [string, FileKind][] = [['.enum.json', 'enum'], ['.table.xpp', 'table'], ['.xpp', 'class'], ['.en-us.label.txt', 'label'], ['.sql', 'sql']];
+const ENDINGS: [string, FileKind][] = [['.enum.json', 'enum'], ['.table.xpp', 'table'], ['.form.xpp', 'form'], ['.xpp', 'class'], ['.en-us.label.txt', 'label'], ['.sql', 'sql']];
 /** The rows of the tables, next to the folders of the project. */
 export const ROWS = 'table-rows.json';
 

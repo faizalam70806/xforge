@@ -1,7 +1,7 @@
 // A list of rows with fields to fill in, for enum files and table files.
 
 import type { Diagnostic } from '../engine/source.ts';
-import { h, icon, iconButton } from './dom.ts';
+import { h, icon, iconButton, type IconName } from './dom.ts';
 
 export interface Column<T> {
   label: string;
@@ -22,6 +22,8 @@ export interface GridOptions<T> {
   /** A new row. */
   create(rows: T[]): T;
   changed(): void;
+  /** One more thing that somebody can do with a row. */
+  action?: { icon: IconName; label(row: T): string; run(row: T): void };
 }
 
 export class Grid<T> {
@@ -38,7 +40,7 @@ export class Grid<T> {
     this.element = h(
       'div',
       { class: 'grid' },
-      h('table', {}, h('thead', {}, h('tr', {}, ...options.columns.map((c) => h('th', { scope: 'col', class: c.className }, c.label)), h('td', { class: 'grid-remove' }))), this.body),
+      h('table', {}, h('thead', {}, h('tr', {}, ...options.columns.map((c) => h('th', { scope: 'col', class: c.className }, c.label)), ...(options.action ? [h('td', { class: 'grid-remove' })] : []), h('td', { class: 'grid-remove' }))), this.body),
       this.addButton,
     );
   }
@@ -56,7 +58,7 @@ export class Grid<T> {
   }
 
   private row(row: T, index: number): HTMLElement {
-    const { columns, what, changed } = this.options;
+    const { columns, what, changed, action } = this.options;
     const name = String(columns[0].get(row)) || `this ${what}`;
     return h(
       'tr',
@@ -76,6 +78,7 @@ export class Grid<T> {
             });
         return h('td', { class: c.className }, input);
       }),
+      ...(action ? [h('td', { class: 'grid-remove' }, iconButton(action.icon, action.label(row), () => action.run(row)))] : []),
       h('td', { class: 'grid-remove' }, !this.readOnly && iconButton('close', `Remove ${name}`, () => this.remove(index))),
     );
   }

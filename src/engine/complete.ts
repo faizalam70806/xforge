@@ -150,15 +150,22 @@ function find(compilation: Compilation, file: string, text: string, offset: numb
   return [
     ...snippets,
     ...[...locals.values()].map(({ type: _, ...local }) => local),
-    ...(own ? [...members(own, false, true), ...members(own, true, true)].filter((m) => m.kind === 'field' && !locals.has(m.label.toLowerCase())) : []),
+    ...(own ? [...members(own, false, true), ...members(own, true, true), ...ofForm(symbols, own)].filter((m) => m.kind === 'field' && !locals.has(m.label.toLowerCase())) : []),
     ...BUILTINS.filter((b) => !b.cls).map(ofBuiltin),
     ...types,
     ...words,
   ];
 }
 
+/** What the code of a form can use: the form itself, and for a class inside of it also the variables of the form. */
+function ofForm(symbols: ProjectSymbols, own: ClassSymbol): Suggestion[] {
+  const form = own.form ? own : symbols.classes.get(own.decl.outer?.toLowerCase() ?? '');
+  if (!form?.form) return [];
+  return [{ label: 'element', kind: 'field', detail: form.name, help: 'The form itself.' }, ...(form === own ? [] : members(form, false, true))];
+}
+
 const typesOf = (symbols: ProjectSymbols): Suggestion[] => [
-  ...[...symbols.classes.values()].map((c): Suggestion => ({ label: c.name, kind: 'class', detail: c.table?.view ? 'view' : c.table ? 'table' : 'class', help: c.table?.label || undefined })),
+  ...[...symbols.classes.values()].filter((c) => !c.decl.outer).map((c): Suggestion => ({ label: c.name, kind: 'class', detail: c.table?.view ? 'view' : c.table ? 'table' : 'class', help: c.table?.label || undefined })),
   ...[...SYSTEM_CLASSES.values(), ...WRITTEN_CLASSES.values()].map((label): Suggestion => ({ label, kind: 'class', detail: 'class of the system' })),
   ...[...symbols.enums.values()].map((e): Suggestion => ({ label: e.name, kind: 'enum', detail: e.file ? 'enum' : 'enum of the system' })),
   ...EXTENDED.map((t): Suggestion => ({ label: t.name, kind: 'class', detail: typeName(t.type) })),

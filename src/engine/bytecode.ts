@@ -3,7 +3,9 @@
 import type { ChangePlan } from './data/change.ts';
 import type { QueryPlan } from './data/query.ts';
 import type { EnumInfo } from './enums.ts';
+import type { FormCode } from './forms.ts';
 import type { Value } from './runtime.ts';
+import { isSystemFile } from './system/files.ts';
 import type { TableCode } from './tables.ts';
 import type { Type } from './types.ts';
 
@@ -226,6 +228,7 @@ export interface ClassCode {
   system: string;
   /** Set for a table. */
   table?: TableCode;
+  form?: FormCode;
   about: ClassInfo;
   /** Functions that run in the place of insert, update and others, because handlers wait for these events. */
   events?: Record<string, number>;
@@ -265,4 +268,11 @@ export function sourceOffset(fn: FunctionCode, ip: number): number {
     else high = middle - 1;
   }
   return fn.positions[low * 2 + 1] ?? 0;
+}
+
+/** Where the program stands. Inside of a class of the system, this is the line of the project that called it. */
+export function placeOf(program: Program, frames: { fn: number; ip: number }[]): { file: string; offset: number } {
+  const frame = frames.findLast((f) => !isSystemFile(program.functions[f.fn].file)) ?? frames.at(-1)!;
+  const fn = program.functions[frame.fn];
+  return { file: fn.file, offset: sourceOffset(fn, frame.ip - 1) };
 }

@@ -103,6 +103,8 @@ export interface TypeRef extends Node {
   args?: TypeRef[];
   /** System.String[] and System.Int32[,]: the number of positions of each [ ]. */
   ranks?: number[];
+  /** Not written by the user: the name of a class or table, and never that of a data type. */
+  isHidden?: boolean;
 }
 
 /** using System.IO; or using IO = System.IO; at the top of a file */
@@ -293,6 +295,10 @@ export interface ClassDecl extends Node {
   interfaces: TypeRef[];
   fields: FieldDecl[];
   methods: MethodDecl[];
+  /** The classes inside of a form, for its data source and its buttons. */
+  inner?: ClassDecl[];
+  /** The form that such a class belongs to. */
+  outer?: string;
 }
 
 export interface FileAst {

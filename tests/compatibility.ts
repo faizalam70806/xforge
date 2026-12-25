@@ -58,7 +58,8 @@ const NOT_SUPPORTED: [string, string][] = [
   ['Other types of .NET, such as XML', 'System.Xml.XmlDocument document;'],
   ['Files with commas and quotes', 'CommaTextIo file = new CommaTextIo("a.csv", "r");'],
   ['`breakpoint`', 'breakpoint;'],
-  ['Forms and reports', 'FormRun form;'],
+  ['Reports', 'SrsReportRun report;'],
+  ['Menu items', 'MenuFunction item;'],
   ['Data entities', 'CustCustomerGroupEntity entity;'],
   ['Labels of Microsoft', 'info("@SYS1");'],
   ['Full text search and SysDa', 'SysDaQueryObject query;'],
@@ -209,7 +210,8 @@ Typical programs for F&O use these names, but no page of the reference describes
 
 - Functions and methods: ${code([...NO_SOURCE])}
 - Classes, written in X++ for this project: ${code(ALL_SYSTEM_FILES.map((f) => f.name))}
-- Attributes: ${code(['DataEventHandler', 'PreHandlerFor', 'PostHandlerFor', 'SysOperationLabel', 'SysOperationHelpText', 'SysOperationDisplayOrder'])}
+- Forms: a form here is a file of its own with one table, a grid and buttons. A form of F&O has far more, and looks different. The names and the order of the methods follow two pages about AX 2012: [the order when a form opens](https://learn.microsoft.com/en-us/previous-versions/dynamicsax-2012/developer/event-method-sequences-when-a-form-is-opened) and [the methods of a data source](https://learn.microsoft.com/en-us/previous-versions/dynamicsax-2012/developer/methods-on-a-form-data-source). PROGRESS.md lists the points that they leave open.
+- Attributes: ${code(['Form', 'DataSource', 'Control', 'DataEventHandler', 'PreHandlerFor', 'PostHandlerFor', 'SysOperationLabel', 'SysOperationHelpText', 'SysOperationDisplayOrder'])}
 
 ## Not supported
 

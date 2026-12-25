@@ -7,7 +7,7 @@ import { clrText } from './clr/values.ts';
 import { elements } from './clr/library/collections.ts';
 import { dateText, dateTimeText } from './dates.ts';
 import { decToText } from './decimal.ts';
-import { EMPTY_GUID, enumInfo, isBox, isClr, isCon, isDec, isRec, kindOf, type Arr, type Con, type Context, type Obj, type Rec, type Value } from './runtime.ts';
+import { EMPTY_GUID, enumInfo, isBox, isClr, isCon, isDec, isObj, isRec, kindOf, type Arr, type Con, type Context, type Obj, type Rec, type Value } from './runtime.ts';
 import { RECID, SYSTEM_FIELDS } from './tables.ts';
 import { typeName, type Type } from './types.ts';
 import type { Frame, VmState } from './vm.ts';
@@ -105,6 +105,9 @@ const MAX_TEXT = 200;
 const cut = (text: string): string => (text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text);
 const count = (n: number, what = 'element'): string => (n === 0 ? 'empty' : n === 1 ? `one ${what}` : `${n.toLocaleString('en')} ${what}s`);
 
+/** What the playground's own classes keep for themselves. */
+const isInternal = ({ name }: { name: string }): boolean => /^playground/i.test(name);
+
 /** The type of a value that only the value itself tells. */
 const ANY: Type = { k: 'anytype' };
 
@@ -149,7 +152,16 @@ export class Inspector {
     const outer = around ? this.slots(functions[around.fn], around.base, offset) : [];
     const [cls, method] = fn.name.split('::');
     const shared = method ? (classes.find((c) => c.name === cls)?.shared ?? []) : [];
-    return [...own, ...outer, ...shared.map((s) => this.show(`${cls}::${s.name}`, this.state.statics[s.index], s.type))];
+    return [...own, ...this.form(frame), ...outer, ...shared.map((s) => this.show(`${cls}::${s.name}`, this.state.statics[s.index], s.type))];
+  }
+
+  /** A button or a data source of a form also sees the variables of the form. */
+  private form(frame: Frame): Shown[] {
+    const self = this.program.functions[frame.fn].variables[0]?.name === 'this' ? this.state.stack[frame.base] : null;
+    if (!isObj(self) || typeof self.cls === 'string') return [];
+    const at = this.program.classes[self.cls].variables.findIndex((v) => v.name === 'playgroundForm');
+    const form = at < 0 ? null : self.f[at];
+    return isObj(form) ? [this.show('element', form, { k: 'class', name: this.program.classes[form.cls as number].name })] : [];
   }
 
   private slots(fn: FunctionCode, base: number, offset: number): Shown[] {
@@ -181,7 +193,7 @@ export class Inspector {
       return list((object.f[PARTS[object.cls]] as Con).items);
     }
     const { variables } = this.program.classes[object.cls];
-    const all = variables.map(({ name, type: t }, i) => this.show(name, object.f[i], t));
+    const all = variables.flatMap((v, i) => (isInternal(v) ? [] : [this.show(v.name, object.f[i], v.type)]));
     if (!isRec(object)) return all;
     // The fields of the table come before those that every table has.
     return [...all.slice(SYSTEM_FIELDS.length), all[RECID]];
@@ -201,7 +213,7 @@ export class Inspector {
     if ('a' in v) return whole(v).length > 0;
     if (isClr(v)) return typeof v.v !== 'string' && this.netCount(v) > 0;
     if (!('cls' in v)) return false;
-    if (typeof v.cls !== 'string') return this.program.classes[v.cls].variables.length > 0;
+    if (typeof v.cls !== 'string') return !this.program.classes[v.cls].variables.every(isInternal);
     return this.systemCount(v) > 0;
   }
 
@@ -264,6 +276,7 @@ export class Inspector {
   private objectText(o: Obj): string {
     const { name, variables } = this.program.classes[o.cls as number];
     const plain = variables.flatMap((f, i) => {
+      if (isInternal(f)) return [];
       const v = o.f[i] ?? null;
       return isDec(v) || isBox(v) || typeof v !== 'object' ? [`${f.name} ${this.text(v, f.type)}`] : [];
     });

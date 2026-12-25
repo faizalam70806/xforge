@@ -253,3 +253,8 @@ i Today: 4.50
 i A week ago: 4.00
 i 4.00 for 100 days
 i 4.50 without an end
+
+## A form with a grid and buttons
+i Mia has B1 for two weeks.
+w The title needs at least three letters.
+i Mia brings back B1.

@@ -1,6 +1,7 @@
 // The examples, from easy to hard. A test runs each of them and compares what it says.
 
 import { writeEnumFile } from './engine/enums.ts';
+import { writeFormFile } from './engine/forms.ts';
 import { writeTableFile } from './engine/tables.ts';
 import type { FileKind } from './store/workspace.ts';
 
@@ -1791,6 +1792,132 @@ class TicketPrices
             { name: 'ValidTo', type: 'date', label: 'Valid to', mandatory: true },
           ],
           indexes: [{ name: 'TicketIdx', fields: ['TicketId', 'ValidFrom', 'ValidTo'], unique: true }],
+        }),
+      },
+    ],
+  },
+  {
+    title: 'A form with a grid and buttons',
+    files: [
+      {
+        name: 'LendingDesk',
+        kind: 'form',
+        text: writeFormFile(code`/// A form for the books that somebody lends. Press Run to open it.
+/// The design has the title, the fields and the buttons. The methods here say what they do.
+[Form]
+public class LendingDesk extends FormRun
+{
+    public void init()
+    {
+        LentBook book;
+
+        select firstonly book;
+        if (!book)
+        {
+            ttsbegin;
+            this.add("B1", "The clock in the wall");
+            this.add("B2", "Bread for beginners");
+            this.add("B3", "Ninety rivers");
+            ttscommit;
+        }
+        super();
+    }
+
+    private void add(str _id, str _title)
+    {
+        LentBook book;
+
+        book.BookId = _id;
+        book.Title = _title;
+        book.insert();
+    }
+
+    public void showButtons()
+    {
+        LendButton.enabled(LentBook.Borrower == "");
+        ReturnButton.enabled(LentBook.Borrower != "");
+    }
+
+    [DataSource]
+    class LentBook
+    {
+        /// Runs each time when another row becomes the current one.
+        public int active()
+        {
+            int ret = super();
+
+            element.showButtons();
+            return ret;
+        }
+    }
+
+    [Control("Button")]
+    class LendButton
+    {
+        public void clicked()
+        {
+            Dialog dialog = new Dialog(LentBook.Title);
+            DialogField name = dialog.addField(extendedTypeStr(Name), "Who takes it?");
+
+            super();
+            dialog.run();
+            if (dialog.closedOk() && name.value())
+            {
+                LentBook.Borrower = name.value();
+                LentBook.DueBack = today() + 14;
+                LentBook_ds.write();
+                element.showButtons();
+                info(strFmt("%1 has %2 for two weeks.", LentBook.Borrower, LentBook.BookId));
+            }
+        }
+    }
+
+    [Control("Button")]
+    class ReturnButton
+    {
+        public void clicked()
+        {
+            super();
+            info(strFmt("%1 brings back %2.", LentBook.Borrower, LentBook.BookId));
+            LentBook.Borrower = "";
+            LentBook.DueBack = dateNull();
+            LentBook_ds.write();
+            element.showButtons();
+        }
+    }
+}
+`, {
+          caption: 'Lending desk', table: 'LentBook', edit: true, create: true, delete: true,
+          fields: [{ name: 'BookId', label: '', edit: false }, { name: 'Title', label: '', edit: true }, { name: 'Borrower', label: '', edit: false }, { name: 'DueBack', label: '', edit: false }],
+          buttons: [{ name: 'LendButton', text: 'Lend' }, { name: 'ReturnButton', text: 'Take back' }],
+        }),
+      },
+      {
+        name: 'LentBook',
+        kind: 'table',
+        text: writeTableFile(code`public class LentBook extends common
+{
+    /// The form calls this before it saves a row.
+    public boolean validateWrite()
+    {
+        boolean ret = super();
+
+        if (strLen(this.Title) < 3)
+        {
+            ret = checkFailed("The title needs at least three letters.");
+        }
+        return ret;
+    }
+}
+`, {
+          label: 'Books', type: 'Regular', company: true, created: false, modified: false,
+          fields: [
+            { name: 'BookId', type: 'str 10', label: 'Number', mandatory: true },
+            { name: 'Title', type: 'str 60', label: '', mandatory: true },
+            { name: 'Borrower', type: 'str 60', label: 'Lent to', mandatory: false },
+            { name: 'DueBack', type: 'date', label: 'Due back', mandatory: false },
+          ],
+          indexes: [{ name: 'BookIdx', fields: ['BookId'], unique: true }],
         }),
       },
     ],

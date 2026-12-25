@@ -231,6 +231,7 @@ export function writeModel(name: string, files: FoFile[]): Exported {
   for (const file of files) {
     if (file.kind === 'sql') left.push(`${file.name}: F&O has no files for SQL scripts`);
     else if (file.kind === 'text') left.push(`${file.name}: a text file is no object of F&O`);
+    else if (file.kind === 'form') left.push(`${file.name}: a form of the playground is much simpler than one of F&O. Make the form there, and copy the code of its methods`);
     else if (file.kind === 'label') {
       const [folder, content] = [`${name}/AxLabelFile`, `${file.name}.en-US.label.txt`];
       entries.push({ path: `${folder}/LabelResources/en-US/${content}`, text: `\ufeff${file.text}` });

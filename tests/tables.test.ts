@@ -315,3 +315,16 @@ select count(RecId) from b join c where c.BookId == b.BookId; info(strFmt('%1', 
   const took = performance.now() - from;
   assert.ok(took < 4000, `${Math.round(took)} ms`);
 });
+
+test('a list, a map, a set, an array and a struct keep a copy of a record', () => {
+  const r = practice(`CustGroup g; CustGroup x;
+List l = new List(Types::Record); Map m = new Map(Types::String, Types::Record); Array a = new Array(Types::Record); Struct s = new Struct("int n");
+int i;
+while select g order by CustGroup where g.CustGroup <= "20" { l.addEnd(g); m.insert(g.CustGroup, g); i++; a.value(i, g); s.add("g" + g.CustGroup, g); }
+g.CustGroup = "XX";
+ListEnumerator e = l.getEnumerator();
+while (e.moveNext()) { x = e.current(); info(x.CustGroup); }
+x = m.lookup("10"); info(x.CustGroup); x.CustGroup = "YY"; x = m.lookup("10"); info(x.CustGroup);
+x = a.value(1); info(x.CustGroup); x = s.value("g20"); info(x.CustGroup);`);
+  assert.deepEqual([r.errors, r.failure, r.log], [[], undefined, ['10', '20', '10', '10', '10', '20']]);
+});

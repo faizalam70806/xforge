@@ -15,13 +15,20 @@ import { run } from './helpers.ts';
 const EXPECTED = new URL('examples.txt', import.meta.url);
 
 /** What the examples with a window get as an answer. */
-const ANSWERS: Record<string, Answer[]> = { AskForInput: [{ button: 'Ok', values: ['Jon', '3'] }, { button: 'Yes' }] };
+const ANSWERS: Record<string, Answer[]> = {
+  AskForInput: [{ button: 'Ok', values: ['Jon', '3'] }, { button: 'Yes' }],
+  LendingDesk: [
+    { button: 'click', values: ['LendButton'] }, { button: 'Ok', values: ['Mia'] }, { button: 'row', values: ['1'] }, { button: 'edit', values: ['Title', 'B'] },
+    { button: 'row', values: ['0'] }, { button: 'undo' }, { button: 'row', values: ['0'] }, { button: 'click', values: ['ReturnButton'] }, { button: 'close' },
+  ],
+};
 
 /** Runs the first of the files and writes down what it says. */
 function outputOf(files: Pick<Item, 'name' | 'kind' | 'text'>[], answers: Answer[] = []): string {
   if (files[0].kind === 'sql') return outputOfScript(files[0].text!);
-  const others = files.slice(1).filter((f) => f.kind !== 'text').map((f) => [f.kind === 'class' ? f.name : `${f.name}.${f.kind}`, f.text!]);
-  const result = run(files[0].text!, Object.fromEntries(others), {}, [...answers], { data: withFiles(practiceData(), files.map((f) => ({ id: f.name, name: f.name, text: f.text!, kind: f.kind as FileKind }))) });
+  const isForm = files[0].kind === 'form';
+  const others = files.slice(isForm ? 0 : 1).filter((f) => f.kind !== 'text').map((f) => [f.kind === 'class' ? f.name : `${f.name}.${f.kind}`, f.text!]);
+  const result = run(isForm ? '' : files[0].text!, Object.fromEntries(others), {}, [...answers], { data: withFiles(practiceData(), files.map((f) => ({ id: f.name, name: f.name, text: f.text!, kind: f.kind as FileKind }))) }, isForm ? `${files[0].name}.form` : undefined);
   assert.deepEqual(result.errors, [], files[0].name);
   assert.equal(result.failure, undefined, files[0].name);
   return result.log.map((text, i) => `${result.levels[i][0]} ${text}`).join('\n');
@@ -46,8 +53,8 @@ const outputs = EXAMPLE_LIST.map(({ files }) => outputOf(files.map((f) => ({ nam
 if (process.argv.includes('--write')) writeFileSync(EXPECTED, EXAMPLE_LIST.map(({ title }, i) => `## ${title}\n${outputs[i]}\n`).join('\n'));
 const expected = new Map(readFileSync(EXPECTED, 'utf8').split(/^## /m).slice(1).map((part) => [part.slice(0, part.indexOf('\n')), part.slice(part.indexOf('\n') + 1).trim()]));
 
-test('there are 30 examples, and each has an expected output', () => {
-  assert.equal(EXAMPLE_LIST.length, 31);
+test('there are 32 examples, and each has an expected output', () => {
+  assert.equal(EXAMPLE_LIST.length, 32);
   assert.deepEqual([...expected.keys()], EXAMPLE_LIST.map((e) => e.title));
 });
 

@@ -38,8 +38,8 @@ type Editing = { id: string } | { kind: ItemKind; parent: string | null; isView?
 /** A view is a table file, but it looks different. */
 export const fileIcon = ({ kind, text }: Pick<Item, 'kind' | 'text'>): IconName => (kind === 'table' && isViewFile(text) ? 'view' : ICON[kind]);
 
-const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class', enum: 'enum', table: 'table', label: 'label', sql: 'sql', text: 'text' };
-const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass', enum: 'NewEnum', table: 'NewTable', label: 'Texts', sql: 'Query', text: 'data.csv' };
+const ICON: Record<ItemKind, IconName> = { project: 'project', folder: 'folder', class: 'class', enum: 'enum', table: 'table', form: 'form', label: 'label', sql: 'sql', text: 'text' };
+const FIRST_NAME: Record<ItemKind, string> = { project: 'New project', folder: 'New folder', class: 'NewClass', enum: 'NewEnum', table: 'NewTable', form: 'NewForm', label: 'Texts', sql: 'Query', text: 'data.csv' };
 
 export class Explorer {
   readonly element: HTMLElement;
@@ -332,6 +332,7 @@ export class Explorer {
       { label: 'New enum', icon: 'enum', run: () => this.startCreate('enum', inside) },
       { label: 'New table', icon: 'table', run: () => this.startCreate('table', inside) },
       { label: 'New view', icon: 'view', run: () => this.startCreate('table', inside, true) },
+      { label: 'New form', icon: 'form', run: () => this.startCreate('form', inside) },
       { label: 'New label file', icon: 'label', run: () => this.startCreate('label', inside) },
       { label: 'New SQL script', icon: 'sql', run: () => this.startCreate('sql', inside) },
       { label: 'New text file', icon: 'text', run: () => this.startCreate('text', inside) },

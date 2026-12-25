@@ -69,6 +69,8 @@ export interface Buffer {
   skipMethods?: boolean;
   /** validTimeStateUpdateMode: what an update does with the periods. */
   periodMode?: number;
+  /** The record of a form. Its data source reads and saves it. */
+  ofForm?: boolean;
 }
 
 /** A record of a table. cls is always a number, and f has the fields of the system first. */
@@ -175,6 +177,8 @@ export interface Host {
   cutLog?(count: number): void;
   /** The clock of the computer, in milliseconds. */
   now?(): number;
+  /** The line of a place in the code. The engine adds this itself. */
+  placeOf?(file: string, offset: number): Place;
 }
 
 /** What a function of the system can use. */

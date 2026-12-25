@@ -138,6 +138,18 @@ export function starter(method: MethodDecl, file: string, inits: MethodDecl[] = 
   return { name: '', file, code: Int32Array.from(code), constants: [], initial: [], variables: [], params: 0, required: 0, types: [], returns: 'anytype', tries: [], searches: [], positions: Int32Array.of(0, method.start) };
 }
 
+/** Opens a form by its name. */
+export function formStarter(open: MethodDecl, name: string, file: string, inits: MethodDecl[]): FunctionCode {
+  const at = { start: 0, end: 1 };
+  const none = { name: 'void', ...at };
+  const run = (method: MethodDecl, args: Expr[]): Stmt => ({ k: 'call', call: { k: 'invoke', method, args, type: { k: 'void' }, ...at }, ...at });
+  return generate({
+    ...none, nameStart: 0, nameEnd: 1, modifiers: [], attributes: [], returns: none, params: [],
+    body: [...inits.map((init) => run(init, [])), run(open, [{ k: 'str', value: name, type: { k: 'str' }, ...at }])],
+    info: { index: -1, returns: { k: 'void' }, params: [], self: 0, slots: [] },
+  }, '', file);
+}
+
 /** Makes an object of a class whose constructor needs no values. */
 export function maker(cls: ClassSymbol): FunctionCode {
   const { nameStart: start, nameEnd: end } = cls.decl;

@@ -1,6 +1,7 @@
 import type { StoredData } from '../src/engine/data/store.ts';
 import { compile, start, type RunFailure, type StartOptions } from '../src/engine/engine.ts';
-import type { Answer, Question } from '../src/engine/library/dialogs.ts';
+import type { Answer, DialogQuestion } from '../src/engine/library/dialogs.ts';
+import type { FormView } from '../src/engine/library/forms.ts';
 import type { Host, LogLevel } from '../src/engine/runtime.ts';
 import type { SourceFile } from '../src/engine/source.ts';
 
@@ -13,23 +14,25 @@ export interface Run {
   errors: string[];
   failure?: RunFailure;
   /** What the program asked with Dialog or Box. */
-  questions: Question[];
+  questions: DialogQuestion[];
+  /** How each form looked when it waited. */
+  views: FormView[];
   steps: number;
   /** The tables that the program changed. */
   changes?: StoredData;
 }
 
-/** Compiles the files, runs the first one and gives back everything it said. A name that ends in .enum is an enum file, one in .table a table file, one in .label a label file. */
-export function run(first: string, others: Record<string, string> = {}, host: Partial<Host> = {}, answers: Answer[] = [], options: StartOptions = {}): Run {
+/** Compiles the files, runs the first one and gives back everything it said. A name that ends in .enum is an enum file, one in .table a table file, one in .label a label file, one in .form a form. With "start" the program starts with another file. */
+export function run(first: string, others: Record<string, string> = {}, host: Partial<Host> = {}, answers: Answer[] = [], options: StartOptions = {}, startWith = 'first'): Run {
   const files: SourceFile[] = [
     { id: 'first', name: 'first', text: first },
     ...Object.entries(others).map(([id, text]): SourceFile => {
-      const [, name, kind] = /^(.*)\.(enum|table|label)$/.exec(id) ?? [];
+      const [, name, kind] = /^(.*)\.(enum|table|label|form)$/.exec(id) ?? [];
       return kind ? { id, name, text, kind: kind as SourceFile['kind'] } : { id, name: id, text };
     }),
   ];
-  const result: Run = { log: [], levels: [], places: [], errors: [], questions: [], steps: 0 };
-  const started = start(compile(files), 'first', {
+  const result: Run = { log: [], levels: [], places: [], errors: [], questions: [], views: [], steps: 0 };
+  const started = start(compile(files), startWith, {
     log: (level, text, at) => {
       result.places.push(at && `${at.file}:${at.line}`);
       result.log.push(text);
@@ -48,7 +51,9 @@ export function run(first: string, others: Record<string, string> = {}, host: Pa
   for (let slices = 0; ; slices++) {
     const status = execution.run(10_000);
     if (status === 'waiting') {
-      result.questions.push(execution.question!);
+      const question = execution.question!;
+      if (question.kind === 'form') result.views.push(question);
+      else result.questions.push(question);
       const answer = answers.shift();
       if (!answer) throw new Error('The program asks something, but the test has no answer.');
       execution.answer(answer);

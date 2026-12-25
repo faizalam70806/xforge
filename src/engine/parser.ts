@@ -34,9 +34,9 @@ const JOINS = new Set(['join', 'outer', 'exists', 'notexists']);
 const MAX_NESTING = 200;
 
 /** Only a file of the system can have methods such as ttsbegin (Connection). */
-export function parseFile(text: string, bag: DiagnosticBag, isSystem = false): FileAst {
+export function parseFile(text: string, bag: DiagnosticBag, isSystem = false, isForm = false): FileAst {
   const { tokens, macros } = tokenize(text, bag);
-  return { ...new Parser(tokens, bag, isSystem).file(), macros };
+  return { ...new Parser(tokens, bag, isSystem, isForm).file(), macros };
 }
 
 /** Does the name have points, < > or [ ]? */
@@ -49,11 +49,14 @@ class Parser {
   private readonly bag: DiagnosticBag;
 
   private readonly isSystem: boolean;
+  /** Only a form has classes inside of its class. */
+  private readonly isForm: boolean;
 
-  constructor(tokens: Token[], bag: DiagnosticBag, isSystem = false) {
+  constructor(tokens: Token[], bag: DiagnosticBag, isSystem = false, isForm = false) {
     this.tokens = tokens;
     this.bag = bag;
     this.isSystem = isSystem;
+    this.isForm = isForm;
   }
 
   // ---- token helpers
@@ -319,7 +322,11 @@ class Parser {
   private classDecl(): ClassDecl {
     const start = this.token.start;
     const attributes = this.attributes();
-    const modifiers = this.modifiers((w) => MODIFIERS.has(w));
+    return this.classRest(start, attributes, this.modifiers((w) => MODIFIERS.has(w)));
+  }
+
+  /** From the word class or interface on. */
+  private classRest(start: number, attributes: Attribute[], modifiers: string[]): ClassDecl {
     const isInterface = this.next().word === 'interface';
     const what = isInterface ? 'interface' : 'class';
     const name = this.name(isInterface ? 'an interface' : 'a class');
@@ -339,6 +346,7 @@ class Parser {
     this.expect('{', `after the name of the ${what}`);
     const methods: MethodDecl[] = [];
     const fields: FieldDecl[] = [];
+    const inner: ClassDecl[] = [];
     while (!this.is('}')) {
       if (this.token.kind === 'eof') {
         this.bag.add('syntax', `The ${what} ${name.text} has no closing }.`, name.start, name.end);
@@ -346,7 +354,7 @@ class Parser {
       }
       const from = this.at;
       try {
-        this.member(methods, fields, isInterface);
+        this.member(methods, fields, inner, isInterface);
       } catch (e) {
         if (!(e instanceof Abandon)) throw e;
         this.skipStatement(from);
@@ -354,12 +362,12 @@ class Parser {
     }
     this.accept('}');
     return {
-      name: name.text, nameStart: name.start, nameEnd: name.end, isInterface, modifiers, attributes, base, interfaces, fields, methods,
+      name: name.text, nameStart: name.start, nameEnd: name.end, isInterface, modifiers, attributes, base, interfaces, fields, methods, ...(inner.length ? { inner } : {}),
       start, end: this.previousEnd,
     };
   }
 
-  private member(methods: MethodDecl[], fields: FieldDecl[], inInterface: boolean): void {
+  private member(methods: MethodDecl[], fields: FieldDecl[], inner: ClassDecl[], inInterface: boolean): void {
     if (this.accept(';')) return;
     if (this.token.kind === 'broken') {
       this.next();
@@ -369,6 +377,7 @@ class Parser {
     const attributes = this.attributes();
     const modifiers = this.modifiers((w) => MODIFIERS.has(w) || w === 'const' || w === 'readonly' || w === 'delegate');
     const isDelegate = modifiers.includes('delegate');
+    if (this.isForm && this.is('class')) return void inner.push(this.classRest(start, attributes, modifiers));
     if (this.is('class') || this.is('interface')) this.fail('A class cannot be inside another class.');
 
     // The return type can be left out: void new() and new() are the same.

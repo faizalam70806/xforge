@@ -176,19 +176,25 @@ export function fieldDecl(name: string, start = 0, end = 0): FieldDecl {
 
 // ---- table files
 
-const MARK = '\n/*@table\n';
 const END = '\n*/\n';
+const markOf = (kind: string): string => `\n/*@${kind}\n`;
 
-/** The code comes first, so that its lines have the same numbers in the file and in the editor. */
-export function splitTableFile(text: string): { code: string; design: string; at: number } {
-  const at = text.lastIndexOf(MARK);
-  if (at < 0) return { code: text, design: '', at: text.length };
-  return { code: text.slice(0, at + 1), design: text.slice(at + MARK.length).replace(/\n\*\/\s*$/, ''), at: at + MARK.length };
+/** The code comes first, so that its lines have the same numbers in the file and in the editor. A form file has the same two parts. */
+export function splitFile(text: string): { code: string; design: string; at: number; kind: string } {
+  const [at, kind] = ['table', 'form'].map((k): [number, string] => [text.lastIndexOf(markOf(k)), k]).sort((a, b) => b[0] - a[0])[0];
+  if (at < 0) return { code: text, design: '', at: text.length, kind: '' };
+  const start = at + markOf(kind).length;
+  return { code: text.slice(0, at + 1), design: text.slice(start).replace(/\n\*\/\s*$/, ''), at: start, kind };
 }
+export const splitTableFile = splitFile;
+
+/** A text with a star and a slash in the design would end the comment. */
+export const writeFile = (code: string, kind: string, design: string): string => `${code.replace(/\n*$/, '')}${markOf(kind)}${design.replaceAll('*/', '*\\/')}${END}`;
 
 /** The file with other code and the same design. */
 export function withCode(text: string, code: string): string {
-  return `${code.replace(/\n*$/, '')}${MARK}${splitTableFile(text).design}${END}`;
+  const { design, kind } = splitFile(text);
+  return `${code.replace(/\n*$/, '')}${markOf(kind || 'table')}${design}${END}`;
 }
 
 /** One field or index per line. The messages about them and the comparison of versions need that. */
@@ -197,18 +203,16 @@ export function writeTableFile(code: string, d: TableDesign): string {
   const more = { ...(rest.extends ? { extends: rest.extends } : {}), ...(rest.abstract ? { abstract: true } : {}), ...(rest.relation ? { relation: rest.relation } : {}), ...(rest.periods ? { periods: rest.periods } : {}) };
   const head = JSON.stringify({ label: rest.label, type: rest.type, company: rest.company, created: rest.created, modified: rest.modified, ...more }).slice(0, -1);
   const lines = (list: object[]): string => (list.length ? `${list.map((x) => JSON.stringify(x)).join(',\n')}\n` : '');
-  // A label with */ would end the comment.
-  const design = (text: string): string => text.replaceAll('*/', '*\\/');
   if (view) {
     const own = fields.map(({ name, label, from = '', total }) => ({ name, label, from, ...(total ? { total } : {}) }));
     const sources = view.sources.map(({ table, name, on }) => ({ table, name, on }));
     const ranges = view.ranges.map(({ field, value }) => ({ field, value }));
     const settings = JSON.stringify({ label: rest.label }).slice(0, -1);
-    return `${code.replace(/\n*$/, '')}${MARK}${design(`${settings},"fields":[\n${lines(own)}],"sources":[\n${lines(sources)}],"ranges":[\n${lines(ranges)}]}`)}${END}`;
+    return writeFile(code, 'table', `${settings},"fields":[\n${lines(own)}],"sources":[\n${lines(sources)}],"ranges":[\n${lines(ranges)}]}`);
   }
   const f = fields.map(({ name, type, label, mandatory }) => ({ name, type, label, mandatory }));
   const i = indexes.map(({ name, fields: list, unique }) => ({ name, fields: list, unique }));
-  return `${code.replace(/\n*$/, '')}${MARK}${design(`${head},"fields":[\n${lines(f)}],"indexes":[\n${lines(i)}]}`)}${END}`;
+  return writeFile(code, 'table', `${head},"fields":[\n${lines(f)}],"indexes":[\n${lines(i)}]}`);
 }
 
 export function readDesign(design: string): TableDesign | undefined {

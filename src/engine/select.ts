@@ -95,6 +95,10 @@ export class QueryChecker {
     const buffer = checker.value({ k: 'name', name: s.name, start, end });
     const type = buffer.type!;
     if (type.k === 'error') return undefined;
+    if (checker.isPartOfForm(buffer, s.name)) {
+      checker.unsupported(`a search with ${s.name}, which is the record that the form shows. Declare another variable, such as ${type.k === 'record' ? type.name : 'CustTable'} found`, s);
+      return undefined;
+    }
     const cls = type.k === 'record' ? checker.tableOf(type.name) : undefined;
     if (!cls) {
       checker.report('type', `A select needs a variable of a table, but ${s.name} is ${aType(type)}.`, s);

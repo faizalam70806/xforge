@@ -41,7 +41,7 @@ export function showTable(program: Program, name: string, stored: StoredData, li
   };
 }
 
-function cell(value: Value, type: string, program: Program): string {
+export function cell(value: Value, type: string, program: Program): string {
   if (type.startsWith('real')) return decToText(value as Dec);
   if (type.startsWith('container')) {
     const { items } = value as { items: Value[] };

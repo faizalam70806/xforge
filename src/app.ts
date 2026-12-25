@@ -3,6 +3,7 @@
 import { Debugger } from './debugger.ts';
 import type { Diagnostic, Fix, SourceFile } from './engine/source.ts';
 import type { Go, Stop, StoredData } from './engine/engine.ts';
+import { readForm } from './engine/forms.ts';
 import { PRACTICE_NAMES, PRACTICE_TABLES } from './engine/practice/tables.ts';
 import { withoutRows } from './engine/sql/stored.ts';
 import type { SqlStore } from './engine/sql/tables.ts';
@@ -16,7 +17,7 @@ import { Database, Saver } from './store/db.ts';
 import { canOpenFolders } from './store/folder-links.ts';
 import { ProjectRows } from './store/rows.ts';
 import { MAX_OUTPUT, shortened, Versions, type Version } from './store/versions.ts';
-import { hasClass, isFile, renameClass, Workspace, type FileKind, type Item, type ItemKind } from './store/workspace.ts';
+import { hasClass, hasDesign, isFile, renameClass, Workspace, type FileKind, type Item, type ItemKind } from './store/workspace.ts';
 import { DataView } from './ui/data-view.ts';
 import { addTaps, h, icon, iconButton, press, slidePlate, splitter, tap } from './ui/dom.ts';
 import { onInstallable, startOffline } from './offline/page.ts';
@@ -24,6 +25,8 @@ import { createEditor, isMobileBrowser, languageOf, type CodeEditor } from './ui
 import { EnumEditor } from './ui/enum-editor.ts';
 import { LabelEditor } from './ui/label-editor.ts';
 import { Explorer, fileIcon } from './ui/explorer.ts';
+import { FormEditor } from './ui/form-editor.ts';
+import { FormWindows } from './ui/form-window.ts';
 import { Links } from './ui/links.ts';
 import { logo } from './ui/logo.ts';
 import { askQuestion } from './ui/question.ts';
@@ -69,8 +72,13 @@ export class App {
     { changed: (id, text) => this.workspace.setText(id, text), cursor: () => (this.cursorText.textContent = '') },
     { types: () => this.fieldTypes(), tables: () => this.tableChoices(), readable: () => this.tableChoices(true), nameOf: (id) => this.workspace.get(id)?.name ?? '', makeBase: (name) => this.makeBase(name) },
   );
+  private readonly formEditor: CodeEditor = new FormEditor(
+    { changed: (id, text) => this.workspace.setText(id, text), cursor: () => (this.cursorText.textContent = '') },
+    { readable: () => this.tableChoices(true), openCode: (id, line) => (this.codeOpen.add(id), this.showActive(), this.editor?.focus(), this.editor?.goTo(line, 13)) },
+  );
+  private readonly windows = new FormWindows();
   private tableCode: TableCodeEditor | undefined;
-  /** The table files whose methods are open, not their fields. */
+  /** The table and form files whose methods are open, not their fields. */
   private readonly codeOpen = new Set<string>();
   private readonly rows: ProjectRows;
   private readonly versions: Versions;
@@ -90,6 +98,8 @@ export class App {
   private readonly debug: Debugger;
   private install: (() => void) | undefined;
   private cursorLine = 1;
+  /** The Variables were open before a form took over. */
+  private wantsVariables = false;
   private readonly explorer: Explorer;
   private readonly panel: Panel;
   private errors = new Map<string, Diagnostic[]>();
@@ -191,8 +201,8 @@ export class App {
       open: (id, line) => {
         this.open(id);
         const item = workspace.get(id);
-        if (line && item?.kind === 'table') {
-          this.openTablePart(item, line);
+        if (line && item && hasDesign(item.kind)) {
+          this.openPart(item, line);
           this.showActive();
         }
         if (line) this.editor?.goTo(line, 1);
@@ -251,7 +261,7 @@ export class App {
         const item = workspace.get(file);
         if (!item) return;
         const before = this.editor;
-        if (item.kind === 'table') this.openTablePart(item, line);
+        if (hasDesign(item.kind)) this.openPart(item, line);
         if (file !== this.view.active || this.version || before !== this.editor) this.open(file);
       },
       resumed: () => this.setRunning(true),
@@ -343,7 +353,7 @@ export class App {
     drawSizes();
     // On a phone there is no room for both, so the task makes way for the code.
     this.editorHost.addEventListener('pointerdown', () => this.task.fold(true));
-    this.editorHost.append(this.emptyEditor, this.enumEditor.element, this.labelEditor.element, this.tableEditor.element, this.versionHost, this.debug.bar);
+    this.editorHost.append(this.emptyEditor, this.enumEditor.element, this.labelEditor.element, this.tableEditor.element, this.formEditor.element, this.versionHost, this.debug.bar, ...this.windows.parts);
   }
 
   /** An enum file has a grid. A table file has a grid for its fields and the code editor for its methods. */
@@ -351,7 +361,7 @@ export class App {
     const kind = this.workspace.get(id)?.kind;
     if (kind === 'enum') return this.enumEditor;
     if (kind === 'label') return this.labelEditor;
-    if (kind === 'table') return this.codeOpen.has(id) ? this.tableCode : this.tableEditor;
+    if (hasDesign(kind)) return this.codeOpen.has(id) ? this.tableCode : kind === 'form' ? this.formEditor : this.tableEditor;
     return this.codeEditor;
   }
 
@@ -370,9 +380,9 @@ export class App {
       changed: (id, text) => {
         const item = this.workspace.get(id);
         this.debug.edited(id);
-        if (item?.kind !== 'table') return this.workspace.setText(id, text);
+        if (!hasDesign(item?.kind)) return this.workspace.setText(id, text);
         this.tableCode!.typed(text);
-        this.workspace.setText(id, withCode(item.text!, text));
+        this.workspace.setText(id, withCode(item!.text!, text));
       },
       cursor: (line, col) => {
         this.cursorLine = line;
@@ -437,7 +447,7 @@ export class App {
   private goTo(file: string, line: number, col: number): void {
     const item = this.workspace.get(file);
     if (!item) return;
-    if (item.kind === 'table') this.openTablePart(item, line);
+    if (hasDesign(item.kind)) this.openPart(item, line);
     this.open(file);
     this.editor?.goTo(line, col);
   }
@@ -530,6 +540,7 @@ export class App {
     this.version = undefined;
     if (!view.tabs.includes(id)) view.tabs.push(id);
     view.active = id;
+    this.windows.fold();
     this.explorer.reveal(id);
     this.showActive();
   }
@@ -543,13 +554,15 @@ export class App {
     this.showTask();
     this.showSaved(this.saveState);
     if (item?.kind === 'table') this.dataView.choose(item.name);
+    const shown = item?.kind === 'form' && readForm(splitTableFile(item.text!).design)?.table;
+    if (shown) this.dataView.choose(shown);
     this.refreshPanel();
     if (!this.codeEditor) return;
     const { editor, version } = this;
     // The code of an old version is in the code editor too, but nobody can change it there.
     const isCode = version?.part === 'code' && (version.shown.kind === 'class' || version.shown.kind === 'sql' || version.shown.kind === 'text');
     const visible = version ? (isCode ? this.codeEditor.element : this.versionHost) : item ? editor!.element : this.emptyEditor;
-    for (const each of [this.codeEditor.element, this.enumEditor.element, this.labelEditor.element, this.tableEditor.element, this.versionHost, this.emptyEditor]) each.hidden = each !== visible;
+    for (const each of [this.codeEditor.element, this.enumEditor.element, this.labelEditor.element, this.tableEditor.element, this.formEditor.element, this.versionHost, this.emptyEditor]) each.hidden = each !== visible;
     if (version) {
       const { shown, part } = version;
       if (isCode) {
@@ -594,6 +607,7 @@ export class App {
     this.enumEditor.close(id);
     this.labelEditor.close(id);
     this.tableEditor.close(id);
+    this.formEditor.close(id);
     if (at < 0) return;
     view.tabs.splice(at, 1);
     if (view.active === id) view.active = view.tabs[Math.min(at, view.tabs.length - 1)];
@@ -711,7 +725,7 @@ export class App {
   /** Scripts run without the debugger. */
   private get canStep(): boolean {
     const kind = this.activeItem?.kind;
-    return this.debug.isPaused || (!this.runner.running && kind !== undefined && (kind === 'class' || kind === 'table'));
+    return this.debug.isPaused || (!this.runner.running && kind !== undefined && hasClass(kind));
   }
 
   private step(go: Go): void {
@@ -721,7 +735,7 @@ export class App {
 
   private toggleBreak(id: string, line: number): void {
     const item = this.workspace.get(id);
-    if (item?.kind === 'class' || item?.kind === 'table') void this.debug.toggle(id, line);
+    if (item && hasClass(item.kind)) void this.debug.toggle(id, line);
   }
 
   private run(mode: RunMode = 'usual'): void {
@@ -756,7 +770,15 @@ export class App {
         run.output.push(...update.items.slice(0, Math.max(0, MAX_OUTPUT - update.keep)).map(shortened));
         run.count = update.keep + update.items.length + update.dropped;
       },
-      ask: (question, stopped) => askQuestion(question, stopped),
+      ask: (question, stopped) => {
+        if (question.kind !== 'form') return askQuestion(question, stopped);
+        // What the form says goes to the Infolog. The variables come back when the program pauses again.
+        if (this.panel.view === 'debug') {
+          this.wantsVariables = true;
+          this.panel.show('log', true);
+        }
+        return this.windows.show(question, stopped);
+      },
       paused: (stop) => this.paused(stop),
       finished: (outcome, changes) => this.finished(outcome, changes),
     }, mode === 'step' || breaks.length ? { step: mode === 'step', breaks } : undefined);
@@ -768,11 +790,13 @@ export class App {
     this.runWord.textContent = 'Continue';
     this.stopButton.disabled = false;
     this.root.classList.add('paused');
+    this.windows.hide();
     const isFirst = this.debug.paused(stop);
     this.stepButton.disabled = false;
     this.panel.hasVariables(true);
     // Later, somebody may rather watch the Infolog.
-    if (isFirst) this.panel.show('debug');
+    if (isFirst || this.wantsVariables) this.panel.show('debug');
+    this.wantsVariables = false;
     this.statusText.textContent = `Paused. ${this.debug.where}`;
   }
 
@@ -792,6 +816,7 @@ export class App {
     const stopHadFocus = document.activeElement === this.stopButton;
     this.setRunning(false);
     if (stopHadFocus) this.runButton.focus();
+    this.windows.clear();
     this.root.classList.remove('paused');
     this.runWord.textContent = 'Run';
     const left = outcome.kind === 'failed' ? outcome.left : undefined;
@@ -934,8 +959,10 @@ export class App {
         button('Close', () => this.closeVersion()),
       ];
     } else if (item) {
-      if (item.kind === 'table') {
-        content.push(choice(isViewFile(item.text) ? 'Part of the view' : 'Part of the table', [['fields', 'Fields'], ['methods', 'Methods']], this.codeOpen.has(item.id) ? 'methods' : 'fields', (part) => {
+      if (hasDesign(item.kind)) {
+        const [what, first] = item.kind === 'form' ? ['form', 'Design'] : [isViewFile(item.text) ? 'view' : 'table', 'Fields'];
+        content.push(choice(`Part of the ${what}`, [['fields', first], ['methods', 'Methods']], this.codeOpen.has(item.id) ? 'methods' : 'fields', (part) => {
+          this.windows.fold();
           if (part === 'methods') this.codeOpen.add(item.id);
           else this.codeOpen.delete(item.id);
           this.showActive();
@@ -955,8 +982,8 @@ export class App {
     if (focused) [...this.bar.querySelectorAll('button')].find((b) => b.textContent === focused)?.focus();
   }
 
-  /** Chooses the grid or the code of a table, depending on where the line is. */
-  private openTablePart(item: Item, line: number): void {
+  /** Chooses the grid or the code of a table or form, depending on where the line is. */
+  private openPart(item: Item, line: number): void {
     if (line < designLines(item.text ?? '').settings - 1) this.codeOpen.add(item.id);
     else this.codeOpen.delete(item.id);
   }
@@ -1133,7 +1160,7 @@ export class App {
       ...(this.openExercise ? [{ label: 'Do the next exercise', icon: 'book', run: () => this.open(exerciseFile(this.openExercise!)) } as const] : []),
       { label: 'Build the project', icon: 'build', keys: `${ctrl}Shift+B`, run: () => void this.buildProject() },
       { label: 'Put the code in order', icon: 'wand', keys: 'Shift+Alt+F', run: () => (this.editor?.focus(), this.editor?.format?.()) },
-      fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), { label: 'New view', icon: 'view', run: () => this.explorer.startCreate('table', undefined, true) }, fresh('New label file', 'label'), fresh('New SQL script', 'sql'), fresh('New text file', 'text'), fresh('New folder', 'folder'), fresh('New project', 'project'),
+      fresh('New class', 'class'), fresh('New enum', 'enum'), fresh('New table', 'table'), { label: 'New view', icon: 'view', run: () => this.explorer.startCreate('table', undefined, true) }, fresh('New form', 'form'), fresh('New label file', 'label'), fresh('New SQL script', 'sql'), fresh('New text file', 'text'), fresh('New folder', 'folder'), fresh('New project', 'project'),
       { label: 'Open a folder of this computer', icon: 'drive', keys: `${ctrl}O`, run: () => void this.transfer.openFolder() },
       { label: 'Upload a .zip file', icon: 'upload', run: () => this.transfer.upload() },
       { label: 'Bring in F&O files (.xml)', icon: 'upload', run: () => this.transfer.importModel() },

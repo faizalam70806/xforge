@@ -1,6 +1,6 @@
 // The window for Dialog and Box. The program waits behind it.
 
-import type { Answer, Question, QuestionField } from '../engine/library/dialogs.ts';
+import type { Answer, DialogQuestion, QuestionField } from '../engine/library/dialogs.ts';
 import { h, icon } from './dom.ts';
 
 /** A locked field shows its value, and nobody can change it. */
@@ -26,7 +26,7 @@ function inputFor(field: QuestionField): HTMLInputElement | HTMLSelectElement {
 }
 
 /** Shows what the program asks. Gives back nothing when somebody stops the program instead. */
-export function askQuestion(question: Question, stopped: AbortSignal): Promise<Answer | undefined> {
+export function askQuestion(question: DialogQuestion, stopped: AbortSignal): Promise<Answer | undefined> {
   return new Promise((resolve) => {
     const before = document.activeElement as HTMLElement | null;
     const controls = question.fields.map(control);

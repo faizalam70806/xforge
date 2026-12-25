@@ -2,9 +2,10 @@
 
 import { TEXT_ENDINGS } from '../engine/data/disk.ts';
 import { readEnumFile } from '../engine/enums.ts';
+import { readForm } from '../engine/forms.ts';
 import { readDesign, splitTableFile } from '../engine/tables.ts';
 
-export type ItemKind = 'project' | 'folder' | 'class' | 'enum' | 'table' | 'label' | 'sql' | 'text';
+export type ItemKind = 'project' | 'folder' | 'class' | 'enum' | 'table' | 'form' | 'label' | 'sql' | 'text';
 export type FileKind = Exclude<ItemKind, 'project' | 'folder'>;
 
 export interface Item {
@@ -45,7 +46,9 @@ export class NameProblem extends Error {}
 const FORBIDDEN = /[\\/:*?"<>|\u0000-\u001f]/;
 
 /** Does the file declare a class or table with its own name? */
-export const hasClass = (kind: ItemKind): boolean => kind === 'class' || kind === 'table';
+export const hasClass = (kind: ItemKind): boolean => kind === 'class' || kind === 'table' || kind === 'form';
+/** A table and a form have two parts: a design in grids, and code. */
+export const hasDesign = (kind?: string): boolean => kind === 'table' || kind === 'form';
 /** Comes with the playground, so nobody can rename, move or delete it. */
 export const isBound = (item: Item): boolean => item.fixed === true || item.task !== undefined;
 export const isFile = (item: Item): boolean => item.kind !== 'project' && item.kind !== 'folder';
@@ -125,7 +128,7 @@ export class Workspace {
     if (!clean) throw new NameProblem('Type a name.');
     if (clean.length > 80) throw new NameProblem('Use at most 80 characters.');
     if (FORBIDDEN.test(clean) || clean === '.' || clean === '..') throw new NameProblem('A name cannot contain \\ / : * ? " < > or |.');
-    const strict = { enum: 'an enum', table: 'a table', label: 'a label file' }[kind as string];
+    const strict = { enum: 'an enum', table: 'a table', form: 'a form', label: 'a label file' }[kind as string];
     if (strict && !isClassName(clean)) throw new NameProblem(`The name of ${strict} has only letters, digits and _, and no digit in front.`);
     // Programs find a text file by its whole name, so the ending belongs to it.
     if (kind === 'text' && !TEXT_ENDINGS.some((end) => clean.toLowerCase().endsWith(end) && clean.length > end.length)) throw new NameProblem(`The name of a text file ends in ${TEXT_ENDINGS.join(', ').replace(/, (?=[^,]*$)/, ' or ')}.`);
@@ -274,6 +277,18 @@ export class Workspace {
 /** The lines of a file as somebody reads them. Each one has the number that it has in the file. */
 export function linesOf({ kind, text = '' }: Pick<Item, 'kind' | 'text'>): string[] {
   if (kind === 'class' || kind === 'sql') return text.split('\n');
+  if (kind === 'form') {
+    const { code, design } = splitTableFile(text);
+    const form = readForm(design);
+    const lines = code.replace(/\n$/, '').split('\n');
+    if (!form) return lines;
+    const can = [form.edit && 'change', form.create && 'add', form.delete && 'delete'].filter(Boolean).join(', ') || 'only look at';
+    return [
+      ...lines, '', `Form${form.caption && ` (${form.caption})`}${form.table && `: rows of ${form.table}, which somebody can ${can}`}`,
+      ...form.fields.map((f) => `Column ${f.name}${f.label && ` (${f.label})`}${f.edit ? '' : ', locked'}`),
+      '', ...form.buttons.map((b) => `Button ${b.name}${b.text && ` (${b.text})`}`),
+    ];
+  }
   if (kind === 'table') {
     const { code, design } = splitTableFile(text);
     const table = readDesign(design);

@@ -5,11 +5,12 @@ import { compile, type Compilation } from './engine.ts';
 import { Scene, type Place } from './insight.ts';
 import type { SourceFile } from './source.ts';
 import { isSystemFile } from './system/files.ts';
+import { namesOfTable, readForm } from './forms.ts';
 import { readDesign, splitTableFile } from './tables.ts';
 import { RESERVED } from './words.ts';
 
 /** The part of a file that holds code. */
-const codeOf = (file: SourceFile): string => (file.kind === 'enum' || file.kind === 'label' || file.kind === 'sql' || file.kind === 'text' ? '' : file.kind === 'table' ? splitTableFile(file.text).code : file.text);
+const codeOf = (file: SourceFile): string => (file.kind === 'enum' || file.kind === 'label' || file.kind === 'sql' || file.kind === 'text' ? '' : file.kind === 'table' || file.kind === 'form' ? splitTableFile(file.text).code : file.text);
 
 const same = (a: Place, b: Place): boolean => a.file === b.file && a.start === b.start;
 
@@ -71,7 +72,8 @@ export function rename(files: SourceFile[], file: string, offset: number, to: st
   const home = files.find((f) => f.id === place.file);
   if (isSystemFile(place.file) || !home) return no('This name belongs to the system.');
   const { word, text: old } = scene.tokens[at];
-  if (home.kind === 'enum' || (home.kind === 'table' && place.start >= codeOf(home).length) || (home.kind === 'table' && known.isType)) return no(`Rename ${old} in the file list or in the grid of its file.`);
+  if (home.kind === 'form' && known.isType) return no(`Rename ${old} in the file list.`);
+  if (home.kind === 'enum' || ((home.kind === 'table' || home.kind === 'form') && place.start >= codeOf(home).length) || (home.kind === 'table' && known.isType)) return no(`Rename ${old} in the file list or in the grid of its file.`);
   const { places, classes } = family(compilation, place);
   if (classes.length && (word === 'main' || word === 'new')) return no(`The system calls ${old} by its name.`);
   if (classes.some((c) => isSystemFile(c.file) || !files.some((f) => f.id === c.file) || systemMember(c.table ? 'Common' : c.system, word) !== undefined)) return no(`${old} replaces a method of the system, so it has to keep its name.`);
@@ -92,8 +94,9 @@ export function usesOfType(files: SourceFile[], file: string): Place[] {
   const name = known?.name ?? known2?.name;
   // The design of a table names the table that it extends, and types that are enums.
   const inDesigns = files.flatMap((f): Place[] => {
-    if (f.kind !== 'table' || f.id === file || !name) return [];
+    if ((f.kind !== 'table' && f.kind !== 'form') || f.id === file || !name) return [];
     const { design, at } = splitTableFile(f.text);
+    if (f.kind === 'form') return inForm(f, name);
     const isOurs = (m: RegExpExecArray): boolean => m[1].toLowerCase() === name.toLowerCase();
     const found = [...design.matchAll(/"(?:extends|type|table)":"(\w+)"/g)].filter(isOurs).map((m) => m.index + m[0].length - 1 - name.length);
     // A view also writes its fields as Table.Field, unless the table has another name there.
@@ -104,7 +107,16 @@ export function usesOfType(files: SourceFile[], file: string): Place[] {
     }
     return found.map((start) => ({ file: f.id, start: at + start, end: at + start + name.length }));
   });
-  return place && name ? inDesigns.concat(usesOf(compilation, files.filter((f) => f.id !== file), [place], name.toLowerCase())) : [];
+  if (!place || !name) return [];
+  return inDesigns.concat(usesOf(compilation, files.filter((f) => f.id !== file), [place], name.toLowerCase()).filter((u) => !inDesigns.some((d) => same(d, u))));
+}
+
+/** A form uses the name of its table for the record, for the class of the data source, and in front of _ds. */
+function inForm(file: SourceFile, name: string): Place[] {
+  const { code, design, at } = splitTableFile(file.text);
+  if (readForm(design)?.table.toLowerCase() !== name.toLowerCase()) return [];
+  const inDesign = /"table":"/.exec(design)!;
+  return [...namesOfTable(code, name), at + inDesign.index + inDesign[0].length].map((start) => ({ file: file.id, start, end: start + name.length }));
 }
 
 export function applied(files: SourceFile[], uses: Place[], to: string): SourceFile[] {
