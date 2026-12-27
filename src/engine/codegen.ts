@@ -185,6 +185,27 @@ export function testStarter(cls: ClassSymbol, test: MethodDecl, file: string, in
   return generate(method, '', file);
 }
 
+/** Runs methods that stand in a file without a class, one after the other. Those that are not static get an object each. */
+export function pastedStarter(cls: ClassSymbol, methods: MethodDecl[], inits: MethodDecl[]): FunctionCode {
+  const run = (method: MethodDecl, args: Expr[], x?: Expr): Stmt => {
+    const { start, end } = method;
+    return { k: 'call', call: { k: 'invoke', method, x, args, type: { k: 'void' }, start, end }, start, end };
+  };
+  const value = ({ start, end }: MethodDecl): Expr => ({
+    k: 'new', cls: cls.name, index: cls.index, creator: findMethod(cls, 'new')?.method, inits: initializers(cls), args: [], type: { k: 'class', name: cls.name }, start, end,
+  });
+  // The only parameter without a value that a started method can have is the Args.
+  const args = ({ params, start, end }: MethodDecl): Expr[] =>
+    params.slice(0, params.findLastIndex((p) => !p.init) + 1).map(() => ({ k: 'builtin', index: memberIndex('args', 'new')!, args: [], type: { k: 'class', name: 'Args' }, start, end }));
+  const { start, end } = methods[0];
+  const none = { name: 'void', start, end };
+  return generate({
+    ...none, nameStart: start, nameEnd: end, modifiers: [], attributes: [], returns: none, params: [],
+    body: [...inits.map((init) => run(init, [])), ...methods.map((m) => run(m, args(m), m.info!.self ? value(m) : undefined))],
+    info: { index: -1, returns: { k: 'void' }, params: [], self: 0, slots: [] },
+  }, '', cls.file);
+}
+
 /** A function that only calculates the start value of a field. */
 export function calculation(init: Expr, file: string): FunctionCode {
   const { start, end } = init;

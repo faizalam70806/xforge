@@ -2,11 +2,12 @@
 // The structure follows the files of a real project. No F&O environment has read what this writes.
 
 import { readEnumFile, writeEnumFile } from '../engine/enums.ts';
-import { tokenize, type Token } from '../engine/lexer.ts';
+import { indented, tokensOf } from '../engine/indent.ts';
+import type { Token } from '../engine/lexer.ts';
 import { readLabels, writeLabels } from '../engine/labels.ts';
-import { DiagnosticBag } from '../engine/source.ts';
 import { readDesign, splitTableFile, TABLE_KINDS, RELATION, relationOf, VALID_FROM, VALID_TO, writeTableFile, type FieldDesign, type IndexDesign, type TableDesign } from '../engine/tables.ts';
 import { EXTENDED_TYPES, isExtended } from '../engine/types.ts';
+import { RESERVED } from '../engine/words.ts';
 import { isClassName, NameProblem, type FileKind, type Item, type Workspace } from './workspace.ts';
 import { cdata, child, childrenOf, encode, readXml, valueOf, type Element } from './xml.ts';
 import type { Entry } from './zip.ts';
@@ -88,24 +89,6 @@ function readCode(xml: Element, empty: string): string {
   const end = tokensOf(declaration).findLast((t) => t.word === '}')?.start ?? declaration.length;
   const head = declaration.slice(0, end).trimEnd();
   return `${[head + (head.endsWith('{') || !methods.length ? '' : '\n'), methods.join('\n\n'), declaration.slice(end)].filter((part) => part !== '').join('\n')}\n`;
-}
-
-const tokensOf = (text: string): Token[] => tokenize(text, new DiagnosticBag({ id: '', name: '', text })).tokens.filter((t) => t.kind !== 'eof');
-
-/** Moves a method so that it starts four blanks from the left. The lines of a long text stay as they are. */
-function indented(method: string, by = 4): string {
-  const lines = method.split('\n');
-  const has = lines[0].length - lines[0].trimStart().length;
-  if (has === by || lines[0].startsWith('\t')) return method;
-  const starts = [0];
-  for (const line of lines) starts.push(starts.at(-1)! + line.length + 1);
-  const texts = tokensOf(method).filter((t) => t.kind === 'str' && method.slice(t.start, t.end).includes('\n'));
-  return lines
-    .map((line, i) => {
-      if (!line.trim() || texts.some((t) => t.start < starts[i] && starts[i] < t.end)) return line;
-      return by > has ? ' '.repeat(by - has) + line : line.slice(Math.min(has - by, line.length - line.trimStart().length));
-    })
-    .join('\n');
 }
 
 function readEnum(xml: Element): string {
@@ -307,6 +290,7 @@ function splitCode(text: string, fileName: string): CodeParts[] | string {
     return classes.map((c) => ({ ...c, declaration: uses + c.declaration }));
   }
   if (at === tokens.length) return 'it is empty';
+  if (startsMethod(tokens, at)) return 'its methods stand without a class. Run it, and press Put it into a class';
   // F&O starts only a class with main.
   const name = isClassName(fileName) ? fileName : fileName.replace(/\W+/g, '').replace(/^(?=\d|$)/, 'Program');
   const body = indented(text.slice(from).replace(/^(?:[ \t]*\n)+/, '').trimEnd(), 8);
@@ -332,6 +316,23 @@ function after(tokens: Token[], at: number): number {
 }
 
 const OPEN = 'a ( or a [ is not closed';
+
+/** static void go() { ... }, or void go() { ... } with nothing below it that calls it. */
+function startsMethod(tokens: Token[], at: number): boolean {
+  while (at < tokens.length) {
+    const first = at;
+    while (tokens[at]?.word === '[') if (!(at = after(tokens, at))) return false;
+    if (MODIFIERS.has(tokens[at]?.word)) return true;
+    // A type and a name, and then the parameters.
+    while (at < tokens.length && !'(;{='.includes(tokens[at].word || ' ')) at++;
+    if (tokens[at]?.word !== '(' || at < first + 2 || RESERVED.has(tokens[at - 1].word)) return false;
+    at = after(tokens, at);
+    if (!at || tokens[at]?.word !== '{') return false;
+    at = after(tokens, at);
+    if (!at) return false;
+  }
+  return true;
+}
 
 /** Gives back the reason when nobody can say where a member ends, or what it is called. */
 function splitClass(text: string, tokens: Token[], open: number, from: number): CodeParts | string {

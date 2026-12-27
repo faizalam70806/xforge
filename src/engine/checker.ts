@@ -143,7 +143,7 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
       for (const method of decl.methods) {
         const name = method.name.toLowerCase();
         if (methods.has(name)) {
-          unit.bag.add('name', `The class ${decl.name} already has a method ${method.name}.`, method.nameStart, method.nameEnd);
+          unit.bag.add('name', decl.pasted ? `There is already a method ${method.name} here. Give this one another name.` : `The class ${decl.name} already has a method ${method.name}.`, method.nameStart, method.nameEnd);
         } else {
           methods.set(name, method);
         }
@@ -198,6 +198,9 @@ interface Context {
   tries: TryContext[];
   inFinally: boolean;
 }
+
+/** this.name in a method that somebody has pasted without its class. */
+const comesFromClass = (name: string): string => `${name} is not here. This method comes from a class that has it, so the class belongs here, too.`;
 
 const newContext = (inFinally = false): Context => ({ loops: 0, switches: 0, tries: [], inFinally });
 
@@ -571,7 +574,7 @@ export class FileChecker {
     }
     const cls = this.symbols.classes.get(word);
     if (cls) {
-      this.unit.uses.add(cls.file);
+      this.use(cls, ref);
       return cls.table ? recordType(cls) : { k: 'class', name: cls.name };
     }
     if (Object.hasOwn(EXTENDED_TYPES, word)) return EXTENDED_TYPES[word];
@@ -606,7 +609,8 @@ export class FileChecker {
 
   /** With "name" and "known": what somebody wrote, and what there is instead. */
   private unknown(what: string, start: number, end: number, name = '', known: Iterable<string> = [], habit?: string): void {
-    const better = habit ?? nearest(name, known);
+    // The name can exist as something else, such as the type ClassName. That is no help.
+    const better = habit ?? nearest(name, [...known].filter((n) => n.toLowerCase() !== name.toLowerCase()));
     const net = better === undefined && name ? this.net.hint(name) : undefined;
     if (/^comma(text)?io$/i.test(name)) this.bag.unsupported(`${name}, because no source tells how it puts texts in quotes. Use TextIo with inFieldDelimiter(",") or outFieldDelimiter(",")`, start, end);
     else if (net) this.bag.add('unknown', `The ${what} does not exist here, but .NET has one. ${net.text}`, start, end, [change(net.full, start, end)]);
@@ -616,7 +620,7 @@ export class FileChecker {
 
   /** The names of all types, for "Did you mean". */
   private typeNames(): string[] {
-    const own = [...this.symbols.classes.values(), ...this.symbols.enums.values()].map((x) => x.name);
+    const own = [...[...this.symbols.classes.values()].filter((c) => !c.decl.pasted), ...this.symbols.enums.values()].map((x) => x.name);
     return [...own, ...SYSTEM_CLASSES.values(), ...EXTENDED.map((t) => t.name), ...Object.keys(PRIMITIVES)].filter((n) => !/^playground|\./i.test(n));
   }
 
@@ -1416,7 +1420,7 @@ export class FileChecker {
     }
     const cls = this.symbols.classes.get(key);
     if (cls) {
-      this.unit.uses.add(cls.file);
+      this.use(cls, e);
       const field = findField(cls, e.name);
       if (field?.isStatic) {
         if (field.owner !== cls && field.owner.target !== cls) {
@@ -1470,7 +1474,7 @@ export class FileChecker {
     const field = this.cls && (this.cls === cls || this.cls.target === cls) ? this.ownField(e.name.toLowerCase()) : findField(cls, e.name);
     if (cls.table && !this.tableField(cls, e.name, { start: e.nameStart, end: e.end })) return e;
     if (!field || field.isStatic) {
-      const problem = field ? `${field.name} is static. Write ${cls.name}::${field.name}.` : `The class ${cls.name} has no variable ${e.name}.${near(e.name, names)}`;
+      const problem = field ? `${field.name} is static. Write ${cls.name}::${field.name}.` : cls.decl.pasted ? comesFromClass(e.name) : `The class ${cls.name} has no variable ${e.name}.${near(e.name, names)}`;
       this.bag.add('name', problem, e.nameStart, e.end, field ? [change(`${cls.name}::${field.name}`, e.x.start, e.end)] : better === undefined ? [] : [change(better, e.nameStart, e.end)]);
       return e;
     }
@@ -1657,6 +1661,24 @@ export class FileChecker {
 
   // ---- calls
 
+  /** A method that stands in the file without a class. Code beside it calls it like a function. */
+  private callPasted(e: Extract<Expr, { k: 'call' }>): Expr | undefined {
+    const decl = this.unit.ast.classes.find((c) => c.pasted);
+    const method = decl?.methods.find((m) => m.name.toLowerCase() === e.name.toLowerCase());
+    if (!decl || !method || method.name.toLowerCase() === 'new') return undefined;
+    // Two methods without modifiers could also be functions, and there the called one stands first.
+    const isPlain = (m?: MethodDecl): boolean => m !== undefined && !m.modifiers.length && !m.attributes.length;
+    if (this.cls && !(this.cls.decl === decl && isPlain(method) && isPlain(this.host) && method.start <= this.host!.start)) return undefined;
+    const { start, end } = e;
+    e.args = e.args.map((a) => this.value(a));
+    e.type = method.info!.returns;
+    const args = this.passed(method, method.name, e);
+    const isStatic = method.info!.self === 0;
+    decl.pasted!.calls.push({ at: start, method, text: isStatic ? `${decl.name}::` : this.cls ? 'this.' : `new ${decl.name}().` });
+    const x = isStatic ? undefined : this.cls ? this.self(start, end) : this.value({ k: 'new', cls: decl.name, args: [], start, end });
+    return args ? { k: 'invoke', method, x, args, type: e.type, start, end } : e;
+  }
+
   private call(e: Extract<Expr, { k: 'call' }>): Expr {
     const own = this.findFunction(e.name);
     if (own) {
@@ -1666,6 +1688,8 @@ export class FileChecker {
       if (!args) return e;
       return { k: 'invoke', method: own, args, link: this.method.info!.isLocal ? 'outer' : 'here', type: own.info!.returns, start: e.start, end: e.end };
     }
+    const pasted = this.callPasted(e);
+    if (pasted) return pasted;
     const special = this.special(e);
     if (special) return special;
     e.args = e.args.map((a) => this.value(a));
@@ -1929,7 +1953,7 @@ export class FileChecker {
       } else this.unknown(`method ${system}::${e.name}`, e.nameStart, e.nameEnd, e.name, this.memberNames(undefined, system, 'methods', true));
       return e;
     }
-    this.use(cls);
+    this.use(cls, e);
     const found = this.findStatic(cls, e.name);
     if (!found) {
       const other = findMethod(cls, e.name);
@@ -1951,8 +1975,11 @@ export class FileChecker {
   }
 
   /** The files of a class and of everything that belongs to it have to run together. */
-  private use(cls: ClassSymbol): void {
+  private use(cls: ClassSymbol, at?: { start: number; end: number }): void {
     this.unit.uses.add(cls.file);
+    if (at && cls.decl.pasted && cls.file !== this.unit.id && !isSystemFile(this.unit.id)) {
+      this.bag.add('name', `There is no class ${cls.name}. The methods in this file stand there without a class.`, at.start, at.end);
+    }
   }
 
   /** A static method of this class or of an extension of it. "original" is the one behind all wrappers. */
@@ -2030,7 +2057,7 @@ export class FileChecker {
     else {
       const names = this.memberNames(cls, system, 'methods');
       const better = nearest(e.name, names);
-      if (cls && system === 'Object') this.bag.add('name', `The class ${cls.name} has no method ${e.name}.${near(e.name, names)}`, nameStart, nameEnd, better === undefined ? [] : [change(better, nameStart, nameEnd)]);
+      if (cls && system === 'Object') this.bag.add('name', cls.decl.pasted ? comesFromClass(e.name) : `The class ${cls.name} has no method ${e.name}.${near(e.name, names)}`, nameStart, nameEnd, better === undefined ? [] : [change(better, nameStart, nameEnd)]);
       else this.unknown(`method ${system}.${e.name}`, nameStart, nameEnd, e.name, names, METHOD_HABITS[system]?.[e.name.toLowerCase()]);
     }
     return e;
@@ -2083,7 +2110,7 @@ export class FileChecker {
       }
       return e;
     }
-    this.use(cls);
+    this.use(cls, e);
     this.obsolete(cls.decl.attributes, cls.name, e);
     if (cls.table) {
       this.bag.add('name', `${cls.name} is a table. Its records need no new, only a variable: ${cls.name} record;`, e.start, e.end);

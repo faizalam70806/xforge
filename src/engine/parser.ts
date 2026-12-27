@@ -34,9 +34,9 @@ const JOINS = new Set(['join', 'outer', 'exists', 'notexists']);
 const MAX_NESTING = 200;
 
 /** Only a file of the system can have methods such as ttsbegin (Connection). */
-export function parseFile(text: string, bag: DiagnosticBag, isSystem = false, isForm = false): FileAst {
+export function parseFile(text: string, bag: DiagnosticBag, isSystem = false, isForm = false, canPaste = false): FileAst {
   const { tokens, macros } = tokenize(text, bag);
-  return { ...new Parser(tokens, bag, isSystem, isForm).file(), macros };
+  return { ...new Parser(tokens, bag, isSystem, isForm, canPaste).file(), macros };
 }
 
 /** Does the name have points, < > or [ ]? */
@@ -51,12 +51,15 @@ class Parser {
   private readonly isSystem: boolean;
   /** Only a form has classes inside of its class. */
   private readonly isForm: boolean;
+  /** Methods can stand in the file without a class. */
+  private readonly canPaste: boolean;
 
-  constructor(tokens: Token[], bag: DiagnosticBag, isSystem = false, isForm = false) {
+  constructor(tokens: Token[], bag: DiagnosticBag, isSystem = false, isForm = false, canPaste = false) {
     this.tokens = tokens;
     this.bag = bag;
     this.isSystem = isSystem;
     this.isForm = isForm;
+    this.canPaste = canPaste;
   }
 
   // ---- token helpers
@@ -200,6 +203,8 @@ class Parser {
     const classes: ClassDecl[] = [];
     const statements: Stmt[] = [];
     const usings: Using[] = [];
+    const methods: MethodDecl[] = [];
+    const fields: FieldDecl[] = [];
     let looseStart = -1;
     while (this.token.kind !== 'eof') {
       const from = this.at;
@@ -214,13 +219,15 @@ class Parser {
           classes.push(this.classDecl());
         } else if (this.startsUsing()) {
           const directive = this.usingDirective();
-          if (classes.length || statements.length) this.bag.add('syntax', 'using with the name of a namespace belongs at the top of the file.', directive.start, directive.end);
+          if (classes.length || statements.length || methods.length || fields.length) this.bag.add('syntax', 'using with the name of a namespace belongs at the top of the file.', directive.start, directive.end);
           usings.push(directive);
+        } else if (this.canPaste && this.startsMember()) {
+          this.member(methods, fields, [], false);
         } else {
           if (looseStart < 0) looseStart = this.token.start;
           const statement = this.statement();
           statements.push(statement);
-          if (classes.length > 0) {
+          if (classes.length > 0 && !this.canPaste) {
             this.bag.add('syntax', 'Code next to a class must be inside a method of the class.', statement.start, statement.end);
           }
         }
@@ -229,6 +236,14 @@ class Parser {
         this.skipStatement(from);
       }
     }
+    // Functions with nothing that calls them are methods, too.
+    const isCode = statements.some((s) => s.k !== 'function' && s.k !== 'empty');
+    if (this.canPaste && !isCode) {
+      for (const s of statements) if (s.k === 'function') methods.push({ ...s.method, modifiers: [] });
+      methods.sort((a, b) => a.start - b.start);
+      if (methods.length || fields.length) looseStart = -1;
+    }
+    if (methods.length || fields.length) classes.push(this.pastedClass(methods, fields));
     if (looseStart < 0) return { classes, usings };
     const end = this.previousEnd;
     return {
@@ -238,6 +253,34 @@ class Parser {
         name: '', nameStart: looseStart, nameEnd: looseStart, modifiers: ['static'], attributes: [], params: [], body: statements,
         returns: { name: 'void', start: looseStart, end: looseStart }, start: looseStart, end,
       },
+    };
+  }
+
+  /** static void go(), a method behind an attribute, or a variable as in a class. */
+  private startsMember(): boolean {
+    const i = this.attributesLength();
+    if (i < 0) return false;
+    const [word, after] = [this.peek(i), this.peek(i + 1)];
+    if ((MODIFIERS.has(word.word) || word.word === 'delegate') && after.kind === 'id') return true;
+    // [a, b] = c; begins with a [ as well.
+    return i > 0 && word.kind === 'id';
+  }
+
+  /** The class around methods that have none. compile() gives it a name. */
+  private pastedClass(methods: MethodDecl[], fields: FieldDecl[]): ClassDecl {
+    const names = new Set(methods.map((m) => m.name.toLowerCase()));
+    const called = new Set<string>();
+    this.tokens.forEach(({ kind, word, start }, i) => {
+      if (kind !== 'id' || !names.has(word) || this.tokens[i + 1].word !== '(') return;
+      const isOther = this.tokens[i - 1]?.word === '.' && this.tokens[i - 2]?.word !== 'this';
+      if (!isOther && methods.some((m) => m.start < start && start < m.end && m.nameStart !== start && m.name.toLowerCase() !== word)) called.add(word);
+    });
+    const all = [...methods, ...fields].sort((a, b) => a.start - b.start);
+    const { start } = all[0];
+    const [nameStart, nameEnd] = methods.length ? [methods[0].nameStart, methods[0].nameEnd] : [start, all[0].end];
+    return {
+      name: '', nameStart, nameEnd, isInterface: false, modifiers: [], attributes: [], interfaces: [], fields, methods,
+      start, end: Math.max(...all.map((m) => m.end)), pasted: { called, calls: [] },
     };
   }
 
@@ -269,17 +312,24 @@ class Parser {
     return name;
   }
 
-  private startsClass(): boolean {
+  /** How many tokens the [ ] in front of a class or a method take, or -1 when one is not closed. Looks ahead only. */
+  private attributesLength(): number {
     let i = 0;
     while (this.peek(i).word === '[') {
       let depth = 0;
       do {
         const { kind, word } = this.peek(i++);
-        if (kind === 'eof') return false;
+        if (kind === 'eof') return -1;
         if (word === '[') depth++;
         else if (word === ']') depth--;
       } while (depth > 0);
     }
+    return i;
+  }
+
+  private startsClass(): boolean {
+    let i = this.attributesLength();
+    if (i < 0) return false;
     while (MODIFIERS.has(this.peek(i).word)) i++;
     const word = this.peek(i).word;
     return word === 'class' || word === 'interface';

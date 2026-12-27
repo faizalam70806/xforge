@@ -1,7 +1,8 @@
 // Checks the answer to an exercise: runs it, calls its methods, and says in plain words what is still wrong.
 
 import { compile, start, type Execution, type StoredData } from './engine.ts';
-import type { SourceFile } from './source.ts';
+import { pastedIn } from './pasted.ts';
+import { positionAt, type SourceFile } from './source.ts';
 
 export interface Checks {
   /** What the program must say in the Infolog. */
@@ -57,7 +58,11 @@ class Judge {
     const [answer] = this.files;
     const files = program === undefined ? this.files : [{ id: CHECK, name: CHECK, text: program }, ...this.files];
     const log: string[] = [];
-    const started = start(compile(files), program === undefined ? answer.id : CHECK, {
+    const compilation = compile(files);
+    // Run on the page starts a function that nobody calls. An answer has to call it itself.
+    const alone = program === undefined && pastedIn(compilation.symbols.units[0].ast)?.methods[0];
+    if (alone) return { log, problem: `Nothing calls ${alone.name} yet. Write the call below it.` };
+    const started = start(compilation, program === undefined ? answer.id : CHECK, {
       log: (_, text) => void log.push(text),
       cutLog: (count) => void (log.length = count),
     }, undefined, { data: this.data() });
@@ -123,10 +128,13 @@ const bare = (code: string): string => code.replace(/\/\/.*|\/\*[\s\S]*?\*\/|"(?
 
 /** The first file is the answer, the others belong to the exercise. */
 export function judge(files: SourceFile[], checks: Checks, data: () => StoredData, now: () => number): Verdict {
-  const own = compile(files).diagnostics.filter((d) => d.file === files[0].id);
-  if (own.length) {
-    return { passed: false, results: [{ ok: false, title: 'The code has no mistakes', detail: `Line ${own[0].line}: ${own[0].message}` }] };
-  }
+  const { symbols, diagnostics } = compile(files);
+  const mistake = (line: number, message: string): Verdict => ({ passed: false, results: [{ ok: false, title: 'The code has no mistakes', detail: `Line ${line}: ${message}` }] });
+  const [own] = diagnostics.filter((d) => d.file === files[0].id);
+  if (own) return mistake(own.line, own.message);
+  const [unit] = symbols.units;
+  const outside = pastedIn(unit.ast)?.methods.find((m) => m.modifiers.length || m.attributes.length);
+  if (outside) return mistake(positionAt(unit.bag.starts, outside.start).line, `${outside.name} is a method, but it stands outside of a class.`);
   const judging = new Judge(files, data, now);
   const code = bare(files[0].text);
   const results = [

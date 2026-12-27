@@ -15,6 +15,7 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 - **Editor** with X++ colours, suggestions and red underlines while you type. The mouse on a word explains it, F12 goes to its definition, F2 renames it in all files, and Shift+Alt+F puts the code in order. Phones and tablets have an editor of their own, with a row of signs and suggestions above the keyboard.
 - **Errors in plain words.** Many have a button that repairs the line. Habits from Java, C#, Python and JavaScript, such as `System.out.println` or `elif`, are recognised and get the X++ way of writing it.
 - **Build, Run and Stop.** The output appears in an Infolog. An endless loop does not freeze the page.
+- **Paste and run.** Methods copied from a page or a book start without a class around them. The code stays as it is, and a button puts it into a class, as F&O needs it. If a method needs values, another button writes the call.
 - **Debugger** with the keys of Visual Studio. A click beside a line sets a breakpoint, F10 and F11 go through the program step by step, and the Variables view shows every value and marks what the last step has changed. After an error it shows what the variables held at that moment.
 - **Projects** with folders, classes, enums, tables, label files, SQL scripts and text files that a program can read and write. Everything saves itself in the browser.
 - **Folders on your computer.** In Chrome and Edge, a project can be a real folder: the page reads and writes its `.xpp` and `.sql` files, so that other editors and Git can use them too. Other browsers can import a folder. All of them can download and upload a project as a .zip file.
@@ -51,7 +52,7 @@ I have no F&O environment. The most important source is therefore a file with 81
 
 The files from Visual Studio were compared with real ones: 89 tables with 112 indexes from [XppTools](https://github.com/TrudAX/XppTools) by Denis Trunin (MIT License). The test fetches them once, they are not part of this repo.
 
-Whatever these snippets do not cover follows [Microsoft's reference](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference). Points that no source answers are listed as [unverified](PROGRESS.md#unverified).
+Whatever these snippets do not cover follows [Microsoft's reference](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference). Of its 438 code examples, 225 run here as they are. Most of the others need tables or classes of F&O, or are only a part of a program. The reference names the messages of 35 of those that run: 29 are the same here, and [each of the other 6 has a reason](tests/learn.ts), such as the day of today. Points that no source answers are listed as [unverified](PROGRESS.md#unverified).
 
 The .NET types were also compared with .NET 8, in [588 small pieces of code](tests/dotnet/cases.txt). F&O runs on the older .NET Framework 4. Where the two differ, the playground follows the documentation of the older one, and [the test](tests/dotnet.test.ts) lists these points.
 
@@ -75,6 +76,7 @@ npm run dev
 | `npm test` | runs all tests |
 | `npm run conformance` | compares with the results of the real compiler |
 | `npm run compatibility` | runs all tests and writes COMPATIBILITY.md |
+| `npm run learn` | fetches the code examples of Microsoft's X++ reference, runs them and counts why the others stop |
 | `npm run build` | builds the page into `dist` |
 
 ## How it is built

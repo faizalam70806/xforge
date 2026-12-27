@@ -109,7 +109,9 @@ export class Scene {
   /** The class around a position. */
   classAt(offset: number): ClassSymbol | undefined {
     // A form has classes inside of its class. The innermost one counts.
-    const around = [...this.symbols.classes.values()].filter((c) => c.file === this.file && c.decl.start <= offset && offset <= c.decl.end);
+    const isIn = (c: ClassSymbol, { start, end }: { start: number; end: number }): boolean => c.file === this.file && start <= offset && offset <= end;
+    // Between methods without a class can be statements and other classes.
+    const around = [...this.symbols.classes.values()].filter((c) => (c.decl.pasted ? c.decl.methods.some((m) => isIn(c, m)) : isIn(c, c.decl)));
     return around.sort((a, b) => a.decl.end - a.decl.start - (b.decl.end - b.decl.start))[0];
   }
 
@@ -306,7 +308,7 @@ export class Scene {
     if (index !== undefined) return builtin(BUILTINS[index]);
     const global = this.symbols.systemExtensions.get('global')?.find((c) => c.methods.has(word));
     if (global) return this.method({ method: global.methods.get(word)!, owner: global });
-    const cls = this.classAt(offset);
+    const cls = this.classAt(offset) ?? [...this.symbols.classes.values()].find((c) => c.file === this.file && c.decl.pasted);
     const own = cls && (cls.methods.has(word) ? { method: cls.methods.get(word)!, owner: cls } : findMethod(cls.target ?? cls, word));
     return own && this.method(own);
   }
@@ -314,7 +316,7 @@ export class Scene {
   /** A name at the place where it is declared. */
   private declared(token: Token): Known | undefined {
     const cls = this.classAt(token.start);
-    if (cls?.name.toLowerCase() === token.word) return this.typeNamed(token.word);
+    if (cls?.name.toLowerCase() === token.word && !cls.decl.pasted) return this.typeNamed(token.word);
     const method = cls && [...cls.methods.values()].find((m) => m.nameStart === token.start);
     return method && this.method({ method, owner: cls });
   }
@@ -323,9 +325,10 @@ export class Scene {
     const text = this.symbols.units.find((u) => u.id === file)?.bag.file.text ?? '';
     const comment = commentAbove(text, method.nameStart);
     const isStatic = method.modifiers.includes('static');
-    const name = owner && method.name.toLowerCase() === 'new' ? `new ${owner.name}` : owner ? `${method.returns.name} ${owner.name}${isStatic ? '::' : '.'}${method.name}` : `${method.returns.name} ${method.name}`;
+    const isPasted = owner?.decl.pasted !== undefined;
+    const name = isPasted ? `${isStatic ? 'static ' : ''}${method.returns.name} ${method.name}` : owner && method.name.toLowerCase() === 'new' ? `new ${owner.name}` : owner ? `${method.returns.name} ${owner.name}${isStatic ? '::' : '.'}${method.name}` : `${method.returns.name} ${method.name}`;
     const params = paramsOf(method);
-    const what = !owner ? 'A function of this method.' : isSystemFile(file) ? undefined : `A ${isStatic ? 'static ' : ''}method of ${owner.name}.`;
+    const what = isPasted ? 'A method that stands here without a class.' : !owner ? 'A function of this method.' : isSystemFile(file) ? undefined : `A ${isStatic ? 'static ' : ''}method of ${owner.name}.`;
     return {
       title: `${name}(${params.join(', ')})`, help: comment.help ?? what, type: method.info?.returns,
       params: method.params.map((p, i) => ({ text: params[i], help: comment.params.get(p.name.toLowerCase()) })),
