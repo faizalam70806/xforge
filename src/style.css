@@ -2499,7 +2499,8 @@ main {
 
 /* New lines come out of the machine. */
 .entry.fresh,
-.total.fresh {
+.total.fresh,
+.about.fresh {
   animation: print 0.2s var(--glide) backwards;
 }
 
@@ -2617,6 +2618,21 @@ main {
 .total-nothing,
 .total-errors {
   color: var(--ink);
+}
+
+/* About code that stands without a class, with the changes for it. */
+.about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 14px 0 calc(var(--number) + 10px);
+  color: var(--muted);
+  font: 14px/21px var(--ui);
+}
+
+.about .fix {
+  margin: 2px 0;
 }
 
 /* The file, the line and the fix of all errors stand in columns. */

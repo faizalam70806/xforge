@@ -33,7 +33,7 @@ Rules for all of them:
 The stages:
 
 1. **Done: repairs.** The index rule of F&O tables, an export that says what it cannot take along, a preview for links to the page. See "State of stage 1".
-2. **Open: paste and run.**
+2. **Done: paste and run.** See "State of stage 2".
    - Run starts pasted methods without a class, whatever modifiers they have. The code in the editor stays as it is. A quiet line says that in F&O this belongs into a class, with a button that does it. If a method needs values, the page says so and has a button that writes the call.
    - `npm run learn` fetches the code examples of Microsoft's X++ reference (learn.microsoft.com, dynamics365/fin-ops-core/dev-itpro/dev-ref, pages listed in dev-itpro/toc.json) into node_modules/.cache, runs them and counts the reasons why the others stop. Microsoft's texts do not go into the repo.
    - Baseline: 438 examples with code, 119 run as pasted, 221 with the methods put into a class.
@@ -66,6 +66,17 @@ Not in step 10: accounts, cloud storage, reports, batch jobs, data entities, any
 - Still lost without a word in the export: a comment above or between `using` lines, and a second class in a table file (which the page marks as an error). The first one is repaired in the rest of 02beb32.
 - Preview for links: the tags in `index.html`, the picture `public/preview.png`. Its source is `.github/preview.svg`, made from the parts of the banner and turned into a PNG with librsvg; ImageMagick's own renderer makes corners in the curves. The picture is not in the list of offline files. A share link shows the same preview, because its code stands behind the `#`.
 
+### State of stage 2
+
+- Methods without a class go into a hidden class with the name of the file (`ClassDecl.pasted`, made in the parser, named by `namePasted` in `src/engine/pasted.ts`). The checker lets the statements beside them call them by their bare name. The text in the editor does not change, and other files cannot use this class.
+- What Run starts: the statements outside of the methods if there are some, else `main(Args)`, else each method that no other one calls and that needs no values, one after the other. A parameter of the type `Args` needs none, Run gives it one.
+- The quiet line below the messages is a `Note` with a text and buttons (`noteFor`, `nothingFor`). "Put it into a class" writes a `main` that does what Run did. "Write a call of ..." writes one with sample values, such as 1 and "text". Both can be undone with Ctrl+Z. After a change of the code, the button asks for a new run.
+- An exercise still wants a function without modifiers and a call below it. The export for Visual Studio leaves such a file out and names the button.
+- `npm run learn` (`tests/learn.ts`): 438 examples with code on 48 pages, fetched on 2026-12-27. **225 run** (before: 119, goal: 221). The others: 119 need something of F&O, 38 are a part of something, 22 have only a class or a method that somebody has to call, 16 use something that is not supported yet, 11 end with an error, 7 have a mistake. `-- open` lists each one with its reason, `-- page:line` shows one, `-- fresh` fetches again. The pages are in node_modules/.cache/learn and not in the repo.
+- Of the examples that run, the reference names the messages of 35. 29 are the same. The other 6 are in `DIFFERENT` with the reason. For the remaining 190 nobody knows if the result is right.
+- "Put it into a class" was tried on all 128 examples that offer it: each class compiles and gives the same messages as Run did. The script for it is not in the repo.
+- Looked at in the browser: 1366x768 and 375 px, light and dark, step by step in a pasted method, and a file that the live version had saved. Not tried: a real phone.
+
 ## State of step 9
 
 - Debugger, engine (`src/engine/debug.ts`): a program that starts with `debug` gets a `HALT` in front of each statement, all others stay as they are and lose no time. `state.debug` holds the breakpoints and how to go on. `Inspector` turns the values into text and gives what is inside of them on request. `linesToStop` tells which lines have a statement.
@@ -78,7 +89,7 @@ Not in step 10: accounts, cloud storage, reports, batch jobs, data entities, any
 - Share links: `src/store/share.ts` packs the files (`#program=1.` and base64url of a checksum and the deflated JSON) and checks what comes in, because anybody can write a link. `ui/links.ts` copies and opens them. A link to a file takes along what `neededFiles` finds. Rows and folders are not in it. Longer than 60,000 characters is refused, from 8,000 on the page warns.
 
 - F&O files: `src/store/fo-files.ts` reads and writes the XML of classes, enums and tables, `store/xml.ts` is a small XML reader without DTD. Ways in: a folder, a .zip, single files, dropping them. `readModel` lists what stays out. Extended data types of a model become the plain type of the field. Label files in en-US come along, other languages do not.
-- Export cuts a class only at its braces, so code goes along that the playground cannot run. Statements without a class become a class with `main`.
+- Export cuts a class only at its braces, so code goes along that the playground cannot run. Statements without a class become a class with `main`. Methods without a class stay out, with a reason (stage 2 of step 10).
 - `tests/rules.test.ts` and `tests/fo-files.test.ts` use the files of a real project: 14 objects go in and out without a change.
 - Offline: `src/offline/service-worker.js` keeps the files of a version, `offline/build.ts` puts the list and `index.html` into it (`dist/sw.js`), `offline/page.ts` registers it, only in a build. A new version waits: a message offers it, or the next visit with a single tab brings it in. The files of the version before stay for other tabs. Phones do not load the big editor.
 - Looked at in a real browser with the server's files taken away: opening, running a program, changing to a new version. The browser says that the page can be installed. Not tried: a real installation, Safari and Firefox.
@@ -133,6 +144,7 @@ Proposal: stay without accounts until students ask for it. If it is wanted, take
 - `npm test`: all tests, in Node without a build
 - `npm run conformance`: counts and wrong results against the real compiler; add `-- open` for the gaps
 - `npm run compatibility`: runs all tests and writes COMPATIBILITY.md; add `-- check` to only compare, as CI does
+- `npm run learn`: runs the code examples of Microsoft's X++ reference and counts why the others stop; add `-- open` for each one
 - `node tests/examples.test.ts --write`: writes the expected output of the examples again, after a wanted change
 - `npm run build`: type check and the page in `dist`
 
@@ -233,6 +245,7 @@ No source answers these. The behaviour here is an assumption:
 - A variable declared inside a loop starts again with its empty value in every round.
 - A method that ends without return gives the empty value of its type, without a compile error.
 - strFmt rounds a half away from zero (the documentation only says "rounded"). A value that contains %2 is not replaced again.
+- Pasted methods without a class: that they start one after the other is a decision of the playground. F&O has no such thing. The button writes `internal final class`, and no source was looked up for these two words.
 - Two blocks next to each other can use the same variable name. `for (;;)` is allowed.
 - `<` and `>` between texts: letters are confirmed (case pD09), the order of digits, signs and accents is not.
 - The numbers of the enum Exception, except Error = 3 (case pH09). The numbers of some other system enums are not known either, and using them as a number stops with a message.

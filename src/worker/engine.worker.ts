@@ -138,8 +138,8 @@ function program({ files, file, data, debug }: RunRequest, log: LogBuffer): Job 
     cutLog: (count) => log.cut(count),
   };
   const started = start(compile(files), file, host, undefined, { data: withFiles(data, files), debug });
-  if (!started.ok) return 'reason' in started ? { kind: 'nothing', reason: started.reason } : { kind: 'errors', diagnostics: started.diagnostics };
-  const { execution } = started;
+  if (!started.ok) return 'reason' in started ? { kind: 'nothing', reason: started.reason, fixes: started.fixes } : { kind: 'errors', diagnostics: started.diagnostics };
+  const { execution, note } = started;
   return {
     run() {
       const status = execution.run(INSTRUCTIONS);
@@ -155,7 +155,7 @@ function program({ files, file, data, debug }: RunRequest, log: LogBuffer): Job 
     },
     outcome(ms) {
       const { failure, files: used, isClean } = execution;
-      return failure ? { kind: 'failed', ms, failure, left: execution.stop } : { kind: 'done', ms, files: used, isClean };
+      return failure ? { kind: 'failed', ms, failure, left: execution.stop, note } : { kind: 'done', ms, files: used, isClean, note };
     },
   };
 }

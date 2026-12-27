@@ -92,6 +92,8 @@ export class App {
   private readonly oldCode = new Set<string>();
   /** The files of the running program as they were at its start, and what it said. */
   private started: { sources: SourceFile[]; files: Map<string, Item>; file: string; project: string; output: LogItem[]; count: number } | undefined;
+  /** The file of the last run. The changes below its messages fit only this text. */
+  private ran: { file: string; text: string } | undefined;
   /** What the last check of each exercise has said. */
   private readonly verdicts = new Map<string, Verdict>();
   private readonly task = new TaskView({ open: (step) => this.nextExercise(step), restart: () => this.restartExercise() });
@@ -276,6 +278,7 @@ export class App {
       fileName: (id) => workspace.get(id)?.name ?? 'a deleted file',
       goTo: (file, line, col) => this.goTo(file, line, col),
       fix: (d, fix) => this.fix(d, fix),
+      improve: (fix) => this.improve(fix),
     });
 
     this.buildButton = h('button', { type: 'button', class: 'key build', title: `Check all files of the project (${isMac ? '⌘' : 'Ctrl'}+Shift+B)`, onclick: () => void this.buildProject() }, icon('build'), 'Build');
@@ -470,6 +473,21 @@ export class App {
     // The next check brings a fix that fits the new text.
     if (this.checked.get(d.file) !== item.text) return this.checkSoon();
     this.change(d.file, fix.edits);
+  }
+
+  /** A button below the messages of a run. Says if the code has changed. */
+  private improve(fix: Fix): boolean {
+    const { ran } = this;
+    const item = ran && this.workspace.get(ran.file);
+    if (!item || item.fixed) return false;
+    if (item.text !== ran.text) {
+      showToast('The code has changed since this run. Run it again.');
+      return false;
+    }
+    if (this.view.active !== ran.file) this.open(ran.file);
+    this.change(ran.file, fix.edits);
+    this.editor?.focus();
+    return true;
   }
 
   /** F2 in the code. Gives back why it does not work. */
@@ -762,6 +780,7 @@ export class App {
     const files = this.sources(active);
     const run = { sources: files, files: new Map(files.flatMap((f) => this.workspace.get(f.id) ?? []).map((i) => [i.id, i])), file: active, project, output: [] as LogItem[], count: 0 };
     this.started = run;
+    this.ran = { file: active, text: files.find((f) => f.id === active)?.text ?? '' };
     if (hasFreshRows(project)) await this.rows.set(project, undefined, false);
     const data = await this.rows.of(project);
     const breaks = mode === 'plain' ? [] : this.debug.breaksIn(files);
@@ -830,7 +849,7 @@ export class App {
       this.checked = new Map([...(this.started?.files ?? [])].map(([id, item]) => [id, item.text ?? '']));
       this.showErrors(this.mergeErrors(outcome.diagnostics));
     }
-    this.panel.finish(outcome, this.tableNames(changes));
+    this.panel.finish(outcome, this.tableNames(changes), this.ran && this.workspace.get(this.ran.file)?.fixed);
     if (outcome.kind === 'failed' || outcome.kind === 'errors') tap([14, 60, 14]);
     if (outcome.kind !== 'stopped') void this.judge();
     void this.keepResults(outcome, changes);

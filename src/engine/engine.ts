@@ -1,11 +1,11 @@
 // The way into the engine: compile a project, start a program, run it in slices.
 
 import { parseLabels } from './labels.ts';
-import type { MethodDecl } from './ast.ts';
+import type { ClassDecl, MethodDecl } from './ast.ts';
 import { sourceOffset, type ClassInfo, type FunctionCode, type Program } from './bytecode.ts';
 import { checkProject, type FieldSymbol, type FileUnit, type ProjectSymbols } from './checker.ts';
 import { ancestors, derivesFrom, dispatchTable, findAttribute, findField, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
-import { arrayStart, calculation, constantValue, defaultValue, formStarter, generate, maker, starter, staticsOf, testStarter } from './codegen.ts';
+import { arrayStart, calculation, constantValue, defaultValue, formStarter, generate, maker, pastedStarter, starter, staticsOf, testStarter } from './codegen.ts';
 import { showTable, type TableView } from './data/show.ts';
 import { Inspector, placeBreaks, stopLines, type Breakpoint, type Debugging, type Go, type OpenCall, type Shown, type Stop } from './debug.ts';
 import { loadData, storeTable, type Data, type StoredData } from './data/store.ts';
@@ -13,6 +13,7 @@ import { parseEnum } from './enums.ts';
 import { tableId } from './ids.ts';
 import type { Answer, Question } from './library/dialogs.ts';
 import { parseFile } from './parser.ts';
+import { namePasted, noteFor, nothingFor, pastedIn, startOf, type Note } from './pasted.ts';
 import { CACHED, PRACTICE_TABLES } from './practice/tables.ts';
 import { formatValue, type Host, type Value } from './runtime.ts';
 import type { Suggestion } from './complete.ts';
@@ -20,7 +21,7 @@ import { suggestSql } from './sql/complete.ts';
 import { openSession, sessions } from './sql/run.ts';
 import { checkSql, type SqlHost } from './sql/session.ts';
 import { formCode, parseForm } from './forms.ts';
-import { DiagnosticBag, positionAt, type Diagnostic, type SourceFile } from './source.ts';
+import { DiagnosticBag, positionAt, type Diagnostic, type Fix, type SourceFile } from './source.ts';
 import { isSystemFile, systemFiles } from './system/files.ts';
 import { eventsOf, HANDLER_FILE, writeHandlers } from './system/handlers.ts';
 import { fieldId, parseTable, relationOf, SYSTEM_FIELDS, TABLEID, type TableCode, type TableInfo } from './tables.ts';
@@ -29,7 +30,7 @@ import { periodCode } from './periods.ts';
 import { viewCode } from './views.ts';
 import { answer, goOn, runSlice, startState, type Frame, type StartOptions, type VmState } from './vm.ts';
 
-export type { Breakpoint, Go, OpenCall, Shown, StartOptions, Stop, StoredData, TableView };
+export type { Breakpoint, Go, Note, OpenCall, Shown, StartOptions, Stop, StoredData, TableView };
 
 export interface Compilation {
   symbols: ProjectSymbols;
@@ -45,6 +46,7 @@ export function compile(all: SourceFile[]): Compilation {
   const files = all.filter((f) => f.kind !== 'sql' && f.kind !== 'text');
   const read = (file: SourceFile): FileUnit => {
     const bag = new DiagnosticBag(file);
+    const isCode = file.kind === undefined || file.kind === 'class';
     const isEnum = file.kind === 'enum';
     const isLabel = file.kind === 'label';
     const table = file.kind === 'table' ? parseTable(file, bag) : undefined;
@@ -52,7 +54,7 @@ export function compile(all: SourceFile[]): Compilation {
     return {
       id: file.id,
       name: file.name,
-      ast: isEnum || isLabel ? { classes: [], usings: [], macros: [] } : parseFile(file.text, bag, isSystemFile(file.id), file.kind === 'form'),
+      ast: isEnum || isLabel ? { classes: [], usings: [], macros: [] } : parseFile(file.text, bag, isSystemFile(file.id), file.kind === 'form', isCode && !isSystemFile(file.id)),
       enum: isEnum ? parseEnum(file, bag) : undefined,
       labels: isLabel ? parseLabels(file, bag) : undefined,
       form: file.kind === 'form' ? parseForm(file, bag) : undefined,
@@ -63,6 +65,7 @@ export function compile(all: SourceFile[]): Compilation {
     };
   };
   const units: FileUnit[] = [...files, ...PRACTICE_TABLES].map(read);
+  namePasted(units);
   const handlers = writeHandlers(units);
   units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' || f.kind === 'label' ? [] : f.kind === 'form' ? [f.text, 'FormRun'] : [f.text])), handlers?.file.text ?? '']).map(read));
   if (handlers) units.push(read(handlers.file));
@@ -162,11 +165,12 @@ function changesOf(program: Program, data: Data): StoredData | undefined {
 }
 
 export type StartResult =
-  | { ok: true; execution: Execution }
+  /** The note is about code that stands without a class. */
+  | { ok: true; execution: Execution; note?: Note }
   /** The code has errors, in this file or in one that it uses. */
   | { ok: false; diagnostics: Diagnostic[] }
   /** There is nothing in the file that can be started. */
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; fixes?: Fix[] };
 
 export type StartPoint = { cls: string; method: string } | undefined;
 
@@ -195,7 +199,8 @@ function prepare(compilation: Compilation, file: string, host: Host, entry?: Sta
   if (unit.labels) return { ok: false, reason: 'A label file cannot run. Open a class to start it.' };
   if (unit.table && !entry) return { ok: false, reason: 'A table cannot run. Open a class to start it.' };
   if (unit.form && !entry) return startForm(symbols, used, unit, host, options);
-  const candidates = unit.ast.classes.map((c) => symbols.classes.get(c.name.toLowerCase())!);
+  const pasted = pastedIn(unit.ast);
+  const candidates = unit.ast.classes.filter((c) => c !== pasted || entry).map((c) => symbols.classes.get(c.name.toLowerCase())!);
   const tested = candidates.find((c) => isTestClass(c) && !c.methods.has('main'));
   let index = unit.ast.loose?.info!.index;
   if (tested && index === undefined && !entry) return startTests(symbols, used, tested, host, options);
@@ -205,6 +210,7 @@ function prepare(compilation: Compilation, file: string, host: Host, entry?: Sta
       .filter((c) => !entry || c.name.toLowerCase() === entry.cls.toLowerCase())
       .map((c) => c.methods.get(wanted))
       .find((m) => m !== undefined);
+    if (!method && pasted && !entry) return startPasted(symbols, used, unit, pasted, host, options);
     if (!method) {
       const reason = candidates.length
         ? `The class ${candidates[0].name} has no main method. Add public static void main(Args _args) to start it.`
@@ -223,7 +229,19 @@ function prepare(compilation: Compilation, file: string, host: Host, entry?: Sta
   if (wrong) return { ok: false, diagnostics: [wrong] };
   const entryPoint = symbols.methods[index];
   program.functions.push(starter(entryPoint.method, entryPoint.unit.id, symbols.staticInits.filter((m) => used.includes(symbols.methods[m.info!.index].unit))));
-  return { ok: true, execution: new Execution(symbols, program, host, options) };
+  return { ok: true, execution: new Execution(symbols, program, host, options), note: entry ? undefined : noteFor(unit, symbols, []) };
+}
+
+/** Run on methods without a class starts those that need no values. */
+function startPasted(symbols: ProjectSymbols, used: FileUnit[], unit: FileUnit, decl: ClassDecl, host: Host, options?: StartOptions): StartResult {
+  const { started } = startOf(decl);
+  if (!started.length) return { ok: false, ...nothingFor(unit, symbols, decl) };
+  const program = link(symbols, new Set(used), Boolean(options?.debug));
+  const wrong = fillStartValues(program, symbols, new Set(used));
+  if (wrong) return { ok: false, diagnostics: [wrong] };
+  const inits = symbols.staticInits.filter((m) => used.includes(symbols.methods[m.info!.index].unit));
+  program.functions.push(pastedStarter(symbols.classes.get(decl.name.toLowerCase())!, started, inits));
+  return { ok: true, execution: new Execution(symbols, program, host, options), note: noteFor(unit, symbols, started) };
 }
 
 /** Run on a form opens it. */

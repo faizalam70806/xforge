@@ -1,13 +1,13 @@
 // The messages between the page and the engine worker.
 
 import type { Suggestion } from '../engine/complete.ts';
-import type { Breakpoint, Go, RunFailure, Shown, Stop, StoredData, TableView } from '../engine/engine.ts';
+import type { Breakpoint, Go, Note, RunFailure, Shown, Stop, StoredData, TableView } from '../engine/engine.ts';
 import type { Checks, Verdict } from '../engine/judge.ts';
 import type { CallHint, Hint, Place as TextPlace } from '../engine/insight.ts';
 import type { Answer, Question } from '../engine/library/dialogs.ts';
 import type { Renamed } from '../engine/rename.ts';
 import type { LogLevel, Place } from '../engine/runtime.ts';
-import type { Diagnostic, SourceFile } from '../engine/source.ts';
+import type { Diagnostic, Fix, SourceFile } from '../engine/source.ts';
 import type { Grid } from '../engine/sql/session.ts';
 import type { SqlStore } from '../engine/sql/tables.ts';
 import type { LogUpdate } from './log-buffer.ts';
@@ -24,14 +24,14 @@ export interface LogItem {
 
 export type Outcome =
   /** "files" took part in the run. A test run with a failed test is not clean, and a script not with an error. */
-  | { kind: 'done'; ms: number; files: string[]; isClean: boolean; errors?: number }
+  | { kind: 'done'; ms: number; files: string[]; isClean: boolean; errors?: number; note?: Note }
   | { kind: 'stopped'; ms: number }
   /** left: the open calls and their variables at the moment of the error. */
-  | { kind: 'failed'; ms: number; failure: RunFailure; left?: Stop }
+  | { kind: 'failed'; ms: number; failure: RunFailure; left?: Stop; note?: Note }
   /** The code has errors, so it did not start. */
   | { kind: 'errors'; diagnostics: Diagnostic[] }
-  /** There is nothing to start. */
-  | { kind: 'nothing'; reason: string };
+  /** There is nothing to start. The changes help with that. */
+  | { kind: 'nothing'; reason: string; fixes?: Fix[] };
 
 /** step: the program pauses at its first statement. */
 export interface DebugStart {

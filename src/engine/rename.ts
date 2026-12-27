@@ -88,7 +88,7 @@ export function rename(files: SourceFile[], file: string, offset: number, to: st
 export function usesOfType(files: SourceFile[], file: string): Place[] {
   const compilation = compile(files);
   const { symbols } = compilation;
-  const known = [...symbols.classes.values()].find((c) => c.file === file && c.name.toLowerCase() === files.find((f) => f.id === file)?.name.toLowerCase());
+  const known = [...symbols.classes.values()].find((c) => c.file === file && !c.decl.pasted && c.name.toLowerCase() === files.find((f) => f.id === file)?.name.toLowerCase());
   const known2 = [...symbols.enums.values()].find((e) => e.file === file);
   const place = known ? { file, start: known.decl.nameStart, end: known.decl.nameEnd } : known2 ? { file, start: 0, end: 1 } : undefined;
   const name = known?.name ?? known2?.name;

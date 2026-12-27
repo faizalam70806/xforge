@@ -299,6 +299,13 @@ export interface ClassDecl extends Node {
   inner?: ClassDecl[];
   /** The form that such a class belongs to. */
   outer?: string;
+  /** Set when nobody has written this class: it holds the methods that stand in the file without one. */
+  pasted?: {
+    /** The names, in lower case, of the methods that others of them call. */
+    called: Set<string>;
+    /** What a call without a class needs in front of it once the methods are in a class. The checker finds the places. */
+    calls: { at: number; text: string; method: MethodDecl }[];
+  };
 }
 
 export interface FileAst {

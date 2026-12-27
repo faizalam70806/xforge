@@ -11,6 +11,8 @@ export interface PanelHost {
   goTo(file: string, line: number, col: number): void;
   /** Solves a problem with the change that the compiler offers. */
   fix(d: Diagnostic, fix: Fix): void;
+  /** Changes the file that has run, and says if that worked. */
+  improve(fix: Fix): boolean;
   /** The content of the views that other parts of the page fill. */
   data: HTMLElement;
   versions: HTMLElement;
@@ -191,8 +193,8 @@ export class Panel {
     );
   }
 
-  /** "changed" are the tables whose rows the program changed. */
-  finish(outcome: Outcome, changed: string[] = []): void {
+  /** "changed" are the tables whose rows the program changed. A file that nobody can change gets no buttons for that. */
+  finish(outcome: Outcome, changed: string[] = [], isFixed = false): void {
     const { log } = this.views;
     if (outcome.kind === 'failed') {
       const { failure } = outcome;
@@ -223,9 +225,16 @@ export class Panel {
     if (changed.length) text += `. Rows changed in ${changed.join(', ')}`;
     const left = outcome.kind === 'failed' && outcome.left?.calls.some((c) => c.variables.length);
     this.list.append(h('li', { class: `total total-${outcome.kind} fresh` }, text, left && h('button', { type: 'button', class: 'place', onclick: () => this.show('debug') }, 'See the variables')));
+    // About code without a class. It is no problem, so it stays quiet.
+    const note = 'note' in outcome ? outcome.note : outcome.kind === 'nothing' && outcome.fixes ? { text: '', fixes: outcome.fixes } : undefined;
+    const buttons = isFixed || !note ? [] : note.fixes.map((fix) => h('button', { type: 'button', class: 'key small fix', title: 'Let the playground change the code', onclick: () => this.host.improve(fix) && line.remove() }, icon('wand'), fix.title));
+    const line = h('li', { class: 'about fresh' }, note?.text && h('span', {}, note.text), ...buttons);
+    if (line.childElementCount) this.list.append(line);
     // Rows are read from the first one. An error at the end is more important.
     const rows = outcome.kind === 'done' && !outcome.errors ? this.list.querySelector<HTMLElement>('.entry-grid') : null;
     log.scrollTop = log.scrollHeight;
+    // On a phone the line about the class takes half of the room. The messages go first, and its first row says that there is more.
+    if (line.isConnected) log.scrollTop -= Math.max(0, line.offsetHeight - 40);
     if (rows) log.scrollTop = Math.min(log.scrollTop, rows.offsetTop - this.list.offsetTop);
   }
 
