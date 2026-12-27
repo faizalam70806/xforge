@@ -18,6 +18,54 @@ Read this first in a new session. "Continue" means: go on with the first open st
    - Done, more of X++: label files, text files, tables that extend a table, views, tables with validity periods, simple forms.
    - Not started, needs a decision: accounts and cloud storage. See "Accounts: what to decide".
 
+10. **In work: version 2**, in six stages, on the branch develop-v2. "next" means the next stage. One stage at a time, then show it to the owner. See "Step 10: the stages".
+
+## Step 10: the stages
+
+Rules for all of them:
+
+- Only the page with the compiler. XFORGE Studio has a repo of its own. Its files are read there and never changed from here.
+- Work and commit on develop-v2. Push only after the owner says yes. A push to main updates the live page, so each stage goes into main as one merge commit, and one `git revert -m 1` takes it back.
+- No server, no login, no new dependency without asking. The browser database stays at version 3, and the ids of the exercises never change.
+- X++ behaviour only from a source: the 817 snippets of the real compiler, Microsoft Learn, real F&O files. The rest goes under "Unverified". "Not supported yet" is better than a wrong result.
+- A stage is done when `npm test`, `npm run conformance` (743 right, 0 wrong) and `npm run build` pass, the page was looked at in the browser at 1366x768 and 375 px, light and dark, a file saved with the live version still opens, and README, COMPATIBILITY.md and this file are up to date.
+
+The stages:
+
+1. **Done: repairs.** The index rule of F&O tables, an export that says what it cannot take along, a preview for links to the page. See "State of stage 1".
+2. **Open: paste and run.**
+   - Run starts pasted methods without a class, whatever modifiers they have. The code in the editor stays as it is. A quiet line says that in F&O this belongs into a class, with a button that does it. If a method needs values, the page says so and has a button that writes the call.
+   - `npm run learn` fetches the code examples of Microsoft's X++ reference (learn.microsoft.com, dynamics365/fin-ops-core/dev-itpro/dev-ref, pages listed in dev-itpro/toc.json) into node_modules/.cache, runs them and counts the reasons why the others stop. Microsoft's texts do not go into the repo.
+   - Baseline: 438 examples with code, 119 run as pasted, 221 with the methods put into a class.
+   - Done when at least 221 run and each other one has a reason. "Runs" is not "right": compare the output where the page names it.
+3. **Open: learning path.**
+   - Chapters in order, from the first info to tables, Chain of Command, events, unit tests and forms. A lesson has at most 8 short sentences, one example that runs, and one exercise that checks itself.
+   - The 26 exercises get their place in it. New ones for enum, switch, group by, delete, ttsabort, Query, Chain of Command, event handler, SysTestCase, form.
+   - Progress is visible, "Continue" opens the next lesson, each lesson has a link. A new visitor sees two ways: learn step by step, or just write code. Lessons load when needed and work offline.
+   - First show the list of lessons and one finished lesson, and wait for the OK.
+   - Done when a test solves every exercise, no starter code passes, and every example runs.
+4. **Open: language gaps.**
+   - Rank them by how often they stop an example in `npm run learn`, then by "Known gaps". Show the list, then build from the top what has a source.
+   - Candidates: extended data types as files of their own (the engine of Studio can do it, commit 43f4f87), missing functions such as weekOfYear, guidFromString and real2Int, SysDa, CommaTextIo, number sequences.
+5. **Open: check against real F&O.**
+   - One X++ class out of the points under "Unverified" that a program can test. Somebody with an environment builds and runs it once. It writes lines such as "E07=1010" to the Infolog and leaves no data behind.
+   - On the page: paste these lines, see what differs, open a GitHub issue with them. The page itself sends nothing.
+   - "Not supported yet" gets a link that opens an issue with the missing name only, never with the code.
+6. **Open: debugger and phone.**
+   - Breakpoints with a condition, own expressions to watch, the breakpoint statement.
+   - Phone: search in a file, rename, go to definition. Give the owner 10 things to try on a real phone and repair what comes back.
+
+Not in step 10: accounts, cloud storage, reports, batch jobs, data entities, anything of Studio.
+
+### State of stage 1
+
+- F&O tables: an index without `AllowDuplicates` is unique, and a non-unique one says `AllowDuplicates` Yes. Source: the 112 indexes of github.com/TrudAX/XppTools (MIT), 59 of them unique. `tests/xpptools.ts` fetches one fixed commit into node_modules/.cache, `tests/fo-real.test.ts` compares. Without internet the test is left out, but in CI it fails then.
+- A table that somebody imported before this repair keeps the wrong "unique" in its file. It has to be imported again, or changed in the grid. The same goes for F&O files that an earlier version of this page has written: there, no `AllowDuplicates` meant "not unique".
+- Export: `splitCode` in `src/store/fo-files.ts` gives a reason for brackets that are not closed, a missing `;`, a method or class without a name. Before, an open bracket stopped the whole export with an error. What stands below the last class goes along with it. `tests/export-code.test.ts` breaks a class in thousands of ways and counts the letters.
+- Both repairs come from Studio (02beb32, only the index rule, and 85207d5). The reason for a class without a name is new.
+- Still lost without a word in the export: a comment above or between `using` lines, and a second class in a table file (which the page marks as an error). The first one is repaired in the rest of 02beb32.
+- Preview for links: the tags in `index.html`, the picture `public/preview.png`. Its source is `.github/preview.svg`, made from the parts of the banner and turned into a PNG with librsvg; ImageMagick's own renderer makes corners in the curves. The picture is not in the list of offline files. A share link shows the same preview, because its code stands behind the `#`.
+
 ## State of step 9
 
 - Debugger, engine (`src/engine/debug.ts`): a program that starts with `debug` gets a `HALT` in front of each statement, all others stay as they are and lose no time. `state.debug` holds the breakpoints and how to go on. `Inspector` turns the values into text and gives what is inside of them on request. `linesToStop` tells which lines have a statement.
