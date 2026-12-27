@@ -76,7 +76,7 @@ class Worker {
 
 const files = (n: number): Map<string, string> => new Map([
   ['index.html', `page ${n}`], [`assets/index-${n}.js`, `app ${n}`], ['assets/engine.worker-A.js', 'engine'], [`assets/monaco-editor-${n}.js`, `editor ${n}`],
-  ['assets/inter-greek-wght-normal-A.woff2', 'greek'], ['icon.svg', `icon ${n}`],
+  ['assets/inter-greek-wght-normal-A.woff2', 'greek'], ['icon.svg', `icon ${n}`], ['preview.png', 'picture'],
 ]);
 
 test('after the first visit, the page opens without internet', async () => {
