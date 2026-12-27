@@ -167,8 +167,9 @@ function readTable(xml: Element, edts: Map<string, Element>, lost: Set<string>, 
     ...(relation && relation !== RELATION ? { relation } : {}),
     ...(periods ? { periods: { type: periods === 'date' ? 'Date' : 'UtcDateTime', index: valueOf(key, 'Name') ?? '', gaps: mode !== 'nogap' } } : {}),
     fields,
+    // F&O writes only what is not the standard. Without the property, an index is unique.
     indexes: childrenOf(xml, 'Indexes', 'AxTableIndex').map((x) => ({
-      name: valueOf(x, 'Name') ?? '', unique: valueOf(x, 'AllowDuplicates')?.toLowerCase() === 'no', fields: childrenOf(x, 'Fields', 'AxTableIndexField').map((f) => valueOf(f, 'DataField') ?? ''),
+      name: valueOf(x, 'Name') ?? '', unique: !isYes(x, 'AllowDuplicates'), fields: childrenOf(x, 'Fields', 'AxTableIndexField').map((f) => valueOf(f, 'DataField') ?? ''),
     })),
   });
 }
@@ -283,18 +284,28 @@ function splitCode(text: string, fileName: string): CodeParts[] | string {
       continue;
     }
     let head = at;
-    while (tokens[head]?.word === '[') head = after(tokens, head);
+    while (tokens[head]?.word === '[') {
+      head = after(tokens, head);
+      if (!head) return OPEN;
+    }
     while (MODIFIERS.has(tokens[head]?.word)) head++;
     if (tokens[head]?.word !== 'class' && tokens[head]?.word !== 'interface') break;
     while (tokens[head] && tokens[head].word !== '{') head++;
     const end = after(tokens, head);
-    if (tokens[end - 1]?.word !== '}' || head >= end - 1) return 'a { or a } is missing';
-    classes.push(splitClass(text, tokens.slice(at, end), head - at, from));
+    if (!end) return 'a { or a } is missing';
+    const parts = splitClass(text, tokens.slice(at, end), head - at, from);
+    if (typeof parts === 'string') return parts;
+    classes.push(parts);
     from = tokens[end - 1].end;
     at = end;
   }
   const uses = usings.length ? `${usings.join('\n')}\n\n` : '';
-  if (classes.length) return at < tokens.length ? 'it has a class and statements outside of it' : classes.map((c) => ({ ...c, declaration: uses + c.declaration }));
+  if (classes.length) {
+    if (at < tokens.length) return 'it has a class and statements outside of it';
+    // What stands below the last class goes along with it.
+    classes.at(-1)!.declaration += text.slice(from).trimEnd();
+    return classes.map((c) => ({ ...c, declaration: uses + c.declaration }));
+  }
   if (at === tokens.length) return 'it is empty';
   // F&O starts only a class with main.
   const name = isClassName(fileName) ? fileName : fileName.replace(/\W+/g, '').replace(/^(?=\d|$)/, 'Program');
@@ -304,18 +315,28 @@ function splitCode(text: string, fileName: string): CodeParts[] | string {
 
 const MODIFIERS = new Set(['public', 'private', 'protected', 'internal', 'abstract', 'final', 'static']);
 
-/** The place behind the bracket that closes the one at this place. */
+/**
+ * The place behind the bracket that closes the one at this place, or 0 when it is not closed.
+ * For a { only the braces count: a ( that somebody has not closed yet must not reach over the end of its method.
+ */
 function after(tokens: Token[], at: number): number {
+  const isBlock = tokens[at]?.word === '{';
   let depth = 0;
   for (; at < tokens.length; at++) {
-    if ('([{'.includes(tokens[at].word || ' ')) depth++;
-    else if (')]}'.includes(tokens[at].word || ' ') && --depth <= 0) return at + 1;
+    const word = tokens[at].word || ' ';
+    if (!isBlock && '{}'.includes(word)) return 0;
+    if ((isBlock ? '{' : '([').includes(word)) depth++;
+    else if ((isBlock ? '}' : ')]').includes(word) && --depth <= 0) return at + 1;
   }
-  return at;
+  return 0;
 }
 
-function splitClass(text: string, tokens: Token[], open: number, from: number): CodeParts {
+const OPEN = 'a ( or a [ is not closed';
+
+/** Gives back the reason when nobody can say where a member ends, or what it is called. */
+function splitClass(text: string, tokens: Token[], open: number, from: number): CodeParts | string {
   const name = tokens[tokens.findIndex((t) => t.word === 'class' || t.word === 'interface') + 1].text;
+  if (!isClassName(name)) return 'a class has no name';
   const declaration: string[] = [];
   const methods: CodeParts['methods'] = [];
   /** Up to here, the text has its place. */
@@ -324,15 +345,25 @@ function splitClass(text: string, tokens: Token[], open: number, from: number): 
   while (at < tokens.length - 1) {
     const first = at;
     let called: string | undefined;
-    while (tokens[at].word === '[') at = after(tokens, at);
+    while (tokens[at].word === '[') {
+      at = after(tokens, at);
+      if (!at) return OPEN;
+    }
     // A method has its ( before a = can come. The value of a variable can have a ( too.
     let hasValue = false;
     while (at < tokens.length - 1 && tokens[at].word !== ';' && tokens[at].word !== '{') {
       if (tokens[at].word === '=') hasValue = true;
-      if (tokens[at].word === '(' && !hasValue) called ??= tokens[at - 1].text;
+      if (tokens[at].word === '(' && !hasValue && called === undefined) {
+        called = tokens[at - 1].text;
+        if (at === first || !/^[A-Za-z_]\w*$/.test(called)) return 'a method has no name';
+      }
       at = '(['.includes(tokens[at].word || ' ') ? after(tokens, at) : at + 1;
+      if (!at) return OPEN;
     }
-    at = tokens[at].word === '{' ? after(tokens, at) : at + 1;
+    const isBlock = tokens[at].word === '{';
+    if (isBlock && called === undefined) return 'it has a { that belongs to no method';
+    if (!isBlock && tokens[at].word !== ';') return 'a ; is missing';
+    at = isBlock ? after(tokens, at) : at + 1;
     if (called === undefined) continue;
     // The comments in front of a method belong to it. What stands on the line of the member before does not, and neither do macros.
     const before = text.slice(done, tokens[first].start);
@@ -376,7 +407,7 @@ function tableXml(d: TableDesign): string {
   const list = (tag: string, items: string[]): string => (items.length ? `\t<${tag}>\n${items.join('')}\t</${tag}>\n` : `\t<${tag} />\n`);
   const groups = ['AutoReport', 'AutoLookup', 'AutoIdentification', 'AutoSummary', 'AutoBrowse'].map((g) => `\t\t<AxTableFieldGroup>\n\t\t\t<Name>${g}</Name>\n\t\t\t<Fields />\n\t\t</AxTableFieldGroup>\n`);
   const isKey = (x: IndexDesign): boolean => d.periods?.index.toLowerCase() === x.name.toLowerCase();
-  const indexes = d.indexes.map((x) => `\t\t<AxTableIndex>\n\t\t\t<Name>${encode(x.name)}</Name>\n${x.unique ? '\t\t\t<AllowDuplicates>No</AllowDuplicates>\n' : ''}${isKey(x) ? `\t\t\t<AlternateKey>Yes</AlternateKey>\n\t\t\t<ValidTimeStateKey>Yes</ValidTimeStateKey>\n\t\t\t<ValidTimeStateMode>${d.periods!.gaps ? 'Gap' : 'NoGap'}</ValidTimeStateMode>\n` : ''}\t\t\t<Fields>\n${x.fields.map((f) => `\t\t\t\t<AxTableIndexField>\n\t\t\t\t\t<DataField>${encode(f)}</DataField>\n\t\t\t\t</AxTableIndexField>\n`).join('')}\t\t\t</Fields>\n\t\t</AxTableIndex>\n`);
+  const indexes = d.indexes.map((x) => `\t\t<AxTableIndex>\n\t\t\t<Name>${encode(x.name)}</Name>\n${x.unique ? '' : '\t\t\t<AllowDuplicates>Yes</AllowDuplicates>\n'}${isKey(x) ? `\t\t\t<AlternateKey>Yes</AlternateKey>\n\t\t\t<ValidTimeStateKey>Yes</ValidTimeStateKey>\n\t\t\t<ValidTimeStateMode>${d.periods!.gaps ? 'Gap' : 'NoGap'}</ValidTimeStateMode>\n` : ''}\t\t\t<Fields>\n${x.fields.map((f) => `\t\t\t\t<AxTableIndexField>\n\t\t\t\t\t<DataField>${encode(f)}</DataField>\n\t\t\t\t</AxTableIndexField>\n`).join('')}\t\t\t</Fields>\n\t\t</AxTableIndex>\n`);
   const relation = d.extends ? undefined : relationOf(d);
   return [
     optional('Label', d.label), yes('Abstract', d.abstract === true), yes('CreatedBy', d.created), yes('CreatedDateTime', d.created),
