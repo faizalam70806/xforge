@@ -215,6 +215,7 @@ export class Panel {
         text = `Ended by an error after ${duration(outcome.ms)}`;
         break;
       case 'nothing':
+      case 'lost':
         text = outcome.reason;
         break;
       case 'errors': {

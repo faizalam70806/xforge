@@ -2616,6 +2616,7 @@ main {
 .total-stopped,
 .total-failed,
 .total-nothing,
+.total-lost,
 .total-errors {
   color: var(--ink);
 }

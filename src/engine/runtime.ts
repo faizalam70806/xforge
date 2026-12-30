@@ -213,7 +213,9 @@ export interface Context {
 /** Writes a message and remembers it for infolog.text. */
 /** What setPrefix put in front of the messages, from the outside to the inside. */
 export function prefixes({ state }: Context): string[] {
-  return state.frames.flatMap((f) => (f.prefix ? [f.prefix] : []));
+  const list: string[] = [];
+  for (const { prefix } of state.frames) if (prefix) list.push(prefix);
+  return list;
 }
 
 const LEVELS: LogLevel[] = ['info', 'warning', 'error'];

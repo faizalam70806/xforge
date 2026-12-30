@@ -27,6 +27,8 @@ export type Outcome =
   | { kind: 'done'; ms: number; files: string[]; isClean: boolean; errors?: number; note?: Note }
   /** isLost: the program did not react, so the rows are those from before the run. */
   | { kind: 'stopped'; ms: number; isLost?: boolean }
+  /** The worker died or no longer answers. */
+  | { kind: 'lost'; ms: number; reason: string }
   /** left: the open calls and their variables at the moment of the error. */
   | { kind: 'failed'; ms: number; failure: RunFailure; left?: Stop; note?: Note }
   /** The code has errors, so it did not start. */

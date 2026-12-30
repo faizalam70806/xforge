@@ -160,7 +160,7 @@ function changesOf(program: Program, data: Data): StoredData | undefined {
   const catalog = sessions.get(data)?.catalog;
   const sql = catalog?.isChanged ? catalog.store : undefined;
   const files = Object.values(data.disk).filter((f) => f.isChanged);
-  if (!keys.length && !sql && !files.length) return undefined;
+  if (!data.isUsed && !sql && !files.length) return undefined;
   return { nextRecId: data.nextRecId, tables: Object.fromEntries(keys.map((key) => [key, storeTable(program, data, key)])), ...(sql ? { sql } : {}), ...(files.length ? { files: Object.fromEntries(files.map((f) => [f.name, f.isGone ? null : f.text])) } : {}) };
 }
 

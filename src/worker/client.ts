@@ -102,11 +102,11 @@ const PATIENCE_MS = 250;
 const ROWS_MS = 5000;
 /** A program that says nothing for so many seconds has no worker any more. */
 const SILENT_S = 12;
-const LOST = 'The program has stopped to answer. Probably it needs more memory than the browser gives. The rows are those from before the run.';
+const LOST = 'The program no longer answers. It probably needs more memory than the browser gives. The rows are those from before the run.';
 
 /** How many bytes a program may hold. A phone gives a page less than a computer. */
 export function memoryBudget(gigabytes: number, isPhone: boolean): number {
-  return (isPhone || gigabytes <= 2 ? 128 : gigabytes <= 4 ? 256 : 512) * 2 ** 20;
+  return (isPhone || gigabytes <= 2 ? 96 : gigabytes <= 4 ? 160 : 256) * 2 ** 20;
 }
 
 const budgetHere = (): number =>
@@ -230,7 +230,8 @@ export class Runner {
     this.worker = createWorker();
     this.judging?.();
     this.forget();
-    this.end(problem ? { kind: 'nothing', reason: problem } : { kind: 'stopped', ms: performance.now() - this.started, isLost: true });
+    const ms = performance.now() - this.started;
+    this.end(problem ? { kind: 'lost', ms, reason: problem } : { kind: 'stopped', ms, isLost: true });
   }
 
   private end(outcome: Outcome, changes?: StoredData): void {

@@ -21,8 +21,8 @@ export interface Memory {
 }
 
 const MB = 2 ** 20;
-/** For a computer. The page gives a smaller one to phones. */
-const BUDGET = 512 * MB;
+/** For a computer. The page gives a smaller one to phones. With twice as much, the browser needs up to 0.4 s to tidy up its memory, and meanwhile it hears no Stop. */
+const BUDGET = 256 * MB;
 
 export const newMemory = (budget = BUDGET): Memory => ({ budget, used: 0, next: budget / 2, count: 0 });
 
@@ -33,7 +33,7 @@ const TEXT = 24;
 const NUMBER = 56;
 const FIRST_ROOM = 16;
 /** Shorter texts are not worth the search for a second place that has the same one. */
-const SHORT_TEXT = 24;
+const SHORT_TEXT = 256;
 
 /** Roughly what a new value adds. */
 export function weigh(v: Value | undefined): number {
@@ -114,7 +114,8 @@ export function* countMemory(program: Program, state: VmState): Steps<void> {
         if (!isNew(v)) return;
         const { items, ...others } = v as { items: unknown[] };
         if (isNew(items)) {
-          holds(`a ${c.replace(/^.*\.(?=\w+$)/, '').replace(/^.*\.(?=\w+<)/, '')}`, items.length);
+          const name = c.replace(/^[\w.]*\.(?=\w)/, '');
+          holds(`${/^[AEIO]/.test(name) ? 'an' : 'a'} ${name}`, items.length);
           all(items);
         }
         all(Object.values(others));
@@ -210,7 +211,7 @@ export function* countMemory(program: Program, state: VmState): Steps<void> {
   for (const h of state.handlers) if (h.caught?.clr) todo.push(h.caught.clr);
   for (const text of state.messages.texts) look(text);
   for (const file of Object.values(data.disk)) look(file.text);
-  total += ownRowsSize(data);
+  total += ownRowsSize(data) + state.frames.length * SLOT * 8;
   while (todo.length || long.length) {
     const next = long.pop();
     if (next) {

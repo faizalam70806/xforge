@@ -32,6 +32,8 @@ export interface Data {
   touched: boolean;
   /** Tables with changes that are not stored in the browser yet. */
   changed: Record<string, true>;
+  /** Did the program change any table? A rollback gives back the rows, but not the RecIds. */
+  isUsed: boolean;
   sql?: SqlStore;
   disk: Disk;
 }
@@ -41,6 +43,8 @@ export interface Before {
   rows: Map<bigint, Row | null>;
   /** The RecIds in their old order, for a table in which they do not grow from row to row. */
   order?: bigint[];
+  /** The tables that have changed. Several can have their rows together. */
+  names: Set<string>;
 }
 
 /** The form in which rows leave the engine. Fields are found by their names, because a table can get new ones. */
@@ -68,7 +72,7 @@ const systemTypes = ['int64', 'int', 'str:4', 'int', 'utcdatetime', 'str:20', 'u
 
 export function loadData(program: Program, stored?: StoredData): Data {
   const data: Data = {
-    tables: {}, nextRecId: stored?.nextRecId ?? FIRST_RECID, temporary: {}, nextKey: 1, before: {}, transaction: 0, touched: false, changed: {}, sql: stored?.sql,
+    tables: {}, nextRecId: stored?.nextRecId ?? FIRST_RECID, temporary: {}, nextKey: 1, before: {}, transaction: 0, touched: false, changed: {}, isUsed: false, sql: stored?.sql,
     disk: Object.fromEntries(Object.entries(stored?.files ?? {}).map(([name, text]) => [name.toLowerCase(), { name, text: text ?? '' }])),
   };
   for (const [key, table] of Object.entries(stored?.tables ?? {})) {
@@ -417,8 +421,14 @@ function change({ state }: Context, table: TableCode, rec: Rec, program: Program
 
 /** Where the old rows go, while a transaction is open. */
 export function touch(data: Data, key: string, isOpen: boolean, names: Iterable<string> = [key]): Before | undefined {
-  for (const name of names) data.changed[name] = true;
-  return isOpen ? (data.before[key] ??= { rows: new Map() }) : undefined;
+  data.isUsed = true;
+  if (!isOpen) {
+    for (const name of names) data.changed[name] = true;
+    return undefined;
+  }
+  const before = (data.before[key] ??= { rows: new Map(), names: new Set() });
+  for (const name of names) before.names.add(name);
+  return before;
 }
 
 export function beginTransaction(data: Data): void {
@@ -431,6 +441,7 @@ export function beginTransaction(data: Data): void {
 export const transactionEnds = new WeakMap<Data, (isAborted: boolean) => void>();
 
 export function commitTransaction(data: Data): void {
+  for (const { names } of Object.values(data.before)) for (const name of names) data.changed[name] = true;
   data.before = {};
   transactionEnds.get(data)?.(false);
 }

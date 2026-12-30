@@ -106,7 +106,8 @@ export interface StartOptions {
   memory?: number;
 }
 
-const MAX_CALLS = 5000;
+/** They need no stack of the browser: 50,000 calls take some 20 MB. */
+const MAX_CALLS = 50_000;
 const INT64_MIN = -(1n << 63n);
 
 export function startState(program: Program, fn: number, options: StartOptions = {}): VmState {
@@ -122,7 +123,7 @@ export function startState(program: Program, fn: number, options: StartOptions =
 /** Opens a call: the values lie on the stack already, the other variables get their start values. */
 function open(program: Program, frames: Frame[], stack: Value[], height: number, fn: number, passed: number, outer: number): Frame {
   if (frames.length >= MAX_CALLS) {
-    throw new RunError(`More than ${MAX_CALLS} calls are open at once. Does a method call itself without an end?`, 'limit');
+    throw new RunError(`More than ${MAX_CALLS.toLocaleString('en')} calls are open at once. Does a method call itself without an end?`, 'limit');
   }
   const { initial } = program.functions[fn];
   for (let i = passed; i < initial.length; i++) stack[height + i - passed] = initial[i];

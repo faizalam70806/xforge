@@ -850,10 +850,10 @@ export class App {
       this.showErrors(this.mergeErrors(outcome.diagnostics));
     }
     this.panel.finish(outcome, this.tableNames(changes), this.ran && this.workspace.get(this.ran.file)?.fixed);
-    if (outcome.kind === 'failed' || outcome.kind === 'errors') tap([14, 60, 14]);
-    if (outcome.kind !== 'stopped') void this.judge();
+    if (outcome.kind === 'failed' || outcome.kind === 'errors' || outcome.kind === 'lost') tap([14, 60, 14]);
+    if (outcome.kind !== 'stopped' && outcome.kind !== 'lost') void this.judge();
     void this.keepResults(outcome, changes);
-    const words = { done: 'Finished in', stopped: 'Stopped after', failed: 'Ended by an error after' };
+    const words = { done: 'Finished in', stopped: 'Stopped after', failed: 'Ended by an error after', lost: 'Lost after' };
     this.statusText.textContent = 'ms' in outcome ? `${words[outcome.kind]} ${duration(outcome.ms)}` : 'Not started';
   }
 
