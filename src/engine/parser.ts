@@ -451,6 +451,9 @@ class Parser {
     method.attributes = attributes;
     if (isDelegate) {
       method.isDelegate = true;
+      // Learn, "X++ and C# comparison": access modifiers aren't allowed on delegate declarations.
+      const access = modifiers.find((m) => /^(public|protected|private|internal)$/.test(m));
+      if (access) this.bag.add('syntax', `A delegate has no ${access} in front of it.`, start, name.end);
       if (returns.name.toLowerCase() !== 'void') this.bag.add('type', 'A delegate returns nothing. Write void.', returns.start, returns.end);
       for (const p of method.params) if (p.init) this.bag.add('syntax', 'A parameter of a delegate cannot have a default value.', p.init.start, p.init.end);
     }
@@ -1145,6 +1148,8 @@ class Parser {
     const query: Query = { sources: [first], forUpdate: false, pessimistic: false, reverse: false, noFetch: false, start, end: start };
     while (JOINS.has(this.token.word)) {
       const { word } = this.token;
+      // Learn, "Delete data": inner joins aren't supported on delete_from.
+      if (word === 'join' && kind === 'delete') this.fail('delete_from cannot use an inner join. Use exists join or notexists join.', this.token.start, this.token.end);
       if (word !== 'join') this.next();
       this.expect('join', `after ${word}`);
       query.sources.push(this.source(word === 'join' ? 'inner' : (word as JoinKind)));
@@ -1290,6 +1295,9 @@ class Parser {
             const from = this.next().start;
             const query = this.query(from);
             this.expect(')', 'after this select');
+            // Learn, "Select statements as expressions": only one table, and no join.
+            const second = query.sources[1];
+            if (second) this.bag.add('syntax', 'A select inside of an expression reads one table, so it has no join.', second.start, second.end);
             return { k: 'selectExpr', query, start, end: this.previousEnd };
           }
           const inner = this.expression();

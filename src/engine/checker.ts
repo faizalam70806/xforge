@@ -2109,6 +2109,8 @@ export class FileChecker {
     }
     if (!cls && type.name === 'Object') {
       // The reference calls this late binding: the program looks for the method when it runs.
+      // Learn, "Variables and data types": toString belongs to Object, so the compiler knows that it takes nothing.
+      if (e.name.toLowerCase() === 'tostring' && e.args.length) this.bag.add('type', `toString of an Object takes no value, but ${e.args.length === 1 ? 'one is' : `${e.args.length} are`} here.`, nameStart, end);
       return { k: 'sendLate', x: e.x, name: e.name, args: e.args.map((a) => this.assignable(a, ANYTYPE, 'This value is')), type: ANYTYPE, start, end };
     }
     const extended = this.extensionCall(e, type);
