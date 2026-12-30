@@ -8,10 +8,11 @@ import type { StoredData } from '../../src/engine/data/store.ts';
 import { dayNumber } from '../../src/engine/dates.ts';
 import { decFromNumber } from '../../src/engine/decimal.ts';
 import { writeTableFile } from '../../src/engine/tables.ts';
+import { more } from './sqlite-more.ts';
 import { Dice, generate, LEARN, messagesOf, sameLines, type Case, type Kind, type Verdict } from './case.ts';
 
-type Type = 'int' | 'str' | 'real' | 'flag' | 'date';
-const FIELDS: [name: string, type: Type][] = [['No', 'int'], ['Qty', 'int'], ['Kind', 'int'], ['Code', 'str'], ['Amount', 'real'], ['Open', 'flag'], ['Day', 'date']];
+export type Type = 'int' | 'str' | 'real' | 'flag' | 'date';
+export const FIELDS: [name: string, type: Type][] = [['No', 'int'], ['Qty', 'int'], ['Kind', 'int'], ['Code', 'str'], ['Amount', 'real'], ['Open', 'flag'], ['Day', 'date']];
 export const TABLES = ['CaseA', 'CaseB', 'CaseC'];
 const TYPES: Record<Type, string> = { int: 'int', str: 'str 20', real: 'real', flag: 'NoYes', date: 'date' };
 const KEYS: Record<Type, string> = { int: 'int', str: 'str:20', real: 'real', flag: 'enum:NoYes', date: 'date' };
@@ -69,7 +70,7 @@ function databaseThere(): DatabaseSync {
 
 // ---- the same expression in both languages
 
-interface Two {
+export interface Two {
   xpp: string;
   sql: string;
 }
@@ -79,16 +80,16 @@ export interface Source {
   table: string;
 }
 
-const text = (dice: Dice): Two => {
+export const text = (dice: Dice): Two => {
   const word = dice.one(WORDS);
   return { xpp: `"${word}"`, sql: `'${word}'` };
 };
-const day = (dice: Dice): Two => {
+export const day = (dice: Dice): Two => {
   const [y, m, d] = dice.one(DAYS);
   return { xpp: `${d}\\${m}\\${y}`, sql: String(y * 10000 + m * 100 + d) };
 };
 const field = (from: Source, name: string): Two => ({ xpp: `${from.name}.${name}`, sql: `${from.name}.${name}` });
-const COMPARE = [['==', '='], ['!=', '<>'], ['<', '<'], ['<=', '<='], ['>', '>'], ['>=', '>=']] as const;
+export const COMPARE = [['==', '='], ['!=', '<>'], ['<', '<'], ['<=', '<='], ['>', '>'], ['>=', '>=']] as const;
 const EQUAL = COMPARE.slice(0, 2);
 
 /** The database divides with decimals (pM52). A half and a quarter have no digits that somebody has to cut. */
@@ -171,9 +172,9 @@ export function condition(dice: Dice, from: Source[], depth = 0): Two {
 // ---- how a row is shown
 
 /** A field as a text in X++, and as a value in SQL. */
-function shown(from: Source, name: string, isOuter = false): Two {
-  const type = FIELDS.find(([f]) => f === name)?.[1] ?? 'int';
-  const f = `${from.name}.${name}`;
+const shown = (from: Source, name: string, isOuter = false): Two => shownAs(`${from.name}.${name}`, typeOf(name), isOuter);
+export const typeOf = (name: string): Type => FIELDS.find(([f]) => f === name)?.[1] ?? 'int';
+export function shownAs(f: string, type: Type, isOuter = false): Two {
   const xpp = { int: `int2Str(${f})`, str: `strUpr(${f})`, real: `num2Str(${f}, 0, 6, 1, 0)`, flag: `int2Str(enum2int(${f}))`, date: `int2Str(year(${f}) * 10000 + mthOfYr(${f}) * 100 + dayOfMth(${f}))` }[type];
   // The empty date has no month here. X++ calls it 1 January 1900.
   const xppDate = `(${f} == dateNull() ? "0" : ${xpp})`;
@@ -182,7 +183,7 @@ function shown(from: Source, name: string, isOuter = false): Two {
 }
 const cellText = (v: unknown, isReal: boolean): string => (isReal ? Number(v).toFixed(6).replace(/^-(0\.0+)$/, '$1') : String(v ?? 0));
 
-interface Column {
+export interface Column {
   two: Two;
   isReal?: boolean;
 }
@@ -190,7 +191,7 @@ export const column = (from: Source, name: string, isOuter = false): Column => (
 export const lineOf = (columns: Column[]): string => columns.map((c) => c.two.xpp).join(' + "|" + ');
 
 /** Asks SQLite for rows. A case without a row in the answer shows little, so the generators leave it out. Without an order, or among rows with the same keys, any order is right, so both sides sort the lines. */
-function askThere(sql: string, columns: Column[], db = databaseThere()): string[] {
+export function askThere(sql: string, columns: Column[], db = databaseThere()): string[] {
   const found = db.prepare(sql).all().map((row) => Object.values(row));
   return found.map((row) => columns.map((c, i) => cellText(row[i], Boolean(c.isReal))).join('|'));
 }
@@ -198,8 +199,8 @@ function askThere(sql: string, columns: Column[], db = databaseThere()): string[
 const TITLE = 'node:sqlite with the SQL that the real kernel makes of such a statement (conformance pM54 to pM77)';
 
 /** In a line, the first values are those that the rows are sorted by. */
-function compareRows(code: string, expected: string[], keys: number, isSorted: boolean): Verdict {
-  const got = messagesOf(code, { others: FILES, data: dataHere() });
+export function compareRows(code: string, expected: string[], keys: number, isSorted: boolean, files: Record<string, string> = FILES): Verdict {
+  const got = messagesOf(code, { others: files, data: dataHere() });
   if ('is' in got) return got.is === 'wrong' ? { ...got, there: expected.join('\n') } : got;
   if (isSorted) {
     const order = (lines: string[]): string[] => lines.map((l) => l.split('|').slice(0, keys).join('|'));
@@ -209,9 +210,9 @@ function compareRows(code: string, expected: string[], keys: number, isSorted: b
   return sameLines([...got.log].sort(), [...expected].sort());
 }
 
-const variables = (from: Source[], more = ''): string => `${from.map((f) => `${f.table} ${f.name};`).join(' ')}${more}\n`;
-const own = (f: Source): string => `${f.name}.DataAreaId = 'dat'`;
-const ALIASES = ['a', 'b', 'c'];
+export const variables = (from: Source[], more = ''): string => `${from.map((f) => `${f.table} ${f.name};`).join(' ')}${more}\n`;
+export const own = (f: Source): string => `${f.name}.DataAreaId = 'dat'`;
+export const ALIASES = ['a', 'b', 'c'];
 export const NAMES = FIELDS.map(([f]) => f);
 
 /** A condition that ties a table to those in front of it. */
@@ -220,9 +221,9 @@ export function tie(dice: Dice, from: Source, before: Source[]): Two {
   const [left, right] = dice.one([['No', 'No'], ['Kind', 'Kind'], ['No', 'Qty'], ['Code', 'Code'], ['Kind', 'No']]);
   return { xpp: `${from.name}.${left} == ${other.name}.${right}`, sql: `${from.name}.${left} = ${other.name}.${right}` };
 }
-const both = (a: Two, b?: Two): Two => (b ? { xpp: `${a.xpp} && (${b.xpp})`, sql: `${a.sql} AND (${b.sql})` } : a);
+export const both = (a: Two, b?: Two): Two => (b ? { xpp: `${a.xpp} && (${b.xpp})`, sql: `${a.sql} AND (${b.sql})` } : a);
 
-interface Joined {
+export interface Joined {
   from: Source[];
   /** How each table after the first is joined. */
   kinds: ('join' | 'outer join' | 'exists join' | 'notexists join')[];
@@ -243,7 +244,7 @@ function joined(dice: Dice, count: number, isFree = true): Joined {
   return { from, kinds, on, where: dice.chance(65) ? condition(dice, [from[0]]) : undefined };
 }
 
-function sqlFrom({ from, kinds, on, where }: Joined): string {
+export function sqlFrom({ from, kinds, on, where }: Joined): string {
   let sql = `FROM ${from[0].table} ${from[0].name}`;
   const wheres = [own(from[0]), ...(where ? [`(${where.sql})`] : [])];
   kinds.forEach((kind, i) => {
@@ -508,7 +509,7 @@ function records(dice: Dice): Omit<Case, 'id'> | undefined {
 // ---- the classes for queries
 
 /** A value of a range, with what it means. "1..5" includes both ends, a comma means "or", ! means "not". */
-function range(dice: Dice, type: Type, f: string): Two {
+export function range(dice: Dice, type: Type, f: string): Two {
   const n = (): number => dice.from(-1, 8);
   const word = (): string => dice.one(WORDS.filter(Boolean));
   if (type === 'str') {
@@ -569,8 +570,8 @@ function queries(dice: Dice): Omit<Case, 'id'> | undefined {
 }
 
 const kind: Kind = {
-  title: 'SQLite: select, join, group, queries and set-based changes',
+  title: 'SQLite: select, join, group, queries, SysDa, views, set-based changes, loops over rows, and T-SQL',
   goal: 1000,
-  cases: () => [...generate('select', 200, selects), ...generate('group', 120, groups), ...generate('change', 140, changes), ...generate('record', 80, records), ...generate('query', 100, queries)],
+  cases: () => [...generate('select', 200, selects), ...generate('group', 120, groups), ...generate('change', 140, changes), ...generate('record', 80, records), ...generate('query', 100, queries), ...more()],
 };
 export default kind;
