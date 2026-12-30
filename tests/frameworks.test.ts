@@ -99,3 +99,67 @@ test('SysExtensionAppClassFactory finds a class by its attribute', () => {
   refuses(shapes('R::find("s");', SHAPES.replace('[Kind("o")]', '[Kind(1, 2, 3)]')), /cannot read this attribute|KindAttribute|parameters/);
   refuses(shapes('SysExtensionAppClassFactory::getClassFromSysAttribute("Nothing", new KindAttribute("c"));'), /the number of the class Nothing/);
 });
+
+const CONTRACTS = `[DataContractAttribute]
+class LineC
+{
+    ItemId item; int qty;
+    [DataMemberAttribute("Item")] public ItemId parmItem(ItemId _i = item) { item = _i; return item; }
+    [DataMember("Qty")] public int parmQty(int _i = qty) { qty = _i; return qty; }
+}
+[DataContract]
+class HeadC
+{
+    str n; List lines = new List(Types::Class); int64 id; utcdatetime t; LineC first; List tags;
+    [DataMember("Name")] public str parmN(str _n = n) { n = _n; return n; }
+    [DataMember("Lines"), DataCollection(Types::Class, classStr(LineC))] public List parmLines(List _l = lines) { lines = _l; return lines; }
+    [DataMember("Id")] public int64 parmId(int64 _n = id) { id = _n; return id; }
+    [DataMember("EventTime")] public utcdatetime parmT(utcdatetime _n = t) { t = _n; return t; }
+    [DataMember("First")] public LineC parmF(LineC _n = first) { first = _n; return first; }
+    [DataMember("Tags"), DataCollection(Types::String)] public List parmTags(List _l = tags) { tags = _l; return tags; }
+}
+`;
+
+test('FormJsonSerializer writes and reads contracts', () => {
+  const main = (code: string): string => `${CONTRACTS}class R { public static void main(Args a) { ${code} } }`;
+  // The empty time is the one in the payload that Microsoft's support team shows: 1 January 1900.
+  assert.deepEqual(go(main('info(FormJsonSerializer::serializeClass(new HeadC()));')).log, ['{"EventTime":"/Date(-2208988800000)/","First":null,"Id":0,"Lines":[],"Name":"","Tags":null}']);
+  // 1590738930000 is new Date('2020-05-29T07:55:30Z').getTime().
+  const text = '{"EventTime":"/Date(1590738930000)/","First":{"Item":"A100","Qty":3},"Id":5637145327,"Lines":[{"Item":"A100","Qty":3}],"Name":"He said \\"hi\\" \\\\ x","Tags":["a","b"]}';
+  const given = JSON.parse(text) as { Name: string };
+  const r = go(main(`str json = '${text.replaceAll('\\', '\\\\')}'; HeadC c = FormJsonSerializer::deserializeObject(classNum(HeadC), json);
+    info(c.parmN()); info(DateTimeUtil::toStr(c.parmT())); info(strFmt("%1 %2 %3", c.parmId(), c.parmF().parmItem(), c.parmLines().elements())); info(FormJsonSerializer::serializeClass(c));`));
+  assert.deepEqual([r.failure?.message, r.log], [undefined, [given.Name, '2020-05-29T07:55:30', '5637145327 A100 1', text]]);
+  const list = go(main(`List l = FormJsonSerializer::deserializeCollection(classNum(List), '[{"Item":"B","More":[1,{}]}, {"Qty":7}]', Types::Class, classStr(LineC)); ListEnumerator e = l.getEnumerator();
+    while (e.moveNext()) { LineC c = e.current(); info(strFmt("%1|%2", c.parmItem(), c.parmQty())); }`));
+  assert.deepEqual(list.log, ['B|0', '|7']);
+});
+
+test('FormJsonSerializer refuses what no source shows', () => {
+  const real = '[DataContract] class C { real r; [DataMember("R")] public real parmR(real _r = r) { r = _r; return r; } }\n';
+  const says = (code: string, message: RegExp): void => {
+    const { failure, log } = go(`${real}${CONTRACTS}class R { public static void main(Args a) { ${code} } }`);
+    assert.match([...log, failure?.message].join('\n'), message);
+  };
+  assert.deepEqual(go(`${real}class R { public static void main(Args a) { C c = FormJsonSerializer::deserializeObject(classNum(C), '{"R": 12.75}'); info(any2Str(c.parmR())); } }`).log, ['12.75']);
+  says('info(FormJsonSerializer::serializeClass(new C()));', /value of the type Real/);
+  says('HeadC c = new HeadC(); c.parmN("a & b"); info(FormJsonSerializer::serializeClass(c));', /character &/);
+  says(`FormJsonSerializer::deserializeObject(classNum(HeadC), '{"Name": 5}');`, /the number 5 in Name/);
+  says(`FormJsonSerializer::deserializeObject(classNum(HeadC), '{"name": "x"}');`, /name name for the data member Name/);
+  says(`FormJsonSerializer::deserializeObject(classNum(HeadC), '{"Name": "x",}');`, /no JSON: "}" at position 14/);
+  says(`FormJsonSerializer::deserializeObject(classNum(HeadC), '[1]');`, /needs an object/);
+});
+
+test('Ledger and CompanyInfo::current, and the data class of a report', () => {
+  assert.deepEqual(go(`info(Ledger::accountingCurrency(CompanyInfo::current())); info(Ledger::find(Ledger::current()).PrimaryForLegalEntity == CompanyInfo::find().RecId ? "true" : "false");
+changecompany("nord") { info(Ledger::reportingCurrency()); } info(CompanyInfo::findRecId(CompanyInfo::current()).DataArea);`).log, ['EUR', 'true', 'USD', 'dat']);
+  assert.deepEqual(go(`[DataContract] class P { CustGroupId g; [DataMember("G")] public CustGroupId parmG(CustGroupId _g = g) { g = _g; return g; } }
+[SRSReportParameterAttribute(classStr(P))]
+class DP extends SRSReportDataProviderBase
+{
+    CustGroup t;
+    [SRSReportDataSetAttribute(tableStr(CustGroup))] public CustGroup getT() { select t; return t; }
+    public void processReport() { P p = this.parmDataContract(); select t where t.CustGroup == p.parmG(); }
+}
+class R { public static void main(Args a) { DP d = new DP(); P p = new P(); CustGroup g; p.parmG("20"); d.parmDataContract(p); d.processReport(); g = d.getT(); info(g.CustGroup); } }`).log, ['10']);
+});

@@ -4,7 +4,7 @@ import { parseLabels } from './labels.ts';
 import type { ClassDecl, MethodDecl } from './ast.ts';
 import { sourceOffset, type ClassInfo, type FunctionCode, type Program } from './bytecode.ts';
 import { checkProject, type FieldSymbol, type FileUnit, type ProjectSymbols } from './checker.ts';
-import { ancestors, derivesFrom, dispatchTable, findAttribute, findField, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
+import { ancestors, derivesFrom, dispatchTable, findAttribute, findField, findMethod, isTestClass, nameArgument, objectFields, testMethods, type ClassSymbol } from './classes.ts';
 import { arrayStart, calculation, constantValue, defaultValue, formStarter, generate, maker, pastedStarter, starter, staticsOf, testStarter } from './codegen.ts';
 import { showTable, type TableView } from './data/show.ts';
 import { Inspector, placeBreaks, stopLines, type Breakpoint, type Debugging, type Go, type OpenCall, type Shown, type Stop } from './debug.ts';
@@ -28,7 +28,7 @@ import { EXTENSION_FILE, writeExtensions } from './system/extensions.ts';
 import { isSystemFile, systemFiles } from './system/files.ts';
 import { eventsOf, HANDLER_FILE, writeHandlers } from './system/handlers.ts';
 import { fieldId, parseTable, relationOf, SYSTEM_FIELDS, TABLEID, type TableCode, type TableInfo } from './tables.ts';
-import { isExtended, typeKey } from './types.ts';
+import { isExtended, typeKey, type Type } from './types.ts';
 import { periodCode } from './periods.ts';
 import { viewCode } from './views.ts';
 import { answer, goOn, runSlice, startState, type Frame, type StartOptions, type VmState } from './vm.ts';
@@ -338,6 +338,8 @@ function eventFunctions(symbols: ProjectSymbols, table: ClassSymbol): Record<str
   return raises && Object.fromEntries([...raises.methods].map(([name, m]) => [name, m.info!.index]));
 }
 
+const JSON_TYPES: Partial<Record<Type['k'], string>> = { str: 'String', int: 'Integer', int64: 'Int64', real: 'Real', utcdatetime: 'UtcDateTime' };
+
 /** What a program can ask about a class while it runs. */
 function aboutClass(cls: ClassSymbol): ClassInfo {
   const text = (method: MethodDecl, name: string): string => {
@@ -347,6 +349,7 @@ function aboutClass(cls: ClassSymbol): ClassInfo {
   };
   const parameters: ClassInfo['parameters'] = {};
   const members: (ClassInfo['members'][number] & { order: number })[] = [];
+  const json: ClassInfo['json'] = [];
   for (let c: ClassSymbol | undefined = cls; c; c = c.base) {
     for (const [key, method] of c.methods) {
       if (key in parameters || !method.info!.self) continue;
@@ -357,10 +360,16 @@ function aboutClass(cls: ClassSymbol): ClassInfo {
         method: method.name, type: type.name, label: text(method, 'SysOperationLabel') || text(method, 'DataMember') || method.name, help: text(method, 'SysOperationHelpText'),
         order: Number(text(method, 'SysOperationDisplayOrder') || 0),
       });
+      const elements = findAttribute(method.attributes, 'DataCollection')?.args;
+      const value = method.info!.params[0];
+      const member = { method: method.name, name: text(method, 'DataMember') || undefined };
+      if (value.k !== 'class') json.push({ ...member, type: JSON_TYPES[value.k] ?? value.k });
+      else if (value.name !== 'List') json.push({ ...member, type: 'Class', cls: value.name });
+      else json.push({ ...member, type: 'List', of: elements?.[0]?.k === 'staticMember' ? elements[0].name : undefined, cls: nameArgument(elements?.[1])?.name });
     }
   }
   return {
-    isAbstract: cls.decl.modifiers.includes('abstract'), base: cls.base?.index, parameters,
+    isAbstract: cls.decl.modifiers.includes('abstract'), base: cls.base?.index, parameters, json, isContract: findAttribute(cls.decl.attributes, 'DataContract') !== undefined,
     members: members.map((m, i) => ({ m, i })).sort((a, b) => a.m.order - b.m.order || a.i - b.i).map(({ m: { order: _, ...rest } }) => rest),
   };
 }

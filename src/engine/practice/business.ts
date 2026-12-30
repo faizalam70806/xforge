@@ -167,6 +167,44 @@ const LIST: Practice[] = [
     // Status: 0 is free, 1 is taken. This meaning is the playground's own.
     fields: [['NumberSequenceId', 'RefRecId', 'Number sequence'], ['NextRec', 'int', 'Number'], ['Status', 'int', 'Status']],
   },
+  {
+    name: 'Ledger', label: 'Ledgers', index: ['PrimaryForLegalEntityIdx', 'PrimaryForLegalEntity'], keys: [], company: false,
+    fields: [
+      ['Name', 'Name', 'Name'], ['Description', 'Description', 'Description'], ['PrimaryForLegalEntity', 'RefRecId', 'Legal entity'],
+      ['AccountingCurrency', 'CurrencyCode', 'Accounting currency'], ['ReportingCurrency', 'CurrencyCode', 'Reporting currency'],
+    ],
+    code: `${byRecId('Ledger')}
+    public static Ledger findByLegalEntity(RefRecId _legalEntity)
+    {
+        Ledger ledger;
+
+        select firstonly ledger
+            where ledger.PrimaryForLegalEntity == _legalEntity;
+        return ledger;
+    }
+
+    /** The RecId of the ledger of a company. */
+    public static RefRecId primaryLedger(RefRecId _legalEntity)
+    {
+        return Ledger::findByLegalEntity(_legalEntity).RecId;
+    }
+
+    public static RefRecId current()
+    {
+        return Ledger::primaryLedger(CompanyInfo::current());
+    }
+
+    public static CurrencyCode accountingCurrency(RefRecId _legalEntity = CompanyInfo::current())
+    {
+        return Ledger::findByLegalEntity(_legalEntity).AccountingCurrency;
+    }
+
+    public static CurrencyCode reportingCurrency(RefRecId _legalEntity = CompanyInfo::current())
+    {
+        return Ledger::findByLegalEntity(_legalEntity).ReportingCurrency;
+    }
+`,
+  },
   parameters('CustParameters', 'Accounts receivable parameters', 'numRefCustAccount', 1),
   parameters('SalesParameters', 'Sales parameters', 'numRefSalesId', 2),
   parameters('PurchParameters', 'Procurement parameters', 'numRefPurchId', 3),

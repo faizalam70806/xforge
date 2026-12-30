@@ -195,6 +195,22 @@ LIST.push(
         return CompanyInfo::findDataArea(curExt(), _forUpdate);
     }
 
+    /** The RecId of the company that the program works in. */
+    public static RefRecId current()
+    {
+        return CompanyInfo::find().RecId;
+    }
+
+    public static CompanyInfo findRecId(RefRecId _recId, boolean _forUpdate = false)
+    {
+        CompanyInfo companyInfo;
+
+        companyInfo.selectForUpdate(_forUpdate);
+        select firstonly companyInfo
+            where companyInfo.RecId == _recId;
+        return companyInfo;
+    }
+
     public static CompanyInfo findDataArea(str 4 _dataArea, boolean _forUpdate = false)
     {
         CompanyInfo companyInfo;

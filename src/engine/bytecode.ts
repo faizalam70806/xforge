@@ -248,6 +248,9 @@ export interface ClassInfo {
   parameters: Record<string, { name: string; /** Set for a class of the project. */ cls?: string }[]>;
   /** The methods with [DataMember], in the order of the dialog. */
   members: { method: string; type: string; label: string; help: string }[];
+  isContract: boolean;
+  /** The same methods for JSON: the name in [DataMember], the type as Types calls it, and for a List the type of its elements. cls is the class of a value or an element. */
+  json: { method: string; name?: string; type: string; of?: string; cls?: string }[];
 }
 
 export interface Program {

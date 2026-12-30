@@ -97,6 +97,11 @@ const ROWS: Record<string, Row[]> = {
   CustParameters: [company({ Key: 0 })],
   SalesParameters: [company({ Key: 0 })],
   PurchParameters: [company({ Key: 0 })],
+  // The company belongs to the rows of the project, so its RecId comes in withBusinessRows.
+  Ledger: [
+    { Name: 'dat', Description: 'Ledger of dat', AccountingCurrency: 'EUR', ReportingCurrency: 'EUR' },
+    { Name: 'nord', Description: 'Ledger of nord', AccountingCurrency: 'EUR', ReportingCurrency: 'USD' },
+  ],
   LedgerJournalTable: [
     company({ JournalNum: 'J-00001', JournalName: 'GenJrn', Name: 'Rent of January', JournalType: 'Daily', CurrencyCode: 'EUR', Posted: 'Yes', PostedDateTime: '2026-01-31', JournalTotalDebit: 850, JournalTotalCredit: 850, NumOfLines: 2 }),
     company({ JournalNum: 'J-00002', JournalName: 'GenJrn', Name: 'Costs of February', JournalType: 'Daily', CurrencyCode: 'EUR', Posted: 'No', JournalTotalDebit: 1010.4, JournalTotalCredit: 1010.4, NumOfLines: 4 }),
@@ -144,7 +149,7 @@ function businessRows(): Record<string, StoredTable> {
     return [file.name.toLowerCase(), {
       fields: [...SYSTEM_FIELDS.map((f) => f.name), ...design.fields.map((f) => f.name)],
       types: [...SYSTEM_FIELDS.map((f) => typeKey(f.type)), ...types],
-      rows: ROWS[file.name].map((row): Value[] => [seen(row, next++), 0, row.dataAreaId, 1, 0, '', 0, '', ...design.fields.map((f, i) => valueOf(row[f.name], types[i]))]),
+      rows: ROWS[file.name].map((row): Value[] => [seen(row, next++), 0, row.dataAreaId ?? '', 1, 0, '', 0, '', ...design.fields.map((f, i) => valueOf(row[f.name], types[i]))]),
     }];
   })));
 }
@@ -154,5 +159,11 @@ export function withBusinessRows(data: StoredData, names: string[]): StoredData 
   const missing = names.map((n) => n.toLowerCase()).filter((key) => !(key in data.tables));
   if (!missing.length) return data;
   const rows = businessRows();
-  return { ...data, tables: { ...data.tables, ...Object.fromEntries(missing.map((key) => [key, { ...rows[key], rows: rows[key].rows.map((r) => r.slice()) }])) } };
+  const added = Object.fromEntries(missing.map((key) => [key, { ...rows[key], rows: rows[key].rows.map((r) => r.slice()) }]));
+  const companies = data.tables.companyinfo;
+  if (added.ledger && companies) {
+    const [name, company, dataArea] = [added.ledger.fields.indexOf('Name'), added.ledger.fields.indexOf('PrimaryForLegalEntity'), companies.fields.indexOf('DataArea')];
+    for (const row of added.ledger.rows) row[company] = companies.rows.find((r) => r[dataArea] === row[name])?.[0] ?? 0n;
+  }
+  return { ...data, tables: { ...data.tables, ...added } };
 }
