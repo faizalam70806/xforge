@@ -46,15 +46,15 @@ I have no F&O environment. The most important source is therefore a file with 81
 
 | Snippets | |
 | --- | --: |
-| Same result as the real compiler | 743 |
-| Left out, each with a [written reason](COMPATIBILITY.md#snippets-that-are-left-out-and-why) | 74 |
+| Same result as the real compiler | 744 |
+| Left out, each with a [written reason](COMPATIBILITY.md#snippets-that-are-left-out-and-why) | 73 |
 | Different result | 0 |
 
 No other source is as good as this one, and it cannot grow without an F&O environment. So the rest is checked against other sources that do not come from this project's engine. `npm run cases` counts them, one case for each program or expression:
 
 | Where the right answer comes from | Same result | Left out |
 | --- | --: | --: |
-| The real X++ compiler, see above | 743 | 74 |
+| The real X++ compiler, see above | 744 | 73 |
 | .NET 8, for the .NET types | 759 | 26 |
 | SQLite, for select, join, group by and changes of many rows | 640 | 0 |
 | A second, simple calculation in the tests: numbers, texts, dates, collections | 576 | 4 |

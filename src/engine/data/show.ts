@@ -2,7 +2,7 @@
 
 import type { Program } from '../bytecode.ts';
 import { decToText, type Dec } from '../decimal.ts';
-import { finish, formatValue, isRec, toAny, type Context, type Value } from '../runtime.ts';
+import { enumInfo, finish, formatValue, isRec, toAny, type Context, type Value } from '../runtime.ts';
 import { DATAAREAID, RECID, SYSTEM_FIELDS } from '../tables.ts';
 import { newMemory } from '../memory.ts';
 import { viewRows } from './query.ts';
@@ -44,6 +44,11 @@ export function showTable(program: Program, name: string, stored: StoredData, li
 
 export function cell(value: Value, type: string, program: Program): string {
   if (type.startsWith('real')) return decToText(value as Dec);
+  if (type.startsWith('enum')) {
+    // The panel is not a program: it can show the name of a value whose label nobody knows.
+    const element = enumInfo(program, type.slice(5)).elements.find((e) => e.value === value);
+    return element?.label ?? String(value);
+  }
   if (type.startsWith('container')) {
     const { items } = value as { items: Value[] };
     return `[${items.map((x) => (x !== null && typeof x === 'object' && ('items' in x || isRec(x) || 'f' in x) ? '…' : formatValue(x, program))).join(', ')}]`;

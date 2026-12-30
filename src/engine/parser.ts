@@ -782,6 +782,12 @@ class Parser {
         this.expect(';', 'after print');
         return done({ k: 'print' as const, args });
       }
+      case 'breakpoint':
+        // It can be the name of a variable, too.
+        if (this.peek().word !== ';') break;
+        this.next();
+        this.expect(';', 'after breakpoint');
+        return done({ k: 'breakpoint' as const });
     }
 
     if (t.word === 'using' && this.peek().word === '(') return this.usingStatement();

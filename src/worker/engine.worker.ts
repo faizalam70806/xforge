@@ -7,6 +7,7 @@ import { format } from '../engine/format.ts';
 import { Scene } from '../engine/insight.ts';
 import type { Answer, Question } from '../engine/library/dialogs.ts';
 import { judge } from '../engine/judge.ts';
+import { businessTables } from '../engine/practice/business.ts';
 import { practiceData } from '../engine/practice/rows.ts';
 import { occurrences, rename, usesOfType } from '../engine/rename.ts';
 import type { Host } from '../engine/runtime.ts';
@@ -71,7 +72,7 @@ scope.onmessage = ({ data }) => {
     case 'format':
       return scope.postMessage({ t: 'formatted', id: data.id, text: format(data.text) });
     case 'view':
-      return scope.postMessage({ t: 'view', id: data.id, view: viewTable(compile(data.files), data.table, data.data, MAX_ROWS) });
+      return scope.postMessage({ t: 'view', id: data.id, view: viewTable(compile(naming(data.files, data.table)), data.table, data.data, MAX_ROWS) });
     case 'lines':
       return scope.postMessage({ t: 'lines', id: data.id, lines: linesToStop(compile(data.files), data.file) });
     case 'run':
@@ -98,6 +99,10 @@ scope.onmessage = ({ data }) => {
       return;
   }
 };
+
+/** The Data panel also shows a business table that no file of the project names. */
+const naming = (files: SourceFile[], table: string): SourceFile[] => (businessTables(files.concat(asked(table))).length > businessTables(files).length ? files.concat(asked(table)) : files);
+const asked = (table: string): SourceFile => ({ id: 'asked', name: 'asked', kind: 'sql', text: `[${table}]` });
 
 /** What a script needs to know of the database before it runs. */
 const designs = (sql?: SqlStore): StoredData => ({ nextRecId: 1n, tables: {}, sql });
@@ -128,6 +133,8 @@ interface Debugger {
 interface Job {
   /** Works for a moment, up to a time of performance.now(). */
   run(until: number): 'running' | 'waiting' | 'paused' | 'ended';
+  /** So many milliseconds it sleeps. */
+  readonly rest?: number;
   readonly question?: Question;
   answer?(answer: Answer): void;
   readonly debug?: Debugger;
@@ -149,6 +156,9 @@ function program({ files, file, data, debug, memory }: RunRequest, log: LogBuffe
     run(until) {
       const status = execution.run(INSTRUCTIONS, until);
       return status === 'running' || status === 'waiting' || status === 'paused' ? status : 'ended';
+    },
+    get rest() {
+      return execution.rest;
     },
     get question() {
       return execution.question;
@@ -221,14 +231,16 @@ function run(request: RunRequest): void {
     }
     const until = performance.now() + SLICE_MS;
     let status = job.run(until);
-    while (status === 'running' && performance.now() < until) status = job.run(until);
+    while (status === 'running' && !job.rest && performance.now() < until) status = job.run(until);
     if (status === 'running') {
       flush();
       if (performance.now() - said > ALIVE_MS) {
         said = performance.now();
         scope.postMessage({ t: 'alive', id });
       }
-      turn.port2.postMessage(0);
+      // A program that sleeps takes no time of the computer. It still looks for a Stop.
+      if (job.rest) setTimeout(() => turn.port2.postMessage(0), Math.min(job.rest, 50));
+      else turn.port2.postMessage(0);
       return;
     }
     if (status === 'waiting') {

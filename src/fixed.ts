@@ -1,6 +1,7 @@
 // The projects that come with the playground: the exercises, the examples and the practice tables.
 // Nobody can change them, except for the answers of the exercises.
 
+import { BUSINESS_TABLES } from './engine/practice/business.ts';
 import { PRACTICE_NAMES, PRACTICE_TABLES } from './engine/practice/tables.ts';
 import type { SourceFile } from './engine/source.ts';
 import { EXAMPLE_LIST } from './examples.ts';
@@ -9,6 +10,7 @@ import type { Item } from './store/workspace.ts';
 
 export const EXAMPLES = 'examples';
 export const PRACTICE = 'practice';
+const BUSINESS = 'practice:business';
 export const EXERCISES = 'exercises';
 
 /** Programs of these projects always start with the same rows, so that they always give the same result. */
@@ -37,5 +39,7 @@ export function fixedItems(): Item[] {
     }),
     item({ id: PRACTICE, kind: 'project', name: 'Practice tables', parent: null }),
     ...PRACTICE_TABLES.filter((t) => PRACTICE_NAMES.includes(t.name)).map((t) => item({ id: t.id, kind: 'table', name: t.name, parent: PRACTICE, text: t.text })),
+    item({ id: BUSINESS, kind: 'folder', name: 'Stock, invoices, journals', parent: PRACTICE }),
+    ...BUSINESS_TABLES.map((t) => item({ id: t.id, kind: 'table', name: t.name, parent: BUSINESS, text: t.text })),
   ];
 }

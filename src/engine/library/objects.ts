@@ -2,7 +2,7 @@
 
 import { FIRST_CLASS, FIRST_ENUM, systemClassOf } from '../ids.ts';
 import {
-  compareText, enumInfo, enumNumber, Invoke, prefixes, RunError, sameContainer, there, unsupported, type Box, type Con, type Context, type Obj, type Value,
+  compareText, enumInfo, enumLabel, enumNumber, Invoke, prefixes, RunError, sameContainer, there, unsupported, type Box, type Con, type Context, type Obj, type Value,
 } from '../runtime.ts';
 import type { Program } from '../bytecode.ts';
 import { newRecord } from '../data/store.ts';
@@ -75,7 +75,7 @@ const DICTIONARY: Builtin[] = [
   method('DictEnum', 'name', [], STR, 'Gives the name of the enum.', (f, _, context) => theEnum(f, context).name),
   method('DictEnum', 'id', [], INT, 'Gives the number of the enum.', (f, _, { program }) => FIRST_ENUM + Object.keys(program.enums).indexOf(f[0] as string)),
   method('DictEnum', 'value2Symbol', params(['_value', INT]), STR, 'Gives the name of the element with a value.', (f, [v], context) => byValue(f, v, context).name),
-  method('DictEnum', 'value2Label', params(['_value', INT]), STR, 'Gives the label of the element with a value.', (f, [v], context) => byValue(f, v, context).label),
+  method('DictEnum', 'value2Label', params(['_value', INT]), STR, 'Gives the label of the element with a value.', (f, [v], context) => enumLabel(context.program, theEnum(f, context).name, byValue(f, v, context).value)),
   method('DictEnum', 'symbol2Value', params(['_symbol', STR]), INT, 'Gives the value of the element with a name.', (f, [name], context) => {
     const found = theEnum(f, context).elements.find((e) => e.name.toLowerCase() === (name as string).toLowerCase());
     return enumNumber(context.program, f[0] as string, found?.value ?? unsupported(`symbol2Value for ${name}, which is no element`));
@@ -84,7 +84,8 @@ const DICTIONARY: Builtin[] = [
     [Object.keys(program.enums)[(id as number) - FIRST_ENUM] ?? unsupported(`new SysDictEnum for the number ${id}`)]),
   method('DictEnum', 'values', [], INT, 'Counts the elements.', (f, _, context) => theEnum(f, context).elements.length),
   method('DictEnum', 'index2Symbol', params(['_index', INT]), STR, 'Gives the name of an element. The first index is 0.', (f, [i], context) => elementAt(f, i, context).name),
-  method('DictEnum', 'index2Label', params(['_index', INT]), STR, 'Gives the label of an element. The first index is 0.', (f, [i], context) => elementAt(f, i, context).label),
+  method('DictEnum', 'index2Label', params(['_index', INT]), STR, 'Gives the label of an element. The first index is 0.', (f, [i], context) =>
+    enumLabel(context.program, theEnum(f, context).name, elementAt(f, i, context).value)),
   method('DictEnum', 'index2Value', params(['_index', INT]), INT, 'Gives the value of an element. The first index is 0.', (f, [i], context) =>
     enumNumber(context.program, f[0] as string, elementAt(f, i, context).value)),
 

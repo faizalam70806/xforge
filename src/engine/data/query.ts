@@ -18,7 +18,7 @@ export type Term =
   | { k: 'field'; source: number; at: number }
   /** A field whose number is a parameter. Its value has the form of an anytype. */
   | { k: 'byId'; source: number; id: number }
-  | { k: 'math'; op: '+' | '-' | '*' | 'div'; type: string; left: Term; right: Term }
+  | { k: 'math'; op: '+' | '-' | '*' | 'div' | 'mod'; type: string; left: Term; right: Term }
   | { k: 'minus'; type: string; x: Term }
   | { k: 'compare'; op: BinaryOp; type: string; left: Term; right: Term }
   | { k: 'logic'; op: '&&' | '||'; left: Term; right: Term }
@@ -125,14 +125,16 @@ function prepare(term: Term, params: Value[], tables: TableCode[], program: Prog
       const [a, b] = [make(term.left), make(term.right)];
       if (type === 'str') return (rows) => (a(rows) as string) + (b(rows) as string);
       if (type === 'real') {
-        const by = { '+': decAdd, '-': decSub, '*': decMul, div: decDiv }[op];
+        const by = op === 'mod' ? unsupported('mod with a real in a where') : { '+': decAdd, '-': decSub, '*': decMul, div: decDiv }[op];
         return (rows) => by(a(rows) as Dec, b(rows) as Dec);
       }
       return (rows) => {
         // A calculation with numbers of the type int64 works like one with the type int.
         const [x, y] = [a(rows) as number, b(rows) as number];
-        if (op === 'div') {
+        if (op === 'div' || op === 'mod') {
           if (Number(y) === 0) throw new RunError('A where divides by zero.');
+          // The rest has the sign of the first number, in SQL as in X++.
+          if (op === 'mod') return (typeof x === 'bigint' ? x % (y as unknown as bigint) : (x % y) + 0) as Value;
           return typeof x === 'bigint' ? x / (y as unknown as bigint) : Math.trunc(x / y);
         }
         return whole(op === '+' ? x + y : op === '-' ? x - y : x * y, type);

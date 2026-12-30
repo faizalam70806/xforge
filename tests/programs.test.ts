@@ -378,3 +378,54 @@ info(strFmt("%1 %2", conPeek(cache.find("scope", ["key"]), 1), new SysGlobalObje
 cache.remove("scope", ["key"]); info(strFmt("%1", conLen(cache.find("scope", ["key"]))));`), ['2 2 1 0', '4', 'true true', '42 true', '0']);
   assert.deepEqual(go('new Stack().pop();').log, ['The stack is empty.']);
 });
+
+// The way of XppTools (DEVLicenseModifiedTables): pack puts the query beside the other values, unpack makes it again.
+test('a query goes into a container and comes back', () => {
+  const r = run(`
+    Query query = new Query();
+    QueryBuildDataSource customers = query.addDataSource(tableNum(CustTable));
+    customers.addRange(fieldNum(CustTable, CustGroup)).value("10");
+    QueryBuildDataSource orders = customers.addDataSource(tableNum(SalesTable), "Orders");
+    orders.relations(true);
+    orders.addSortField(fieldNum(SalesTable, SalesId), SortOrder::Descending);
+
+    str found(QueryRun _run)
+    {
+        str list;
+        while (_run.next())
+        {
+            SalesTable order = _run.get(tableNum(SalesTable));
+            list += order.SalesId + " ";
+        }
+        return list;
+    }
+
+    container saved = [1, new QueryRun(query).pack()];
+    str before = found(new QueryRun(query));
+    customers.findRange(fieldNum(CustTable, CustGroup)).value("20");
+    str changed = found(new QueryRun(query));
+
+    int version;
+    container packed;
+    [version, packed] = saved;
+    QueryRun again = new QueryRun(packed);
+    str after = found(again);
+    info(strFmt("%1 %2 %3", before != "", before == after, before == changed));
+    info(strFmt("%1 %2", again.query().dataSourceNo(2).name(), again.query().dataSourceNo(2).parentDataSource() == again.query().dataSourceNo(1)));
+    info(strFmt("%1 %2", SysQuery::isPackedOk(packed), SysQuery::isPackedOk(conNull())));
+
+    // The copy is a query of its own.
+    Query copy = new Query(again.query().pack());
+    copy.dataSourceNo(1).clearRanges();
+    info(strFmt("%1 %2", copy.dataSourceNo(1).rangeCount(), again.query().dataSourceNo(1).rangeCount()));
+  `, {}, {}, [], { data: practiceData() });
+  assert.deepEqual([r.errors, r.failure], [[], undefined]);
+  assert.deepEqual(r.log, ['true true false', 'Orders true', 'true false', '0 1']);
+});
+
+test('what is inside of a packed query stays closed', () => {
+  for (const code of ['conLen(c)', 'conPeek(c, 1)']) {
+    assert.match(run(`container c = new Query().pack(); info(strFmt("%1", ${code}));`).failure!.message, /Not supported yet/, code);
+  }
+  assert.match(run('container c = new Query().pack(); QueryRun q = new QueryRun(c);').failure!.message, /does not come from QueryRun.pack/);
+});

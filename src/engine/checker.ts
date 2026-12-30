@@ -212,6 +212,9 @@ const PRIMITIVES: Record<string, Type> = {
 };
 
 const ORDER = new Set<BinaryOp>(['<', '<=', '>', '>=']);
+/** What an anytype can hold in ? : beside a value of the same type. */
+const HELD = new Set<Type['k']>(['str', 'int', 'int64', 'real', 'date', 'utcdatetime', 'guid', 'boolean', 'enum', 'container']);
+
 const EQUALITY = new Set<BinaryOp>(['==', '!=']);
 
 /** A value that is known before the program runs: a literal, an enum value or a const (conformance pI07 to pI14). */
@@ -813,6 +816,8 @@ export class FileChecker {
         s.company = this.assignable(this.value(s.company), STR, 'The name of a company is');
         s.slot = this.slot('', STR);
         return this.scoped(s.body.end, (end) => this.statement(s.body, end));
+      case 'breakpoint':
+        return;
       case 'print':
         s.args = s.args.map((a) => this.value(a));
         return;
@@ -1117,6 +1122,8 @@ export class FileChecker {
     if (from.k === 'enum' && type.k === 'enum') return from.name === '' || type.name === '' ? this.convert(x, type) : refuse();
     if (isNumber(from) && (isNumber(type) || type.k === 'boolean' || type.k === 'enum')) return this.convert(x, type);
     if (from.k === 'enum' && (isNumber(type) || type.k === 'boolean')) return this.convert(x, type);
+    // Real F&O code does this: DEVSQLReportsProcess gives true to a NoYes, and a method active returns a boolean as its int (XppTools).
+    if (from.k === 'boolean' && (type.k === 'int' || (type.k === 'enum' && type.name === 'NoYes'))) return this.convert(x, type);
     if (type.k === 'str' || from.k === 'str' || from.k === 'date' || type.k === 'date' || from.k === 'utcdatetime' || type.k === 'utcdatetime') {
       if (type.k === 'boolean' || type.k === 'guid' || from.k === 'guid' || (from.k === 'date' && type.k === 'utcdatetime') || (from.k === 'utcdatetime' && type.k === 'date')) {
         return refuse();
@@ -1543,6 +1550,11 @@ export class FileChecker {
       e.type = a;
     } else if (a.k === 'null' && b.k === 'class') {
       e.type = b;
+    } else if (HELD.has(a.k === 'anytype' ? b.k : b.k === 'anytype' ? a.k : 'error')) {
+      // Real F&O code has this (DEVSQLQueryExecute of XppTools). No source tells the type of the result, so both values must have the same one.
+      e.type = a.k === 'anytype' ? b : a;
+      if (a.k === 'anytype') e.yes = { ...this.convert(e.yes, b), same: true } as Expr;
+      else e.no = { ...this.convert(e.no, a), same: true } as Expr;
     } else {
       this.bag.unsupported(`? : with ${aType(a)} and ${aType(b)}`, e.start, e.end);
     }

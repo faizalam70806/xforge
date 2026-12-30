@@ -32,7 +32,7 @@ export const ALL_KEYWORDS = [
 ];
 
 /** Statements that start with one of these words come in a later step. */
-export const UNSUPPORTED_STATEMENTS: Record<string, string> = { breakpoint: 'breakpoint', flush: 'flush' };
+export const UNSUPPORTED_STATEMENTS: Record<string, string> = { flush: 'flush' };
 
 /** The runtime functions of the X++ reference, so that a missing one is named as such. */
 export const RUNTIME_FUNCTIONS = `

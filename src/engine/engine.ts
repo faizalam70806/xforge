@@ -14,6 +14,8 @@ import { tableId } from './ids.ts';
 import type { Answer, Question } from './library/dialogs.ts';
 import { parseFile } from './parser.ts';
 import { namePasted, noteFor, nothingFor, pastedIn, startOf, type Note } from './pasted.ts';
+import { businessTables, isBusiness } from './practice/business.ts';
+import { withBusinessRows } from './practice/business-rows.ts';
 import { CACHED, PRACTICE_TABLES } from './practice/tables.ts';
 import { formatValue, type Host, type Value } from './runtime.ts';
 import type { Suggestion } from './complete.ts';
@@ -38,7 +40,7 @@ export interface Compilation {
 }
 
 /** Is this a file of the project, and not one of the playground? */
-const isOwnFile = (id: string): boolean => !isSystemFile(id) && !PRACTICE_TABLES.some((p) => p.id === id);
+const isOwnFile = (id: string): boolean => !isSystemFile(id) && !isBusiness(id) && !PRACTICE_TABLES.some((p) => p.id === id);
 
 /** Reads and checks all files of a project together. */
 export function compile(all: SourceFile[]): Compilation {
@@ -50,7 +52,7 @@ export function compile(all: SourceFile[]): Compilation {
     const isEnum = file.kind === 'enum';
     const isLabel = file.kind === 'label';
     const table = file.kind === 'table' ? parseTable(file, bag) : undefined;
-    const practice = PRACTICE_TABLES.includes(file);
+    const practice = PRACTICE_TABLES.includes(file) || isBusiness(file.id);
     return {
       id: file.id,
       name: file.name,
@@ -64,7 +66,7 @@ export function compile(all: SourceFile[]): Compilation {
       uses: new Set(),
     };
   };
-  const units: FileUnit[] = [...files, ...PRACTICE_TABLES].map(read);
+  const units: FileUnit[] = [...files, ...PRACTICE_TABLES, ...businessTables(all)].map(read);
   namePasted(units);
   const handlers = writeHandlers(units);
   units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' || f.kind === 'label' ? [] : f.kind === 'form' ? [f.text, 'FormRun'] : [f.text])), handlers?.file.text ?? '']).map(read));
@@ -100,7 +102,7 @@ export function viewTable({ symbols }: Compilation, name: string, stored: Stored
   const cls = symbols.classes.get(name.toLowerCase());
   const unit = cls?.table && symbols.units.find((u) => u.id === cls.file);
   if (!cls && stored.sql?.tables[name.toLowerCase()]) return viewSqlTable(symbols, name, stored, limit);
-  return unit && !unit.bag.items.length ? showTable(link(symbols, new Set()), name, stored, limit) : undefined;
+  return unit && !unit.bag.items.length ? showTable(link(symbols, new Set()), name, withRows(symbols, stored), limit) : undefined;
 }
 
 /** SELECT * also works out the computed columns. */
@@ -142,7 +144,7 @@ export interface ScriptRun {
 
 export function startScript({ symbols }: Compilation, text: string, stored: StoredData, host: SqlHost): ScriptRun {
   const program = link(symbols, new Set());
-  const data = loadData(program, stored);
+  const data = loadData(program, withRows(symbols, stored));
   const session = openSession(program, data, host);
   return {
     steps: session.script(text),
@@ -178,6 +180,9 @@ export type StartPoint = { cls: string; method: string } | undefined;
 export const neededFiles = ({ symbols }: Compilation, file: string): string[] => withDependencies(symbols, file).filter((u) => isOwnFile(u.id)).map((u) => u.id);
 
 /** The rows of a project together with its text files, which a program can read and write. */
+/** The rows of a project know nothing of the business tables until a program changes one of them. */
+const withRows = ({ units }: ProjectSymbols, data: StoredData): StoredData => withBusinessRows(data, units.filter((u) => isBusiness(u.id)).map((u) => u.name));
+
 export const withFiles = (data: StoredData, files: SourceFile[]): StoredData => ({ ...data, files: Object.fromEntries(files.filter((f) => f.kind === 'text').map((f) => [f.name, f.text])) });
 
 /** Prepares a file to run: main(Args _args) of a class, or loose statements. */
@@ -189,6 +194,7 @@ export function start(compilation: Compilation, file: string, host: Host, entry?
 
 function prepare(compilation: Compilation, file: string, host: Host, entry?: StartPoint, options?: StartOptions): StartResult {
   const { symbols } = compilation;
+  if (options?.data) options = { ...options, data: withRows(symbols, options.data) };
   const used = withDependencies(symbols, file);
   const diagnostics = used.flatMap((unit) => unit.bag.items);
   if (diagnostics.length) return { ok: false, diagnostics };
@@ -562,6 +568,11 @@ export class Execution {
 
   answer(given: Answer): void {
     answer(this.state, given);
+  }
+
+  /** So many milliseconds the program still sleeps. */
+  get rest(): number {
+    return this.state.sleeps === undefined ? 0 : Math.max(0, this.state.sleeps - performance.now());
   }
 
   /**

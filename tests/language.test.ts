@@ -188,3 +188,39 @@ test('what the compiler refuses since version 2, R2', () => {
   assert.deepEqual(log('#define.Size(66)\n#if.Size()\ninfo("there");\n#endif'), ['there']);
   assert.match(run('class A {}\nanytype thing = new A();\ncontainer c = [thing];').failure?.message ?? '', /container/);
 });
+
+// XppTools compiles in F&O and does all of this: a boolean for a NoYes, a boolean as the result of an int method, ? : with the result of lookup.
+test('a boolean is a value of NoYes and of an int', () => {
+  assert.deepEqual(log(`
+    void show(NoYes _open = true) { info(strFmt("%1", _open)); }
+    int active() { boolean ret = true; return ret; }
+    NoYesId done = 1 == 2;
+    show(); show(false); show(3 > 2);
+    info(strFmt("%1 %2", done, active()));`), ['Yes', 'No', 'Yes', 'No 1']);
+  assert.match(run('Color c = true;', { 'Color.enum': COLOR }).errors[0], /a boolean as the value of a Color/);
+});
+
+test('? : with an anytype and another value', () => {
+  assert.deepEqual(log(`
+    Map names = new Map(Types::Integer, Types::String);
+    names.insert(1, "one");
+    str nameOf(int _n) { return names.exists(_n) ? names.lookup(_n) : "none"; }
+    info(nameOf(1)); info(nameOf(2));
+    container c = [7, NoYes::Yes];
+    int n = conLen(c) > 1 ? conPeek(c, 1) : 0;
+    NoYes y = conLen(c) > 5 ? NoYes::No : conPeek(c, 2);
+    info(strFmt("%1 %2", n, y));`), ['one', 'none', '7 Yes']);
+  // No source tells whether the result is a real or an int here.
+  const mixed = run('Map m = new Map(Types::Integer, Types::Real); m.insert(1, 2.5); real r = m.exists(1) ? m.lookup(1) : 0;');
+  assert.match(mixed.failure!.message, /Not supported yet: \? : with an anytype that holds a real, beside the type int/);
+});
+
+test('sleep waits and says how long', () => {
+  const from = performance.now();
+  assert.deepEqual(log('int t = sleep(30); info(t >= 30 && t < 3000 ? "slept" : int2Str(t));'), ['slept']);
+  assert.ok(performance.now() - from >= 30);
+});
+
+test('breakpoint does nothing without the debugger, and can be a name', () => {
+  assert.deepEqual(log('int breakpoint = 5; breakpoint; breakpoint = breakpoint + 1; if (breakpoint == 6) breakpoint; info(int2Str(breakpoint));'), ['6']);
+});

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compile } from '../src/engine/engine.ts';
+import { compile, viewTable } from '../src/engine/engine.ts';
+import { BUSINESS_NAMES, businessTables } from '../src/engine/practice/business.ts';
 import { practiceData } from '../src/engine/practice/rows.ts';
 import { PRACTICE_NAMES, PRACTICE_TABLES } from '../src/engine/practice/tables.ts';
 import { readDesign, splitTableFile, writeTableFile, type TableDesign } from '../src/engine/tables.ts';
@@ -258,7 +259,7 @@ test('what the playground leaves out for tables says so', () => {
   for (const [code, message] of [
     ['CustTable c;\nselect validTimeState(today()) c;', /Not supported yet: validTimeState/],
     ['CustTable c;\nselect c where c.getSQLStatement() == "";', /./],
-    ['CustTrans t;', /CustTrans does not exist.*not supported yet/],
+    ['ProjTable t;', /ProjTable does not exist.*not supported yet/],
   ] as const) assert.match(practice(code).errors[0], message);
 });
 
@@ -327,4 +328,58 @@ while (e.moveNext()) { x = e.current(); info(x.CustGroup); }
 x = m.lookup("10"); info(x.CustGroup); x.CustGroup = "YY"; x = m.lookup("10"); info(x.CustGroup);
 x = a.value(1); info(x.CustGroup); x = s.value("g20"); info(x.CustGroup);`);
   assert.deepEqual([r.errors, r.failure, r.log], [[], undefined, ['10', '20', '10', '10', '10', '20']]);
+});
+
+test('stock, invoices and journals fit together, and a program has them only when it names them', () => {
+  assert.deepEqual(businessTables([{ id: 'a', name: 'a', text: 'CustTable c;' }]), []);
+  const all = compile([{ id: 'a', name: 'a', text: BUSINESS_NAMES.map((n, i) => `${n} t${i};`).join('\n') }]);
+  assert.deepEqual(all.diagnostics, []);
+  assert.deepEqual([...BUSINESS_NAMES].filter((n) => !all.symbols.classes.get(n.toLowerCase())?.table), []);
+  // Invoices and payments: the same amounts in the journal, in its lines and in the transactions.
+  logs(practice(`CustInvoiceJour j; CustInvoiceTrans l; CustTrans t; VendTrans v; InventSum s; InventDim d; CustTable c; VendTable w; InventTable i; SalesTable o; int n, rows;
+while select j
+{
+    select sum(LineAmount) from l where l.InvoiceId == j.InvoiceId;
+    select firstonly t where t.Invoice == j.InvoiceId;
+    if (l.LineAmount != j.InvoiceAmount || t.AmountCur != j.InvoiceAmount || t.AmountMST != j.InvoiceAmountMST || t.AccountNum != j.InvoiceAccount || t.DueDate != j.DueDate) n++;
+    if (j.SalesId)
+    {
+        select firstonly o where o.SalesId == j.SalesId;
+        if (o.CustAccount != j.OrderAccount || o.SalesName != j.InvoicingName) n++;
+    }
+    rows++;
+}
+while select t notexists join c where c.AccountNum == t.AccountNum { n++; }
+while select v notexists join w where w.AccountNum == v.AccountNum { n++; }
+while select s notexists join i where i.ItemId == s.ItemId { n++; }
+while select s notexists join d where d.inventDimId == s.InventDimId { n++; }
+while select t { if ((t.AmountCur == t.SettleAmountCur) != (t.Closed != dateNull())) n++; }
+while select v { if ((v.AmountCur == v.SettleAmountCur) != (v.Closed != dateNull())) n++; }
+select sum(SettleAmountMST) from t; if (t.SettleAmountMST != 0) n++;
+while select s { if (s.AvailPhysical != s.PhysicalInvent - s.ReservPhysical || s.AvailOrdered != s.AvailPhysical + s.Ordered) n++; rows++; }
+info(strFmt("%1 %2", n, rows));`), ['0 15']);
+  logs(practice('InventDim d; d.InventSiteId = "3"; info(InventDim::findOrCreate(d).inventDimId); info(InventDim::findOrCreate(d).inventDimId); d.clear(); info(InventDim::findOrCreate(d).inventDimId); info(InventDim::inventDimIdBlank());'), ['D000006', 'D000006', 'AllBlank', 'AllBlank']);
+  logs(practice('Query q = new Query(); QueryBuildDataSource d = q.addDataSource(tableNum(LedgerJournalTable)).addDataSource(tableNum(LedgerJournalTrans)); d.relations(true); QueryRun r = new QueryRun(q); int n; while (r.next()) n++; info(int2Str(n));'), ['8']);
+  // Nobody knows the labels of these enums, so no program gets a wrong one.
+  assert.match(practice('CustTrans t; select firstonly t; info(strFmt("%1", t.TransType));').failure!.message, /Not supported yet: the label of LedgerTransType::Sales/);
+  assert.match(practice('info(new DictEnum(enumNum(LedgerJournalACType)).index2Label(1));').failure!.message, /the label of LedgerJournalACType::Cust/);
+  logs(practice('CustTrans t; select firstonly t; info(enum2Symbol(enumNum(LedgerTransType), t.TransType)); info(int2Str(enum2int(LedgerJournalACType::Bank)));'), ['Sales', '6']);
+});
+
+test('a project from before the business tables keeps its own tables and rows', () => {
+  const own = { 'InventSum.table': writeTableFile('', design({ fields: [{ name: 'Mine', type: 'int', label: '', mandatory: false }], indexes: [] })) };
+  const first = run('InventSum s; s.Mine = 4; s.insert(); select s; info(int2Str(s.Mine));', own, {}, [], { data: practiceData() });
+  logs(first, ['4']);
+  logs(run('class CustTrans { public int add(int a) { return a + 1; } }\nclass Start { public static void main(Args _args) { info(int2Str(new CustTrans().add(2))); } }', {}, {}, [], { data: practiceData() }), ['3']);
+  assert.deepEqual(businessTables([{ id: 's', name: 's', kind: 'sql', text: 'CREATE TABLE dbo.CustTrans (Id INT)' }]), []);
+  assert.equal(businessTables([{ id: 's', name: 's', kind: 'sql', text: 'SELECT * FROM CustTrans' }]).length, 1);
+  // What a program changes in one of them stays, and the others come back as they were.
+  const code = 'CustTrans t; ttsbegin; select forupdate firstonly t where t.AccountNum == "C0002"; t.Txt = "New"; t.update(); ttscommit;';
+  const { changes } = run(code, {}, {}, [], { data: practiceData() });
+  assert.deepEqual(Object.keys(changes!.tables), ['custtrans']);
+  const data = { ...practiceData(), ...changes, tables: { ...practiceData().tables, ...changes!.tables } };
+  logs(run('CustTrans t; VendTrans v; select firstonly t where t.AccountNum == "C0002"; select count(RecId) from v; info(strFmt("%1 %2", t.Txt, v.RecId));', {}, {}, [], { data }), ['New 7']);
+  const shown = viewTable(compile([{ id: 's', name: 's', kind: 'sql', text: 'CustTrans' }]), 'CustTrans', practiceData(), 100)!;
+  assert.equal(shown.total, 10);
+  assert.ok(shown.rows.some((row) => row.includes('Payment')));
 });

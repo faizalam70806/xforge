@@ -247,6 +247,7 @@ class Generator {
   private readonly tries: TryCode[] = [];
   private readonly searches: SearchCode[] = [];
   private readonly stops: number[] = [];
+  private readonly pauses: number[] = [];
   private canPause: boolean;
   private regions: Region[] = [];
 
@@ -326,6 +327,7 @@ class Generator {
       positions: Int32Array.from(this.positions),
       isLocal: info.isLocal,
       stops: this.canPause ? this.stops : undefined,
+      pauses: this.pauses.length ? this.pauses : undefined,
     };
   }
 
@@ -571,6 +573,10 @@ class Generator {
         this.statement(s.body);
         this.regions.pop();
         this.emit(Op.LEAVE_COMPANY, s.slot!);
+        return;
+      case 'breakpoint':
+        // The HALT in front of it is there with the debugger only.
+        this.pauses.push(s.start);
         return;
       case 'print':
         // The window that print wrote to does not exist any more. The values are still calculated.
@@ -952,6 +958,10 @@ class Generator {
         return;
       case 'convert':
         this.expr(e.x);
+        if (e.same) {
+          this.at(e.start);
+          this.emit(Op.HOLDS, this.pool(typeKey(e.type!)));
+        }
         this.convert(e.x.type!, e.type!);
         return;
       case 'byref':

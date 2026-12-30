@@ -3,6 +3,7 @@
 
 import type { SourceFile } from '../source.ts';
 import { FORM_SOURCES } from './forms.ts';
+import { SYSDA_SOURCES } from './sysda.ts';
 
 const SOURCES: Record<string, string> = {
   RunBase: `public abstract class RunBase
@@ -763,7 +764,7 @@ const SOURCES: Record<string, string> = {
 `,
 };
 
-Object.assign(SOURCES, FORM_SOURCES);
+Object.assign(SOURCES, FORM_SOURCES, SYSDA_SOURCES);
 
 const FILES = new Map(Object.entries(SOURCES).map(([name, text]) => [name.toLowerCase(), { id: `system:${name}`, name, text } as SourceFile]));
 

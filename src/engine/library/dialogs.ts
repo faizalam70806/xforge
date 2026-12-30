@@ -3,7 +3,7 @@
 import { dayNumber, isoText, MAX_DATE } from '../dates.ts';
 import { decParse, decToText, type Dec } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
-import { Ask, enumInfo, RunError, unsupported, type Con, type Obj, type Value } from '../runtime.ts';
+import { Ask, enumInfo, enumLabel, RunError, unsupported, type Con, type Obj, type Value } from '../runtime.ts';
 import type { Program } from '../bytecode.ts';
 import type { FormView } from './forms.ts';
 import { ANYTYPE, BOOLEAN, EXTENDED_TYPES, STR, typeKey, type Type } from '../types.ts';
@@ -122,7 +122,7 @@ export function inputOf(key: string, label: string, value: Value, program: Progr
     case 'date':
       return { label, input: 'date', value: value === 0 ? '' : isoText((value as number) * 86_400).slice(0, 10) };
     case 'enum':
-      return { label, input: 'choice', value: String(value), choices: enumInfo(program, detail).elements.map((e) => ({ value: String(e.value), label: e.label })) };
+      return { label, input: 'choice', value: String(value), choices: enumInfo(program, detail).elements.map((e) => ({ value: String(e.value), label: enumLabel(program, detail, e.value) })) };
     case 'real':
       return { label, input: 'number', value: decToText(value as Dec) };
     default:

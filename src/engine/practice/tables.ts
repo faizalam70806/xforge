@@ -1,4 +1,4 @@
-// The practice tables: small versions of ten well-known tables, and DirPartyTable for the names of customers and vendors.
+// The practice tables that are always there: small versions of ten well-known tables, and DirPartyTable for the names of customers and vendors.
 // Only the names of the tables and fields come from Dynamics 365. The code here is written for the playground.
 
 import type { SourceFile } from '../source.ts';
@@ -7,12 +7,14 @@ import { writeTableFile, type FieldDesign, type TableDesign } from '../tables.ts
 /** Name, type, label. A ! behind the type marks a field that needs a value. */
 type FieldText = [name: string, type: string, label: string];
 
-interface Practice {
+export interface Practice {
   name: string;
   label: string;
   fields: FieldText[];
-  /** Name of the index, then its fields. All of them are unique. */
+  /** Name of the index, then its fields. */
   index: string[];
+  /** Two rows can have the same key. */
+  repeats?: boolean;
   /** Parameters of find and exist: the fields of the index with their names. */
   keys: [field: string, parameter: string][];
   code?: string;
@@ -241,17 +243,20 @@ function file(name: string, code: string, design: TableDesign): SourceFile {
   return { id: `practice:${name}`, name, kind: 'table', text: writeTableFile(code, design) };
 }
 
+/** The file of a practice table, as if somebody had written it. */
+export function practiceFile(t: Practice): SourceFile {
+  const fields = t.fields.map(([name, type, label]): FieldDesign => ({ name, type: type.replace('!', ''), label, mandatory: type.endsWith('!') }));
+  const [index, ...on] = t.index;
+  const code = `public class ${t.name} extends common\n{\n${finders(t)}${t.code ?? ''}}\n`;
+  return file(t.name, code, {
+    label: t.label, type: 'Regular', company: t.company !== false, created: t.stamps === true, modified: t.stamps === true, fields, indexes: [{ name: index, fields: on, unique: !t.repeats }],
+  });
+}
+
 /** Common is the type of a record of any table. It stands here too, so that the engine knows one kind of table only. */
 export const PRACTICE_TABLES: SourceFile[] = [
   file('Common', '', { ...NOTHING, label: 'Common' }),
-  ...LIST.map((t) => {
-    const fields = t.fields.map(([name, type, label]): FieldDesign => ({ name, type: type.replace('!', ''), label, mandatory: type.endsWith('!') }));
-    const [index, ...on] = t.index;
-    const code = `public class ${t.name} extends common\n{\n${finders(t)}${t.code ?? ''}}\n`;
-    return file(t.name, code, {
-      label: t.label, type: 'Regular', company: t.company !== false, created: t.stamps === true, modified: t.stamps === true, fields, indexes: [{ name: index, fields: on, unique: true }],
-    });
-  }),
+  ...LIST.map(practiceFile),
 ];
 
 export const PRACTICE_NAMES = LIST.map((t) => t.name);

@@ -139,6 +139,7 @@ export const Op = {
   NEXT_CHANGE: 114, // slot of these records, target when none is left
   CLR: 115, // what to do with .NET values (see clr/run.ts), number of values
   HALT: 116, // offset of a statement in the source text. Only programs with the debugger have it.
+  HOLDS: 117, // constant with a type. The anytype on the stack must hold a value of it.
 } as const;
 
 /** The operators of ANY_BINARY. The position is the number in the bytecode. */
@@ -181,6 +182,8 @@ export interface FunctionCode {
   isLocal?: boolean;
   /** The offsets of its HALT instructions. */
   stops?: number[];
+  /** The offsets of the statements breakpoint. */
+  pauses?: number[];
 }
 
 /** A variable. Those without a name belong to the compiler. */
