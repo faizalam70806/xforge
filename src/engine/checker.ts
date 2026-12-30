@@ -1005,7 +1005,7 @@ export class FileChecker {
     let right = s.value;
     if (type.k === 'container' && s.op === '+=' && right.type!.k !== 'container') {
       // c += 2 adds one element (conformance pF03).
-      const item = this.assignable(right, ANYTYPE, 'An element is');
+      const item = this.stored(this.assignable(right, ANYTYPE, 'An element is'));
       right = { k: 'container', items: [item], type: CONTAINER, start: right.start, end: right.end };
     }
     // i *= 2.5 calculates with reals and cuts the result (conformance pH17).
@@ -1020,6 +1020,16 @@ export class FileChecker {
     return owner?.form !== undefined && findField(owner, name)?.decl.type.isHidden === true;
   }
 
+  /** A readonly field gets its value only while its class makes the object (reference, constants and read-only variables). */
+  private isFixed(e: Extract<Expr, { k: 'name' | 'member' | 'staticMember' }>, found: Expr): boolean {
+    if (found.k !== 'field' && found.k !== 'static') return false;
+    const owner = e.k === 'name' ? undefined : e.k === 'staticMember' ? e.cls : found.k === 'field' && found.x.type?.k === 'class' ? found.x.type.name : '';
+    const cls = owner === undefined ? undefined : this.symbols.classes.get(owner.toLowerCase());
+    const field = owner === undefined ? this.ownField(e.name.toLowerCase()) : cls && findField(cls, e.name);
+    if (!field?.decl.modifiers.includes('readonly')) return false;
+    return field.owner !== this.cls || this.host?.name.toLowerCase() !== (field.isStatic ? 'typenew' : 'new');
+  }
+
   private target(e: Expr): Expr {
     if (e.k === 'name' || e.k === 'member' || e.k === 'staticMember') {
       const { start, end } = e;
@@ -1028,6 +1038,9 @@ export class FileChecker {
       if (found.type!.k === 'error') return found;
       if ((found.k === 'name' || found.k === 'static') && found.constant) {
         this.bag.add('name', `${name} is a const, so its value cannot change.`, start, end);
+        found.type = ERROR;
+      } else if (this.isFixed(e, found)) {
+        this.bag.add('name', `${name} is readonly, so it gets its value in the constructor or where it is declared, and not here.`, start, end);
         found.type = ERROR;
       } else if (found.k === 'field' && found.x.type?.k === 'record' && found.index < SYSTEM_FIELDS.length) {
         this.bag.unsupported(`a value for the field ${name}, which the system fills`, start, end);
@@ -1117,6 +1130,11 @@ export class FileChecker {
       if (reads) hint = ` Use ${reads} to read a number from a text.`;
       // The reference: there are no automatic conversions for these types.
       this.bag.add('type', `${what} ${aType(type)}, but this value is ${aType(from)}.${hint}`, x.start, x.end, reads ? [around(x, reads)] : hint ? [asText(x)] : []);
+      return x;
+    }
+    // The reference: a simple value is never null (variables), and an Object holds no simple value (operators).
+    if (from.k === 'null' || isMembered(from) !== isMembered(type)) {
+      this.bag.add('type', `${what} ${aType(type)}, but this value is ${aType(from)}.${from.k === 'null' ? ' Only an object or a record can be null.' : ''}`, x.start, x.end);
       return x;
     }
     return refuse();
@@ -1250,7 +1268,7 @@ export class FileChecker {
       case 'conditional':
         return this.conditional(e);
       case 'container':
-        e.items = e.items.map((item) => this.assignable(this.value(item), ANYTYPE, 'An element is'));
+        e.items = e.items.map((item) => this.stored(this.assignable(this.value(item), ANYTYPE, 'An element is')));
         e.type = CONTAINER;
         return e;
       case 'index': {
@@ -1391,6 +1409,13 @@ export class FileChecker {
     }
   }
 
+  /** An element of a container. It can be an object of .NET (conformance pB58), but not one of X++ (reference, containers). */
+  private stored(item: Expr): Expr {
+    const from = item.k === 'convert' ? item.x : item;
+    if (from.type?.k === 'class') this.bag.add('type', `An object of ${from.type.name} cannot be added to a container. If the class has pack, add object.pack().`, item.start, item.end);
+    return item;
+  }
+
   private staticField(field: FieldSymbol, start: number, end: number): Expr {
     return { k: 'static', index: field.index, constant: field.isConst, type: field.type, start, end };
   }
@@ -1412,6 +1437,10 @@ export class FileChecker {
       if (info.file) this.unit.uses.add(info.file);
       const element = findElement(info, e.name);
       if (element) return { k: 'int', value: element.value, type: { k: 'enum', name: info.name }, start: e.start, end: e.end };
+      if (info.name === 'Timezone' && /^GMT/i.test(e.name)) {
+        this.bag.unsupported(`the time zone ${e.name}. The playground knows only ${info.elements[0].name}`, e.nameStart, e.end);
+        return e;
+      }
       const names = info.elements.map((x) => x.name);
       const list = names.length > 6 ? `${names.slice(0, 6).join(', ')} and others` : names.join(', ');
       const better = nearest(e.name, names);
@@ -1639,6 +1668,12 @@ export class FileChecker {
         const hint = op === '+' ? ' Use strFmt to put a value into a text.' : '';
         const other = a.k === 'str' ? e.right : e.left;
         this.bag.add('type', `${op} does not work between ${aType(a)} and ${aType(b)}.${hint}`, e.start, e.end, hint && !isMembered(other.type!) && other.type!.k !== 'null' ? [asText(other)] : []);
+        return e;
+      }
+      // The reference (dates): two dates have a difference, but no sum.
+      if (op === '+' && a.k === 'date' && b.k === 'date') {
+        this.bag.add('type', 'Two dates cannot be added. date - date gives the days between them, and date + int a later date.', e.start, e.end);
+        e.type = ERROR;
         return e;
       }
       return this.refuse(`${op} between ${aType(a)} and ${aType(b)}`, e);
@@ -1918,7 +1953,8 @@ export class FileChecker {
         if (!parameter && ['class', 'record', 'container', 'array', 'null'].includes(v.type!.k) && !builtin.elements) {
           return this.refuse(`${aType(v.type!)} in ${title}`, v);
         }
-        return this.assignable(v, parameter?.type ?? ANYTYPE, `${title} needs`);
+        const fits = this.assignable(v, parameter?.type ?? ANYTYPE, `${title} needs`);
+        return i > 1 && (builtin.name === 'conIns' || builtin.name === 'conPoke') ? this.stored(fits) : fits;
       }),
     ];
     node.type = typeof builtin.returns === 'function' ? builtin.returns(given.map((v) => v.type!)) : builtin.returns;
@@ -2114,6 +2150,10 @@ export class FileChecker {
     this.obsolete(cls.decl.attributes, cls.name, e);
     if (cls.table) {
       this.bag.add('name', `${cls.name} is a table. Its records need no new, only a variable: ${cls.name} record;`, e.start, e.end);
+      return e;
+    }
+    if (cls.decl.modifiers.includes('static')) {
+      this.bag.add('name', `${cls.name} is a static class, so new does not work. Call its methods with ${cls.name}:: in front.`, e.start, e.end);
       return e;
     }
     const problem = cls.decl.isInterface ? 'an interface' : cls.decl.modifiers.includes('abstract') ? 'abstract' : cls.target || cls.systemTarget ? 'an extension' : '';

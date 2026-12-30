@@ -58,7 +58,8 @@ export const SYSTEM_ENUMS: EnumInfo[] = [
   names('DateDay', ['None', 'Digits1or2', 'Digits2'], { Digits2: 2 }),
   names('DateMonth', ['None', 'Digits1or2', 'Digits2', 'Short', 'Long'], { Digits2: 2 }),
   names('DateYear', ['None', 'Digits2', 'Digits4'], { Digits4: 4 }),
-  names('DateSeparator', ['None', 'Space', 'Dot', 'Hyphen', 'Slash'], { Hyphen: 3 }),
+  // Dot: the handbook of AX 2012 shows date2str(xppDate, 321, 2, 2, 2, 2, 4) as 1988.07.20.
+  names('DateSeparator', ['None', 'Space', 'Dot', 'Hyphen', 'Slash'], { Dot: 2, Hyphen: 3 }),
   names('DateFlags', ['None', 'FormatAll']),
   names('TimeSeparator', ['Auto', 'Colon', 'Dot', 'Space']),
   names('TimeFormat', ['Auto', 'AMPM', 'Hour24']),

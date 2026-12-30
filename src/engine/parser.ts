@@ -452,6 +452,7 @@ class Parser {
     if (isDelegate) {
       method.isDelegate = true;
       if (returns.name.toLowerCase() !== 'void') this.bag.add('type', 'A delegate returns nothing. Write void.', returns.start, returns.end);
+      for (const p of method.params) if (p.init) this.bag.add('syntax', 'A parameter of a delegate cannot have a default value.', p.init.start, p.init.end);
     }
     methods.push(method);
   }

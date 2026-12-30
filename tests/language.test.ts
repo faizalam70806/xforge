@@ -171,3 +171,20 @@ test('numbers keep the rules of X++', () => {
   assert.deepEqual(log('info(strFmt("%1 %2 %3 %4", true || true && false, 2147483647 + 1, 1 / 3 * 3 == 1, 7 mod -3));'), ['false -2147483648 false 1']);
   assert.deepEqual(log('info(strFmt("%1 %2 %3", "ABC" == "abc", "a" < "B", 1 << 33));'), ['true true 2']);
 });
+
+// Each rule stands on a page of Microsoft. The cases with the pages are in tests/cases.
+test('what the compiler refuses since version 2, R2', () => {
+  const cases: [string, RegExp][] = [
+    ['class A { public readonly int n = 1; void go() { n = 2; } }\nnew A().go();', /readonly|n can/],
+    ['static class A { public static void go() {} }\nA a = new A();', /static/],
+    ['class A { delegate void rang(int _n = 1) {} }\ninfo("x");', /delegate|default/],
+    ['class A {}\ncontainer c = [new A()];', /container/],
+    ['int n = null;', /null/],
+    ['date d = today() + today();', /date/],
+    ['utcdatetime t = DateTimeUtil::newDateTime(1\\1\\2020, 0, Timezone::GMTMINUS0500EASTERNTIME);', /^1:\d+ Not supported yet: the time zone GMTMINUS0500EASTERNTIME/],
+  ];
+  for (const [source, message] of cases) assert.match(run(source).errors[0] ?? 'compiles', message, source);
+  assert.deepEqual(log('class A { public str @class = "a word"; }\ninfo(new A().@class);'), ['a word']);
+  assert.deepEqual(log('#define.Size(66)\n#if.Size()\ninfo("there");\n#endif'), ['there']);
+  assert.match(run('class A {}\nanytype thing = new A();\ncontainer c = [thing];').failure?.message ?? '', /container/);
+});
