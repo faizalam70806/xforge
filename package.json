@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test \"tests/*.test.ts\"",
     "conformance": "node tests/conformance/run.ts",
+    "cases": "node tests/cases/run.ts",
     "compatibility": "node tests/compatibility.ts",
     "learn": "node tests/learn.ts",
     "stress": "node tests/stress.ts"

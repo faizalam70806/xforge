@@ -1,0 +1,1251 @@
+Results that Microsoft has written on its pages. "## " names the page: one of the X++ reference, "ax2012/" one of the handbook
+of Dynamics AX 2012, "class/" one of the system classes. "expression => result" is one case, and "### name" starts a program.
+Left out: results that depend on the day or on the data of the page, and those that the real compiler or another page contradicts.
+
+## xpp-string-run-time-functions
+match("ab$cd", "ab$cd") => 0
+match("ab\\$cd", "ab$cd") => 1
+match("<abc", "abcdef") => 1
+match("<abc", "defabc") => 0
+match("^abc", "abcdef") => 1
+match("^abc", "defabc") => 0
+match("abc>", "abcdef") => 0
+match("abc>", "defabc") => 1
+match("abc.def", "abc#def") => 1
+match("colou?r", "colouXr") => 1
+match("ab:acd", "ab#cd") => 0
+match("ab:acd", "abxyzcd") => 0
+match("ab:acd", "abxcd") => 1
+match("ab:dcd", "ab3cd") => 1
+match("ab:dcd", "ab123cd") => 0
+match("ab:dcd", "abcd") => 0
+match("ab:ncd", "ab%cd") => 0
+match("ab:ncd", "ab9cd") => 1
+match("ab:ncd", "abXcd") => 1
+match("ab: cd", "ab cd") => 1
+match("ab: cd", "ab\ncd") => 1
+match("ab: cd", "ab\tcd") => 1
+match("ab: cd", "ab  cd") => 0
+match("abc*d", "abd") => 1
+match("abc*d", "abcd") => 1
+match("abc*d", "abcccd") => 1
+match("abc*d", "abxd") => 0
+match("abc+d", "abd") => 0
+match("abc+d", "abcd") => 1
+match("abc+d", "abcccd") => 1
+match("abc+d", "abxd") => 0
+match("colou-r", "color") => 1
+match("colou-r", "colour") => 1
+match("[abc]", "apple") => 1
+match("[abc]", "kiwi") => 0
+match("gr[ae]y", "grey") => 1
+match("gr[ae]y", "gray") => 1
+match("gr[ae]y", "graey") => 0
+match("[^bc]at", "bat") => 0
+match("[^bc]at", "hat") => 1
+match("[^abc]", "bat") => 1
+strAlpha("2+2=5 is this correct?") => 225isthiscorrect
+strDel("ABCDEFGH", 2, 3) => AEFGH
+strDel("ABCDEFGH", 4, 3) => ABCGH
+strFind("ABCDEFGHIJ", "KHD", 1, 10) => 4
+strFind("ABCDEFGHIJ", "KHD", 10, -10) => 8
+strIns("ABFGH", "CDE", 3) => ABCDEFGH
+strIns("ABCD", "EFGH", 10) => ABCDEFGH
+strKeep("ABBCDDEFGHB", "BCD") => BBCDDB
+strKeep("abcZcba", "bc") => bccb
+strLen("ABC") => 3
+strLen("ABCDEFGHIJ") => 10
+strLTrim("   ABC-DEFG") => "ABC-DEFG"
+strLwr("Abcdd55EFGHIJ") => abcdd55efghij
+strNFind("ABCDEFGHIJ", "ABCDHIJ", 1, 10) => 5
+strNFind("CDEFGHIJ", "CDEFGIJ", 10, -10) => 6
+strNFind("abcdef", "abCdef", 3, 2) => 0
+strNFind("abcdef", "abcef", 3, 2) => 4
+strPoke("12345678", "AAA", 3) => 12AAA678
+strPoke("abcde", "4567", 4) => abc4567
+strPoke("abcde", "4567", 10) => abcde
+strPrompt("ab", -1) => "ab "
+strPrompt("ab", 3) => "ab "
+strPrompt("ab", 4) => "ab: "
+strPrompt("ab", 5) => "ab.: "
+strPrompt("ab", 6) => "ab..: "
+strPrompt("abc", 7) => "abc..: "
+strRem("abcd_abcd", "Bc") => abd_abd
+strRem("ABCDEFGABCDEFG", "ACEG") => BDFBDF
+strRep("AB", 6) => ABABABABABAB
+strRTrim("ABC-DEFG-   ") => "ABC-DEFG-"
+strRTrim("   CD   ") => "   CD"
+strScan("ABCDEFGHIJ", "DEF", 1, 10) => 4
+strScan("ABCDEFGHIJ", "CDE", 10, -10) => 3
+strUpr("Abcdd55EFGHIJ") => ABCDD55EFGHIJ
+subStr("ABCDEFGHIJ", 3, 5) => CDEFG
+subStr("ABCDEFGHIJ", 7, -4) => DEFG
+subStr("abcdef", 2, 99) => bcdef
+subStr("abcdef", 2, 3) => bcd
+subStr("abcdef", 2, -3) => ab
+strContains("ABCDEFGHIJ", "abc") => true
+strContains("ABCDEFGHIJ", "ABC") => true
+strContains("ABCDEFGHIJ", "K") => false
+strStartsWith("ABCDEFGHIJ", "abc") => true
+strStartsWith("ABCDEFGHIJ", "ABC") => true
+strStartsWith("ABCDEFGHIJ", "B") => false
+strEndsWith("ABCDEFGHIJ", "ghij") => true
+strEndsWith("ABCDEFGHIJ", "HIJ") => true
+strEndsWith("ABCDEFGHIJ", "B") => false
+strLine("one\ntwo\nthree", 1) => two
+strLine("one\ntwo\nthree", 2) => three
+
+### strFmt-types
+real price = 8.3456789;
+int count = 42;
+utcdatetime moment = str2DateTime("2008-01-16 13:44:55", 321);
+info(strFmt("%1 | %2 | %3 | [%4]", price, count, moment));
+System.Double number = price;
+info(System.String::Format("{0:##.####}", number));
+=> 8.35 | 42 | 1/16/2008 01:44:55 pm | [%4]
+=> 8.3457
+
+## xpp-math-run-time-functions
+abs(-100.0) => 100.0
+abs(30.56) => 30.56
+aSin(0.36) => 0.37
+aTan(0.36) => 0.35
+cos(15) => -0.76
+decRound(1234.6574, 2) => 1234.66
+decRound(1234.6574, 0) => 1235
+decRound(1234.6574, -2) => 1200
+decRound(12345.6789, 1) => 12345.70
+decRound(12345.6789, -1) => 12350.00
+frac(12.345) == 0.345 => true
+log10(200) => 2.30
+logN(45) => 3.81
+max(12.0, 12.1) == 12.1 => true
+max(2, 33) => 33
+min(2, 33) => 2
+power(5.0, 2.0) => 25.0
+power(4.0, 0.5) => 2.0
+round(123.45, 5.00) => 125.00
+round(7.45, 1.05) => 7.35
+round(23.9, 5.0) => 25.00
+round(26.1, 5.0) => 25.00
+trunc(2.7147) => 2.00
+corrFlagGet(corrFlagSet(1.0, 1)) => 1
+
+### out-of-range
+try { info(strFmt("%1", acos(2.0))); }
+catch { info("caught"); }
+try { info(strFmt("%1", aSin(-1.5))); }
+catch { info("caught again"); }
+=> caught
+=> caught again
+
+## xpp-date-run-time-functions
+dayOfMth(31\12\2001) => 31
+endMth(02\2\1988) == 29\2\1988 => true
+endMth(02\2\1989) == 28\2\1989 => true
+mkDate(1, 1, 2005) == 1\1\2005 => true
+mthName(6) => June
+nextMth(29\2\1996) == 29\3\1996 => true
+nextMth(31\1\1996) == 29\2\1996 => true
+nextQtr(31\1\1998) == 30\4\1998 => true
+prevMth(31\3\1996) == 29\2\1996 => true
+prevMth(28\2\1998) == 28\1\1998 => true
+prevQtr(30\4\1998) == 30\1\1998 => true
+prevQtr(29\5\1996) == 29\2\1996 => true
+prevYr(29\2\1996) == 28\2\1995 => true
+prevYr(28\2\1998) == 28\2\1997 => true
+year(02\02\1998) => 1998
+wkOfYr(5\1\2003) => 1
+Global::weekOfYear(5\1\2003) => 2
+wkOfYr(20\8\2003) => 34
+Global::weekOfYear(20\8\2003) => 34
+wkOfYr(28\12\2003) => 52
+Global::weekOfYear(28\12\2003) => 1
+
+## xpp-conversion-run-time-functions
+any2Date("2010 6 17") == 17\6\2010 => true
+any2Date(40361) == 4\7\2010 => true
+any2Int("31") => 31
+any2Int(NoYes::No) => 0
+any2Int(5.34e2) => 534
+any2Real("5.12") => 5.12
+any2Real(64) => 64.00
+any2Real(NoYes::Yes) => 1.00
+any2Str("Any to string") => Any to string
+any2Str(NoYes::Yes) => 1
+char2Num("ABCDEFG", 3) => 67
+char2Num("ABCDEFG", 1) => 65
+date2Num(13\01\1901) => 377
+num2Char(42) => *
+str2Date("31/12/44", 123) == dateNull() => true
+str2Date("31/12/2044", 213) == dateNull() => true
+str2Date("22/11/2007", 123) == 22\11\2007 => true
+str2DateTime("1985/02/25 23:04:59", 321) == str2DateTime("Feb-1985-25 11:04:59 pm", 231) => true
+str2DateTime("1985/02/25 23:04:59", 321) == str2DateTime("2 25 1985 11:04:59 pm", 213) => true
+DateTimeUtil::toStr(str2DateTime("1985/02/25 23:04:59", 321)) => 1985-02-25T23:04:59
+str2Int("1234567890") => 1234567890
+str2Num("123.45") => 123.45
+str2Num("a123") => 0.0
+str2Num("123a") => 123.00
+num2Str(str2Num("1.e-3"), 0, 3, 1, 0) => 0.001
+num2Str(str2Num("1.0e-3"), 0, 3, 1, 0) => 0.001
+str2Time("05:01:37") => 18097
+str2Time("7 o'clock") => -1
+int2Str(3123456789) => -1171510507
+uint2Str(3123456789) => 3123456789
+
+### any-to-enum
+NoYes answer = any2Enum(0);
+info(strFmt("%1", answer));
+answer = any2Enum("1");
+info(strFmt("%1", answer));
+=> No
+=> Yes
+
+## xpp-business-run-time-functions
+ddb(12000, 2000, 10, 1) => 2400
+ddb(12000, 2000, 10, 3) => 1536
+dg(1000, 300) => 0.7
+dg(100, 30) => 0.7
+dg(20000, 11000) => 0.45
+fV(100, 0.14, 10) => 1933.73
+fV(400, 0.10, 5) => 2442.04
+idg(300, 0.7) => 1000
+idg(11000, 0.45) => 20000
+pmt(4000, 0.14, 4) => 1372.82
+pmt(10000, 0.10, 20) => 1174.60
+pt(2000.0, 0.10) => 2200.0
+pt(20.0, 0.10) => 22.0
+pv(300, 0.14, 4) => 874.11
+rate(10000, 1000, 20) => 0.12
+syd(10000, 2000, 5, 1) => 2666.67
+syd(10000, 2000, 5, 2) => 2133.33
+syd(10000, 2000, 5, 3) => 1600.00
+syd(10000, 2000, 5, 4) => 1066.67
+syd(10000, 2000, 5, 5) => 533.33
+term(400, 0.08, 5000) => 9.01
+term(100, 0.14, 3000) => 12.58
+
+## xpp-operators
+1 << 4 => 16
+16 >> 4 => 1
+20 / 5 => 4
+100 div 21 => 4
+100 mod 21 => 16
+~1 => -2
+1 & 3 => 1
+1 | 3 => 3
+1 ^ 3 => 2
+400 > 4 ? 1 : 5 => 1
+"Jones" like "Jo?es" => true
+"Fabrikam, Inc." like "Fa*" => true
+(42 * 2) == 84 => true
+today() >= 1\1\1980 => true
+(11 div 10) >= 1 => true
+11 <= 12 => true
+(11 div 10) > 1 => false
+(11 div 10) < 1 => false
+11 != 12 => true
+(1 == 1) && (3 > 1) => true
+true || true && false => false
+true || (true && false) => true
+
+### steps-of-one
+int i = 1;
+i++;
+++i;
+info(int2Str(i));
+i = 1;
+i--;
+--i;
+info(int2Str(i));
+=> 3
+=> -1
+
+### is-and-as
+class Parcel {}
+class Letter extends Parcel {}
+Parcel parcel;
+info(strFmt("%1", parcel is Parcel));
+parcel = new Letter();
+info(strFmt("%1", parcel is Parcel));
+info(strFmt("%1", parcel is Letter));
+parcel = new Parcel();
+info(strFmt("%1", parcel is Letter));
+Letter letter = parcel as Letter;
+info(letter ? "a letter" : "null");
+=> false
+=> true
+=> true
+=> false
+=> null
+
+## xpp-syntax
+3000000000u => -1294967296
+
+## xpp-data-primitive
+3.141528 / 3 => 1.05
+
+### anytype-takes-the-type-of-its-value
+anytype thing = "text";
+info(strFmt("%1 is a %2", thing, typeOf(thing)));
+thing = 42;
+info(strFmt("%1 is a %2", thing, typeOf(thing)));
+thing = 0.5;
+info(strFmt("%1 is a %2", thing, typeOf(thing)));
+=> text is a String
+=> 42 is a Integer
+=> 0.50 is a Real
+
+### anytype-without-a-value
+anytype nothing;
+info(strFmt("%1", typeOf(nothing) == Types::AnyType));
+int number = nothing;
+info(int2Str(number));
+=> true
+=> 0
+
+### default-values
+boolean isOpen;
+date day;
+int number;
+int64 large;
+real amount;
+str text;
+info(strFmt("%1 %2 %3 %4 %5 [%6]", isOpen, day == dateNull(), number, large, amount, text));
+=> false true 0 0 0.00 []
+
+### date-plus-days
+date day = 1\1\1998;
+day = day + 30;
+info(strFmt("%1", day == 31\1\1998));
+=> true
+
+### int-runs-over
+int largest = intMax();
+largest = largest + 1;
+info(int2Str(largest));
+=> -2147483648
+
+## xpp-data-collection
+### set-has-each-value-once
+Set codes = new Set(Types::String);
+codes.add("B");
+codes.add("A");
+codes.add("B");
+info(strFmt("%1 %2", codes.in("A"), codes.elements()));
+=> true 2
+
+## xpp-data-composite
+### container-is-copied-list-is-shared
+container first = [98];
+container second = first;
+first += [97];
+info(strFmt("%1 %2", conLen(first), conLen(second)));
+List one = new List(Types::Integer);
+one.addEnd(98);
+List other = one;
+one.addEnd(97);
+info(strFmt("%1 %2", one.elements(), other.elements()));
+=> 2 1
+=> 2 2
+
+## ax2012/containers
+### values-change-their-type
+int number;
+str text;
+[number, text] = ["11", 222];
+info(strFmt("%1 %2", number + 1, text + "!"));
+=> 12 222!
+
+## ax2012/dates
+### date-literal
+date day = 5\12\2007;
+info(strFmt("%1 %2 %3", dayOfMth(day), mthOfYr(day), year(day)));
+=> 5 12 2007
+
+## ax2012/directives-and-macros-are-case-insensitive
+### macros-in-any-case
+#LOcalMAcro.OneLine
+    info("from the macro");
+#ENdMAcro
+#oneLINE
+#deFine.Word("VaLUE")
+#iF.wORD("vAlue")
+info("the value, too");
+#eNdif
+=> from the macro
+=> the value, too
+
+## ax2012/exception-handling-with-try-and-catch-keywords
+### throw-alone-says-nothing
+try
+{
+    info("before");
+    throw Exception::Error;
+}
+catch (Exception::Error)
+{
+    info("caught");
+}
+=> before
+=> caught
+
+### throw-error-says-its-text
+try
+{
+    info("before");
+    throw Global::error("The stock is empty.");
+}
+catch (Exception::Error)
+{
+    info("caught");
+}
+=> before
+=> The stock is empty.
+=> caught
+
+### clr-error-has-its-own-kind
+System.String text = "Net string.";
+try
+{
+    text.Substring(-2);
+}
+catch (Exception::Error)
+{
+    info("not this one");
+}
+catch (Exception::CLRError)
+{
+    info("this one");
+}
+=> this one
+
+### retry-takes-back-the-messages
+int round;
+try
+{
+    info(strFmt("Round %1", round));
+    round++;
+    if (round >= 3)
+    {
+        info("The last one");
+    }
+    else
+    {
+        info(strFmt("Again after %1", round));
+        throw error("Not yet.");
+    }
+}
+catch (Exception::Error)
+{
+    info("Caught");
+    retry;
+}
+=> Round 2
+=> The last one
+
+### not-caught-in-the-transaction
+try
+{
+    try
+    {
+        ttsbegin;
+        try
+        {
+            throw error("Stopped.");
+        }
+        catch (Exception::Error)
+        {
+            info("inside of the transaction");
+        }
+        ttscommit;
+    }
+    catch (Exception::Error)
+    {
+        info("the first one outside");
+    }
+}
+catch (Exception::Error)
+{
+    info("far outside");
+}
+info("the end");
+=> Stopped.
+=> the first one outside
+=> the end
+
+## ax2012/guids
+guid2Str(str2Guid("BB345678-abcd-ABCD-0000-bbbbffff9012")) => {BB345678-ABCD-ABCD-0000-BBBBFFFF9012}
+guid2Str(str2Guid("CC2345678abcd-ABCD-0000-cccc9012")) => {00000000-0000-0000-0000-000000000000}
+guid2Str(str2Guid("{DD345678-abcd-ABCD-0000-ddddaaaa9012}")) => {DD345678-ABCD-ABCD-0000-DDDDAAAA9012}
+
+## ax2012/how-to-access-static-and-instance-members-of-net-framework-classes-from-x
+### net-members-of-a-class-and-an-object
+System.Int32 number = 123456;
+System.String text = System.Convert::ToString(number);
+str part = text.Substring(3, 2);
+info(part);
+=> 45
+
+## ax2012/local-functions
+### method-inside-of-a-method
+class Shop
+{
+    public void open()
+    {
+        int left = 654;
+        void show(int _number)
+        {
+            str text = "inside";
+            info(strFmt("%1, %2, %3", _number, text, left));
+        }
+        void say()
+        {
+            info("second");
+        }
+        show(55);
+        say();
+    }
+}
+new Shop().open();
+=> 55, inside, 654
+=> second
+
+## ax2012/how-to-convert-between-utcdatetime-and-system-datetime
+### there-and-back
+utcdatetime moment = 2007-06-05T23:22:21;
+System.DateTime other = Global::utcDateTime2SystemDateTime(moment);
+info(DateTimeUtil::toStr(Global::CLRSystemDateTime2UtcDateTime(other)));
+=> 2007-06-05T23:22:21
+
+### parse-and-sortable-form
+utcdatetime moment = DateTimeUtil::parse("2007-05-28T23:59:04");
+info(strFmt("%1", moment == 2007-05-28T23:59:04));
+System.DateTime other = System.DateTime::Parse(DateTimeUtil::toStr(moment));
+info(other.ToString("s"));
+=> true
+=> 2007-05-28T23:59:04
+
+## ax2012/convert-from-time-zone-before-persisting-in-x
+### time-without-a-zone
+info(DateTimeUtil::toStr(DateTimeUtil::newDateTime(27\11\2006, str2Time("06:44:55"))));
+=> 2006-11-27T06:44:55
+
+### time-in-a-zone
+info(DateTimeUtil::toStr(DateTimeUtil::newDateTime(27\11\2006, str2Time("06:44:55"), Timezone::GMTMINUS0500EASTERNTIME)));
+=> 2006-11-27T11:44:55
+
+## ax2012/how-to-marshal-between-x-and-clr-primitive-types
+### boolean-there-and-back
+System.Boolean there = true;
+boolean here = there;
+info(strFmt("%1", here));
+here = false;
+there = here;
+here = true;
+here = there;
+info(strFmt("%1", here));
+=> true
+=> false
+
+### date-there-and-back
+System.DateTime there = new System.DateTime(1988, 7, 20, 13, 44, 55);
+date here = there;
+info(date2Str(here, 321, 2, 2, 2, 2, 4));
+here = 25\11\2002;
+there = here;
+info(there.ToString("s"));
+=> 1988.07.20
+=> 2002-11-25T00:00:00
+
+### int-there-and-back
+System.Int32 there = 33;
+int here = there;
+info(int2Str(here));
+here = 444;
+there = here;
+here = 0;
+here = there;
+info(int2Str(here));
+=> 33
+=> 444
+
+### text-there-and-back
+System.String there = "cat";
+str here = there;
+info(here);
+here = "dog";
+there = here;
+here = "";
+here = there;
+info(here);
+=> cat
+=> dog
+
+### guid-there-and-back
+System.Guid there = Global::guidFromString("10001000-1000-1000-1000-100010001000");
+guid here = there;
+info(strFmt("%1", here == Global::guidFromString("10001000-1000-1000-1000-100010001000")));
+=> true
+
+### real-there-and-back
+real here = 1.2305e+6;
+System.Single small = here;
+here = 0.0;
+here = small;
+System.Double large = here;
+here = 0.0;
+here = large;
+small = here;
+info(System.Convert::ToString(small));
+=> 1230500
+
+## ax2012/how-to-nest-macro-symbols
+### a-macro-in-the-value-of-a-macro
+#define.First("First, then " + #Second)
+#define.Second("second")
+info(#First);
+=> First, then second
+
+### no-macro-in-the-test-of-if
+#define.One(5)
+#define.Other(5)
+#if.One(#Other)
+info("the same");
+#endif
+#ifnot.One(#Other)
+info("not compared");
+#endif
+=> not compared
+
+### one-more-for-a-macro-of-a-macro
+#define.Base(5)
+#define.Copy(#Base)
+#defInc.Base
+info(strFmt("%1 %2", #Base, #Copy));
+#defInc.Copy
+info(strFmt("%1 %2", #Base, #Copy));
+=> 6 6
+=> 6 1
+
+### macros-made-by-macros
+int number = 31;
+#localmacro.Outer
+#define.Inner(5)
+#endmacro
+#Outer
+info(int2Str(#Inner));
+#define.Maker(#localmacro.Step ++number; #endmacro)
+++number;
+#Maker
+#Step
+info(int2Str(number));
+=> 5
+=> 33
+
+## ax2012/how-to-test-a-macro-value
+### tests-of-a-value
+#define.Size(66)
+#if.Size()
+info("A");
+#endif
+#if.Size(66)
+info("B");
+#endif
+#ifnot.Size(7777)
+info("C");
+#endif
+#ifnot.Nothing(66)
+info("D");
+#endif
+=> A
+=> B
+=> C
+=> D
+
+### a-word-as-value
+#define.Mode(heavy)
+#if.Mode
+info("there");
+#endif
+#if.Mode(heavy)
+info("heavy");
+#endif
+#if.Mode(light)
+info("light");
+#endif
+=> there
+=> heavy
+
+## ax2012/how-to-use-a-macro-value
+### a-number-as-value
+#define.Limit(32)
+int limit = 8;
+limit = #Limit;
+info(int2Str(limit));
+=> 32
+
+## ax2012/how-to-use-parameters-with-macros
+### values-for-a-macro
+#define.Pair("[%1] [%2]")
+info(#Pair(Apple));
+info(#Pair(Apple,Banana));
+info(#Pair(,Apple,Banana));
+info(#Pair());
+info(#Pair);
+=> [Apple] []
+=> [Apple] [Banana]
+=> [] [Apple]
+=> [] []
+=> [] []
+
+### blank-in-front-of-a-value
+#define.Pair("[%1] [%2]")
+info(#Pair(Apple, Banana, cranberry));
+=> [Apple] [ Banana]
+
+## ax2012/how-to-use-sharpdefine-and-sharpif-to-test-a-macro
+### code-that-is-left-out
+str text = "start";
+#define.Extra
+#if.Extra
+text = "with";
+#endif
+#ifnot.Extra
+No compiler could read this line.
+text = "without";
+#endif
+info(text);
+=> with
+
+## ax2012/how-to-use-the-sharpdefinc-and-sharpdefdec-directives
+### up-and-down
+#define.Step(1)
+#defInc.Step
+info(int2Str(#Step));
+#if.Step(2)
+info("two");
+#endif
+#defDec.Step
+info(int2Str(#Step));
+#if.Step(1)
+info("one");
+#endif
+=> 2
+=> two
+=> 1
+=> one
+
+## ax2012/how-to-use-the-sharpglobaldefine-directive-to-avoid-overwriting
+### define-without-a-value-before
+#ifnot.Late
+#define.Late(4444)
+#endif
+#if.Late
+info(int2Str(#Late));
+#endif
+=> 4444
+
+## ax2012/how-to-use-the-sharplinenumber-directive
+### number-of-the-line
+
+#define.Trace(light)
+#if.Trace
+info(int2Str(#linenumber));
+#endif
+=> 3
+
+## ax2012/how-to-use-the-sharplocalmacro-and-sharpglobalmacro-directives
+### macro-with-lines-and-values
+#localmacro.Say
+info("%1!");
+info("%1?");
+#endmacro
+#Say(Hello)
+#if.Say
+info("It is there.");
+#endif
+#undef.Say
+#ifnot.Say
+info("It is gone.");
+#endif
+=> Hello!
+=> Hello?
+=> It is there.
+=> It is gone.
+
+### the-last-localmacro-counts
+#localmacro.Say
+info("first");
+#endmacro
+#Say
+#localmacro.Say
+#endmacro
+#Say
+info("end");
+=> first
+=> end
+
+## ax2012/how-to-use-the-sharpundef-directive
+### gone-after-undef
+#define.Extra
+#if.Extra
+info("one");
+#endif
+#undef.Extra
+#if.Extra
+info("two");
+#endif
+=> one
+
+## ax2012/range-of-macro-referencing
+### macros-in-derived-classes
+class Base
+{
+    #define.Flag
+    #define.Size(22)
+    #define.Depth(333)
+    public static void show()
+    {
+        info(strFmt("Base %1", #Size));
+        #define.OnlyHere
+    }
+    public static void other()
+    {
+        #ifnot.OnlyHere
+        info("OnlyHere is not known in another method");
+        #endif
+        #undef.Depth
+    }
+}
+class Middle extends Base
+{
+    #undef.Flag
+    #define.Size(-22)
+    public static void show()
+    {
+        info(strFmt("Middle %1", #Size));
+    }
+}
+class Last extends Middle
+{
+    public static void show()
+    {
+        #ifnot.Flag
+        info("Flag is gone");
+        #endif
+        info(strFmt("Last %1", #Depth));
+    }
+}
+Base::show();
+Base::other();
+Middle::show();
+Last::show();
+=> Base 22
+=> OnlyHere is not known in another method
+=> Middle -22
+=> Flag is gone
+=> Last 333
+
+## ax2012/how-to-use-x-syntax-for-clr-arrays
+### net-array-from-zero-own-array-from-one
+System.Int32[] there = new System.Int32[2]();
+there.SetValue(100, 0);
+there.SetValue(101, 1);
+for (int i = 0; i < there.get_Length(); i++)
+{
+    int number = there.GetValue(i);
+    info(int2Str(number));
+}
+int here[2];
+here[1] = 2201;
+here[2] = 2202;
+for (int i = 1; i <= dimOf(here); i++)
+{
+    info(int2Str(here[i]));
+}
+=> 100
+=> 101
+=> 2201
+=> 2202
+
+## ax2012/operators-for-clr-primitive-types
+### compare-to
+System.Int32 ninetyNine = 99;
+System.Int32 eight = 8;
+info(int2Str(ninetyNine.CompareTo(eight)));
+=> 1
+
+## ax2012/x-csharp-comparison-array-syntax
+### array-with-a-length
+#define.Length(3)
+str sports[#Length];
+sports[#Length] = "Baseball";
+for (int i = 1; i <= #Length; i++)
+{
+    info(strFmt("%1 [%2]", i, sports[i]));
+}
+=> 1 []
+=> 2 []
+=> 3 [Baseball]
+
+### array-that-grows
+int years[];
+years[4] = 2008;
+years[10] = 1930;
+str all;
+for (int i = 1; i <= 10; i++)
+{
+    all += int2Str(years[i]) + " ";
+}
+info(strRTrim(all));
+=> 0 0 0 2008 0 0 0 0 0 1930
+
+## ax2012/x-csharp-comparison-automated-retry-after-an-exception
+### retry-after-a-wrong-index
+str names[4];
+names[1] = "first";
+int i = 0;
+str found;
+int tries;
+try
+{
+    tries++;
+    found = names[i];
+}
+catch (Exception::Error)
+{
+    ++i;
+    retry;
+}
+info(strFmt("%1 after %2 tries", found, tries));
+=> first after 2 tries
+
+## ax2012/x-csharp-comparison-event
+### two-subscribers
+class Bell
+{
+    delegate void rings(str _text)
+    {
+    }
+    public void hears(str _text)
+    {
+        info("object: " + _text);
+    }
+    public static void hearsToo(str _text)
+    {
+        info("class: " + _text);
+    }
+    public void ring(str _text)
+    {
+        this.rings(_text);
+    }
+    public static void test()
+    {
+        Bell bell = new Bell();
+        bell.rings += eventhandler(bell.hears);
+        bell.rings += eventhandler(Bell::hearsToo);
+        bell.ring("ding");
+    }
+}
+Bell::test();
+=> object: ding
+=> class: ding
+
+## ax2012/x-csharp-comparison-exceptions
+### the-first-catch-that-fits
+str names[4];
+int i = 77;
+try
+{
+    info("The name is " + names[i]);
+    warning("never");
+}
+catch (Exception::CodeAccessSecurity)
+{
+    info("security");
+}
+catch (Exception::Error)
+{
+    info("error");
+}
+catch (Exception::Warning)
+{
+    info("warning");
+}
+catch
+{
+    info("something else");
+}
+info("end");
+=> Array index 77 is out of bounds.
+=> error
+=> end
+
+## ax2012/x-csharp-comparison-loops
+### while-with-break
+int round = 1;
+str all;
+while (round <= 88)
+{
+    all += int2Str(round);
+    if ((round mod 4) == 0)
+    {
+        break;
+    }
+    ++round;
+}
+info(all);
+=> 1234
+
+### for-with-continue
+int i;
+str all;
+for (i = 1; i < 5; i++)
+{
+    all += int2Str(i);
+    if (i < 99)
+    {
+        continue;
+    }
+    info("never");
+}
+info(all);
+=> 1234
+
+## ax2012/x-csharp-comparison-switch
+### cases-with-expressions-and-falling-through
+int number = 3;
+int six = 6;
+switch (number)
+{
+    case 1:
+    case six:
+        info("1 or 6");
+        break;
+    case 2, (93 - 90), str2Int("5"):
+        info("2, 3 or 5");
+    case 4:
+        info("4");
+        break;
+    default:
+        info("another one");
+        break;
+}
+=> 2, 3 or 5
+=> 4
+
+## ax2012/expression-operators-is-and-as-for-inheritance
+### as-gives-null
+class Animal {}
+class Bird extends Animal {}
+Animal animal = new Bird();
+if (animal is Bird)
+{
+    Bird bird = animal as Bird;
+    info(bird ? "a bird" : "null");
+}
+animal = new Animal();
+Bird other = animal as Bird;
+info(other ? "a bird" : "null");
+=> a bird
+=> null
+
+## ax2012/delete-from
+### headers-without-a-line
+@table DocOrder: Text str
+@table DocLine: Text str, OrderRecId int64
+DocOrder order;
+DocLine line;
+order.Text = "Albert needs tires.";
+order.insert();
+int64 first = order.RecId;
+order.clear();
+order.Text = "Benson wants plastic.";
+order.insert();
+line.Text = "4 re-treads.";
+line.OrderRecId = first;
+line.insert();
+delete_from order
+    notexists join line
+        where order.RecId == line.OrderRecId;
+info(strFmt("%1 deleted", order.rowCount()));
+while select order order by Text
+{
+    info(strFmt("%1 %2", order.Text, order.RecId == first));
+}
+=> 1 deleted
+=> Albert needs tires. true
+
+## ax2012/insert-recordset
+### values-from-variables
+@table DocLetter: Letter str, Word str
+@table DocOther: Number int
+DocLetter target;
+DocOther source;
+source.Number = 1;
+source.insert();
+source.clear();
+source.Number = 2;
+source.insert();
+str letter = "a";
+str word = "apple";
+insert_recordset target (Letter, Word)
+    select firstonly letter, word from source;
+while select target
+{
+    info(target.Letter + " , " + target.Word);
+}
+=> a , apple
+
+### rows-from-three-tables
+@table DocDept: Code str
+@table DocEmpl: Name str, DeptCode str
+@table DocProj: Name str, DeptCode str
+@table DocWork: Text str, EmplRecId int64, ProjRecId int64
+DocDept dept;
+DocEmpl empl;
+DocProj proj;
+DocWork work;
+void addAll()
+{
+    dept.clear(); dept.Code = "D1"; dept.insert();
+    dept.clear(); dept.Code = "D2"; dept.insert();
+    empl.clear(); empl.Name = "Alice"; empl.DeptCode = "D1"; empl.insert();
+    empl.clear(); empl.Name = "Beth"; empl.DeptCode = "D1"; empl.insert();
+    empl.clear(); empl.Name = "Carl"; empl.DeptCode = "D2"; empl.insert();
+    proj.clear(); proj.Name = "Project YY"; proj.DeptCode = "D1"; proj.insert();
+    proj.clear(); proj.Name = "Project ZZZ"; proj.DeptCode = "D1"; proj.insert();
+}
+addAll();
+str fixed = "From variable.";
+insert_recordset work (Text, EmplRecId, ProjRecId)
+    select fixed, RecId from empl
+        join dept where empl.DeptCode == dept.Code
+        join RecId from proj where dept.Code == proj.DeptCode;
+info(strFmt("%1 rows", work.rowCount()));
+while select work
+    join empl order by Name where work.EmplRecId == empl.RecId
+    join proj order by Name where work.ProjRecId == proj.RecId
+{
+    info(strFmt("%1 works on %2 (%3)", empl.Name, proj.Name, work.Text));
+}
+=> 4 rows
+=> Alice works on Project YY (From variable.)
+=> Alice works on Project ZZZ (From variable.)
+=> Beth works on Project YY (From variable.)
+=> Beth works on Project ZZZ (From variable.)
+
+## class/mapenumerator
+### name-of-the-enumerator
+Map names = new Map(Types::Integer, Types::String);
+MapEnumerator e = names.getEnumerator();
+info(e.definitionString());
+=> [int -> str] enumerator
+
+### enumerator-starts-in-front-of-the-first
+Map names = new Map(Types::Integer, Types::String);
+names.insert(2, "two");
+names.insert(1, "one");
+MapEnumerator e = names.getEnumerator();
+while (e.moveNext())
+{
+    info(strFmt("%1 %2", e.currentKey(), e.currentValue()));
+}
+e.reset();
+info(strFmt("%1 %2", e.moveNext(), e.currentKey()));
+=> 1 one
+=> 2 two
+=> true 1
+
+## class/map
+### turned-round
+Map turned(Map _map)
+{
+    if (_map.keySet().elements() != _map.valueSet().elements())
+    {
+        return null;
+    }
+    Map result = new Map(_map.valueType(), _map.keyType());
+    MapEnumerator e = _map.getEnumerator();
+    while (e.moveNext())
+    {
+        result.insert(e.currentValue(), e.currentKey());
+    }
+    return result;
+}
+Map numbers = new Map(Types::Integer, Types::String);
+numbers.insert(1, "one");
+numbers.insert(2, "two");
+Map names = turned(numbers);
+info(strFmt("%1 %2", names.lookup("one"), names.lookup("two")));
+numbers.insert(3, "two");
+info(turned(numbers) ? "turned" : "two keys have the same value");
+=> 1 2
+=> two keys have the same value
+
+## class/set
+### in-order-and-once
+Set words = new Set(Types::String);
+words.add("pear");
+words.add("apple");
+words.add("pear");
+SetEnumerator e = words.getEnumerator();
+while (e.moveNext())
+{
+    info(e.current());
+}
+info(int2Str(words.elements()));
+=> apple
+=> pear
+=> 2
+
+### take-out-what-another-set-has
+Set no = new Set(Types::Integer);
+Set yes = new Set(Types::Integer);
+no.add(2);
+no.add(3);
+yes.add(1);
+yes.add(2);
+yes.add(3);
+SetEnumerator e = no.getEnumerator();
+while (e.moveNext())
+{
+    if (yes.in(e.current()))
+    {
+        yes.remove(e.current());
+    }
+}
+info(strFmt("%1 %2", yes.elements(), yes.in(1)));
+=> 1 true
+
+## class/list
+### start-and-end
+List numbers = new List(Types::Integer);
+numbers.addEnd(1);
+numbers.addEnd(2);
+numbers.addStart(3);
+str all;
+ListEnumerator e = numbers.getEnumerator();
+while (e.moveNext())
+{
+    all += strFmt("%1 ", e.current());
+}
+info(all + strFmt("%1", numbers.typeId() == Types::Integer));
+=> 3 1 2 true
+
+## class/struct
+### fields-and-a-copy-through-a-container
+Struct person = new Struct("int age; str name");
+person.value("age", 25);
+person.value("name", "Jane");
+person.add("Shoesize", 45);
+info(strFmt("%1 %2", person.fields(), person.fieldType(person.index("Shoesize")) == Types::Integer));
+container packed = person.pack();
+Struct copy = Struct::create(packed);
+info(strFmt("%1 %2 %3", copy.value("age"), copy.value("name"), copy.value("Shoesize")));
+info(strFmt("%1", copy.definitionString() == person.definitionString()));
+=> 3 true
+=> 25 Jane 45
+=> true

@@ -1,0 +1,2582 @@
+# Programs with an answer that is known from mathematics, from a standard, or worked out by hand.
+# "### name | where the answer comes from", then the program, then "=> " with each message that it must give.
+# The numbers were also calculated by a separate script in Python. Nothing here was copied from what the playground printed.
+
+### primes-sieve | OEIS A000720: 168 primes below 1000
+boolean crossed[1000];
+int found;
+for (int i = 2; i <= 1000; i++)
+{
+    if (crossed[i]) continue;
+    found++;
+    for (int j = i * i; j <= 1000; j += i) crossed[j] = true;
+}
+info(int2Str(found));
+=> 168
+
+### prime-1000th | OEIS A000040: the 1000th prime is 7919
+class PrimeFinder
+{
+    List primes = new List(Types::Integer);
+    boolean isPrime(int n)
+    {
+        ListEnumerator e = primes.getEnumerator();
+        while (e.moveNext())
+        {
+            int p = e.current();
+            if (p * p > n) return true;
+            if (n mod p == 0) return false;
+        }
+        return true;
+    }
+    public int nth(int count)
+    {
+        int n = 1;
+        while (primes.elements() < count)
+        {
+            n++;
+            if (this.isPrime(n)) primes.addEnd(n);
+        }
+        return n;
+    }
+    public static void main(Args _args)
+    {
+        info(int2Str(new PrimeFinder().nth(1000)));
+    }
+}
+=> 7919
+
+### perfect-numbers | OEIS A000396: 6, 28, 496, 8128
+int divisorSum(int n)
+{
+    int sum = 1;
+    for (int d = 2; d * d <= n; d++)
+    {
+        if (n mod d == 0) sum += d + (d * d == n ? 0 : n div d);
+    }
+    return sum;
+}
+for (int n = 2; n < 9000; n++) if (divisorSum(n) == n) info(int2Str(n));
+=> 6
+=> 28
+=> 496
+=> 8128
+
+### amicable-pair | OEIS A259180: 220 and 284, 1184 and 1210
+Map sums = new Map(Types::Integer, Types::Integer);
+for (int n = 1; n <= 1300; n++)
+{
+    int sum;
+    for (int d = 1; d <= n div 2; d++) if (n mod d == 0) sum += d;
+    sums.insert(n, sum);
+    if (sum < n && sums.exists(sum) && sums.lookup(sum) == n) info(strFmt("%1 %2", sum, n));
+}
+=> 220 284
+=> 1184 1210
+
+### least-multiple | Project Euler 5: the least number that 1 to 20 divide is 232792560
+int64 gcd(int64 a, int64 b)
+{
+    return b == 0 ? a : gcd(b, a mod b);
+}
+int64 all = 1;
+for (int i = 1; i <= 20; i++) all = all div gcd(all, i) * i;
+info(int642Str(all));
+=> 232792560
+
+### collatz-longest | OEIS A006877 and A006878: below 10,000 the number 6171 takes the most steps, 261
+int best, bestSteps;
+for (int start = 1; start < 10000; start++)
+{
+    int64 n = start;
+    int steps;
+    while (n != 1)
+    {
+        n = n mod 2 == 0 ? n div 2 : 3 * n + 1;
+        steps++;
+    }
+    if (steps > bestSteps)
+    {
+        best = start;
+        bestSteps = steps;
+    }
+    steps = 0;
+}
+info(strFmt("%1 %2", best, bestSteps));
+=> 6171 261
+
+### fibonacci-90 | OEIS A000045: F(90) = 2880067194370816120
+int64 a = 0, b = 1;
+for (int i = 1; i <= 90; i++) [a, b] = [b, a + b];
+info(int642Str(a));
+=> 2880067194370816120
+
+### fibonacci-map | OEIS A000045: F(80) = 23416728348467685, with remembered values
+class Fibonacci
+{
+    static Map known = new Map(Types::Integer, Types::Int64);
+    public static int64 of(int n)
+    {
+        if (n < 2) return n;
+        if (!Fibonacci::known.exists(n)) Fibonacci::known.insert(n, Fibonacci::of(n - 1) + Fibonacci::of(n - 2));
+        return Fibonacci::known.lookup(n);
+    }
+    public static void main(Args _args)
+    {
+        info(int642Str(Fibonacci::of(80)));
+        info(int2Str(Fibonacci::known.elements()));
+    }
+}
+=> 23416728348467685
+=> 79
+
+### factorial-100-digits | OEIS A004152: the digits of 100! have the sum 648
+container digits = [1];
+for (int n = 2; n <= 100; n++)
+{
+    int carry;
+    container next;
+    for (int i = 1; i <= conLen(digits); i++)
+    {
+        carry += conPeek(digits, i) * n;
+        next += carry mod 10;
+        carry = carry div 10;
+    }
+    while (carry)
+    {
+        next += carry mod 10;
+        carry = carry div 10;
+    }
+    digits = next;
+    next = conNull();
+    carry = 0;
+}
+int sum;
+for (int i = 1; i <= conLen(digits); i++) sum += conPeek(digits, i);
+info(strFmt("%1 digits, sum %2", conLen(digits), sum));
+=> 158 digits, sum 648
+
+### power-2-1000 | OEIS A001370: the digits of 2^1000 have the sum 1366
+str n = "1";
+for (int i = 1; i <= 1000; i++)
+{
+    str twice;
+    int carry;
+    for (int at = strLen(n); at >= 1; at--)
+    {
+        int d = str2Int(subStr(n, at, 1)) * 2 + carry;
+        twice = int2Str(d mod 10) + twice;
+        carry = d div 10;
+    }
+    n = (carry ? "1" : "") + twice;
+    twice = "";
+    carry = 0;
+}
+int sum;
+for (int at = 1; at <= strLen(n); at++) sum += str2Int(subStr(n, at, 1));
+info(strFmt("%1 %2", strLen(n), sum));
+=> 302 1366
+
+### power-modulo | 2^100 mod 1000000007 = 976371285 and 3^1000 mod 1000003, by squaring
+int64 powMod(int64 base, int64 exponent, int64 modulus)
+{
+    int64 result = 1;
+    base = base mod modulus;
+    while (exponent > 0)
+    {
+        if (exponent & 1) result = result * base mod modulus;
+        base = base * base mod modulus;
+        exponent = exponent >> 1;
+    }
+    return result;
+}
+info(int642Str(powMod(2, 100, 1000000007)));
+info(int642Str(powMod(3, 1000, 1000003)));
+=> 976371285
+=> 73216
+
+### totient-sum | OEIS A002088: the sum of phi(1) to phi(100) is 3044
+int phi[100];
+for (int i = 1; i <= 100; i++) phi[i] = i;
+for (int i = 2; i <= 100; i++)
+{
+    if (phi[i] != i) continue;
+    for (int j = i; j <= 100; j += i) phi[j] = phi[j] div i * (i - 1);
+}
+int sum;
+for (int i = 1; i <= 100; i++) sum += phi[i];
+info(int2Str(sum));
+=> 3044
+
+### partitions-50 | OEIS A000041: p(50) = 204226
+int ways[51];
+ways[1] = 1;
+for (int part = 1; part <= 50; part++)
+{
+    for (int n = part; n <= 50; n++) ways[n + 1] = ways[n + 1] + ways[n - part + 1];
+}
+info(int2Str(ways[51]));
+=> 204226
+
+### catalan | OEIS A000108: the first numbers, and C(15) = 9694845
+Map m = new Map(Types::Integer, Types::Int64);
+int64 one = 1;
+m.insert(0, one);
+for (int n = 1; n <= 15; n++)
+{
+    int64 sum;
+    for (int i = 0; i < n; i++)
+    {
+        int64 left = m.lookup(i), right = m.lookup(n - 1 - i);
+        sum += left * right;
+    }
+    m.insert(n, sum);
+    sum = 0;
+}
+str line;
+for (int n = 0; n <= 8; n++) line += strFmt("%1 ", m.lookup(n));
+info(strRTrim(line));
+info(strFmt("%1", m.lookup(15)));
+=> 1 1 2 5 14 42 132 429 1430
+=> 9694845
+
+### bell | OEIS A000110: B(10) = 115975, by the triangle of Bell
+container row = [1];
+for (int n = 1; n < 10; n++)
+{
+    container next = [conPeek(row, conLen(row))];
+    for (int i = 1; i <= conLen(row); i++)
+    {
+        int above = conPeek(row, i), before = conPeek(next, i);
+        next += above + before;
+    }
+    row = next;
+}
+info(strFmt("%1", conPeek(row, conLen(row))));
+=> 115975
+
+### stirling-second | OEIS A008277: S(10, k)
+int s(int n, int k)
+{
+    if (k == 1 || n == k) return 1;
+    return k * s(n - 1, k) + s(n - 1, k - 1);
+}
+str line;
+for (int k = 1; k <= 10; k++) line += (k > 1 ? "," : "") + int2Str(s(10, k));
+info(line);
+=> 1,511,9330,34105,42525,22827,5880,750,45,1
+
+### derangements | OEIS A000166: 1334961 for 10
+int a = 1, b = 0;
+for (int n = 2; n <= 10; n++)
+{
+    int next = (n - 1) * (a + b);
+    a = b;
+    b = next;
+}
+info(int2Str(b));
+=> 1334961
+
+### multiples-3-5 | Project Euler 1: 233168
+int sum, n = 1;
+do
+{
+    if (!(n mod 3 && n mod 5)) sum += n;
+    n++;
+}
+while (n < 1000);
+info(int2Str(sum));
+=> 233168
+
+### even-fibonacci | Project Euler 2: 4613732
+int a = 1, b = 2, sum;
+while (b <= 4000000)
+{
+    sum += b mod 2 ? 0 : b;
+    b += a;
+    a = b - a;
+}
+info(int2Str(sum));
+=> 4613732
+
+### sum-square-difference | Project Euler 6: 25164150
+int squares, sum;
+for (int i = 1; i <= 100; i++)
+{
+    squares += i * i;
+    sum += i;
+}
+info(int2Str(sum * sum - squares));
+=> 25164150
+
+### triplet-1000 | Project Euler 9: 31875000
+void search()
+{
+    for (int a = 1; a < 333; a++)
+    {
+        for (int b = a + 1; b < 500; b++)
+        {
+            int c = 1000 - a - b;
+            if (a * a + b * b == c * c)
+            {
+                info(strFmt("%1 %2 %3 %4", a, b, c, a * b * c));
+                return;
+            }
+        }
+    }
+}
+search();
+=> 200 375 425 31875000
+
+### palindrome-product | Project Euler 4: 9009 = 91 x 99, and 906609 for three digits
+boolean isPalindrome(str t)
+{
+    int length = strLen(t);
+    for (int i = 1; i <= length div 2; i++) if (subStr(t, i, 1) != subStr(t, length - i + 1, 1)) return false;
+    return true;
+}
+int largest(int low, int high)
+{
+    int best;
+    for (int a = high; a >= low; a--)
+    {
+        for (int b = a; b >= low; b--)
+        {
+            if (a * b <= best) break;
+            if (isPalindrome(int2Str(a * b))) best = a * b;
+        }
+    }
+    return best;
+}
+info(int2Str(largest(10, 99)));
+info(int2Str(largest(100, 999)));
+=> 9009
+=> 906609
+
+### happy-numbers | OEIS A007770: 20 happy numbers up to 100
+int found;
+str first;
+for (int n = 1; n <= 100; n++)
+{
+    Set seen = new Set(Types::Integer);
+    int now = n;
+    while (now != 1 && !seen.in(now))
+    {
+        seen.add(now);
+        int next;
+        while (now)
+        {
+            next += (now mod 10) * (now mod 10);
+            now = now div 10;
+        }
+        now = next;
+        next = 0;
+    }
+    if (now == 1)
+    {
+        found++;
+        if (found <= 8) first += int2Str(n) + " ";
+    }
+}
+info(first + int2Str(found));
+=> 1 7 10 13 19 23 28 31 20
+
+### armstrong | OEIS A005188: 153, 370, 371, 407 with three digits
+for (int a = 1; a <= 9; a++)
+    for (int b = 0; b <= 9; b++)
+        for (int c = 0; c <= 9; c++)
+            if (a * a * a + b * b * b + c * c * c == a * 100 + b * 10 + c)
+                info(strFmt("%1%2%3", a, b, c));
+=> 153
+=> 370
+=> 371
+=> 407
+
+### kaprekar | Kaprekar's routine: 3524 needs 3 steps to 6174, and 2111 needs 5
+class Kaprekar
+{
+    static int sorted(int n, boolean isDown)
+    {
+        List digits = new List(Types::Integer);
+        int counts[10];
+        for (int i = 1; i <= 4; i++)
+        {
+            counts[n mod 10 + 1] = counts[n mod 10 + 1] + 1;
+            n = n div 10;
+        }
+        int result;
+        for (int d = 0; d <= 9; d++)
+        {
+            int digit = isDown ? 9 - d : d;
+            for (int i = 1; i <= counts[digit + 1]; i++) result = result * 10 + digit;
+        }
+        return result;
+    }
+    public static int steps(int n)
+    {
+        return n == 6174 ? 0 : 1 + Kaprekar::steps(Kaprekar::sorted(n, true) - Kaprekar::sorted(n, false));
+    }
+    public static void main(Args _args)
+    {
+        info(strFmt("%1 %2", Kaprekar::steps(3524), Kaprekar::steps(2111)));
+    }
+}
+=> 3 5
+
+### roman-numbers | 1994 is MCMXCIV, 2026 is MMXXVI, 3888 is MMMDCCCLXXXVIII, and back
+class Roman
+{
+    static container Values = [1000, "M", 900, "CM", 500, "D", 400, "CD", 100, "C", 90, "XC", 50, "L", 40, "XL", 10, "X", 9, "IX", 5, "V", 4, "IV", 1, "I"];
+    public static str write(int n)
+    {
+        str result;
+        for (int i = 1; i <= conLen(Roman::Values); i += 2)
+        {
+            int value = conPeek(Roman::Values, i);
+            while (n >= value)
+            {
+                result += conPeek(Roman::Values, i + 1);
+                n -= value;
+            }
+        }
+        return result;
+    }
+    public static int read(str t)
+    {
+        int result, last;
+        for (int i = strLen(t); i; i--)
+        {
+            int value;
+            switch (subStr(t, i, 1))
+            {
+                case "M": value = 1000; break;
+                case "D": value = 500; break;
+                case "C": value = 100; break;
+                case "L": value = 50; break;
+                case "X": value = 10; break;
+                case "V": value = 5; break;
+                default: value = 1;
+            }
+            result += value < last ? -value : value;
+            last = value;
+        }
+        return result;
+    }
+    public static void main(Args _args)
+    {
+        container numbers = [1994, 2026, 3888];
+        for (int i = 1; i <= conLen(numbers); i++)
+        {
+            str r = Roman::write(conPeek(numbers, i));
+            info(strFmt("%1 %2", r, Roman::read(r)));
+        }
+    }
+}
+=> MCMXCIV 1994
+=> MMXXVI 2026
+=> MMMDCCCLXXXVIII 3888
+
+### letters-of-numbers | Project Euler 17: one to one thousand have 21124 letters, 342 has 23, 115 has 20
+class Words
+{
+    container small = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+    container tens = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+    public str of(int n)
+    {
+        if (n == 1000) return "one thousand";
+        if (n >= 100) return strFmt("%1 hundred%2", conPeek(small, n div 100), n mod 100 ? " and " + this.of(n mod 100) : "");
+        if (n >= 20) return conPeek(tens, n div 10 - 1) + (n mod 10 ? "-" + this.of(n mod 10) : "");
+        return conPeek(small, n);
+    }
+    public int letters(int n)
+    {
+        return strLen(strAlpha(this.of(n)));
+    }
+    public static void main(Args _args)
+    {
+        Words w = new Words();
+        int sum;
+        for (int n = 1; n <= 1000; n++) sum += w.letters(n);
+        info(w.of(342));
+        info(strFmt("%1 %2 %3", w.letters(342), w.letters(115), sum));
+    }
+}
+=> three hundred and forty-two
+=> 23 20 21124
+
+### sundays-first | Project Euler 19: 171 Sundays on the first of a month from 1901 to 2000
+int found;
+for (date d = 1\1\1901; d <= 31\12\2000; d = nextMth(d)) if (dayOfWk(d) == 7) found++;
+info(int2Str(found));
+=> 171
+
+### friday-13 | The calendar: 2026 has a Friday the 13th in February, March and November
+for (int m = 1; m <= 12; m++)
+{
+    date d = mkDate(13, m, 2026);
+    if (dayName(dayOfWk(d)) == "Friday") info(mthName(mthOfYr(d)));
+}
+=> February
+=> March
+=> November
+
+### easter | The dates of Easter: 23 April 2000, 31 March 2024, 20 April 2025, 5 April 2026
+date easter(int y)
+{
+    int a = y mod 19, b = y div 100, c = y mod 100;
+    int d = b div 4, e = b mod 4, f = (b + 8) div 25, g = (b - f + 1) div 3;
+    int h = (19 * a + b - d - g + 15) mod 30, i = c div 4, k = c mod 4;
+    int l = (32 + 2 * e + 2 * i - h - k) mod 7;
+    int m = (a + 11 * h + 22 * l) div 451;
+    int n = h + l - 7 * m + 114;
+    return mkDate(n mod 31 + 1, n div 31, y);
+}
+container years = [2000, 2024, 2025, 2026];
+for (int i = 1; i <= conLen(years); i++)
+{
+    date d = easter(conPeek(years, i));
+    info(strFmt("%1 %2 %3 %4", dayOfMth(d), mthName(mthOfYr(d)), year(d), dayName(dayOfWk(d))));
+}
+=> 23 April 2000 Sunday
+=> 31 March 2024 Sunday
+=> 20 April 2025 Sunday
+=> 5 April 2026 Sunday
+
+### luhn | The Luhn check: 79927398713 is right, 79927398710 is not
+class Luhn
+{
+    public static boolean isRight(str number)
+    {
+        int sum;
+        boolean isDouble;
+        for (int i = strLen(number); i >= 1; i--)
+        {
+            int d = str2Int(subStr(number, i, 1)) * (isDouble ? 2 : 1);
+            sum += d > 9 ? d - 9 : d;
+            isDouble = !isDouble;
+        }
+        return sum mod 10 == 0;
+    }
+    public static void main(Args _args)
+    {
+        info(Luhn::isRight("79927398713") ? "right" : "wrong");
+        info(Luhn::isRight("79927398710") ? "right" : "wrong");
+    }
+}
+=> right
+=> wrong
+
+### ean-check | The check digit of EAN 400638133393 is 1, that of ISBN 978030640615 is 7
+int checkDigit(str digits)
+{
+    int sum;
+    for (int i = 1; i <= 12; i++) sum += str2Int(subStr(digits, i, 1)) * (i mod 2 ? 1 : 3);
+    return (10 - sum mod 10) mod 10;
+}
+info(strFmt("%1 %2", checkDigit("400638133393"), checkDigit("978030640615")));
+=> 1 7
+
+### iban-check | ISO 13616: GB82 WEST 1234 5698 7654 32 has the rest 1 modulo 97
+int rest(str iban)
+{
+    str t = strRem(iban, " ");
+    t = subStr(t, 5, strLen(t)) + subStr(t, 1, 4);
+    int n;
+    for (int i = 1; i <= strLen(t); i++)
+    {
+        int c = char2Num(t, i);
+        n = c >= 65 ? (n * 100 + c - 55) mod 97 : (n * 10 + c - 48) mod 97;
+    }
+    return n;
+}
+info(int2Str(rest("GB82 WEST 1234 5698 7654 32")));
+info(rest("GB82 WEST 1234 5698 7654 23") == 1 ? "right" : "wrong");
+=> 1
+=> wrong
+
+### crc32 | The check value of CRC-32 for "123456789" is CBF43926
+class Crc32
+{
+    int64 table[256];
+    public void new()
+    {
+        for (int n = 0; n < 256; n++)
+        {
+            int64 c = n;
+            for (int k = 1; k <= 8; k++) c = c & 1 ? 3988292384 ^ (c >> 1) : c >> 1;
+            table[n + 1] = c;
+        }
+    }
+    public int64 of(str t)
+    {
+        int64 c = 4294967295;
+        for (int i = 1; i <= strLen(t); i++)
+        {
+            int64 at = (c ^ char2Num(t, i)) & 255;
+            c = table[at + 1] ^ (c >> 8);
+        }
+        return c ^ 4294967295;
+    }
+    public static str hex(int64 n)
+    {
+        str result;
+        while (n > 0)
+        {
+            int64 d = n & 15;
+            result = subStr("0123456789ABCDEF", d + 1, 1) + result;
+            n = n >> 4;
+        }
+        return result;
+    }
+    public static void main(Args _args)
+    {
+        info(Crc32::hex(new Crc32().of("123456789")));
+    }
+}
+=> CBF43926
+
+### adler32 | The Adler-32 checksum of "Wikipedia" is 11E60398, which is 300286872
+int64 a = 1, b = 0;
+str t = "Wikipedia";
+for (int i = 1; i <= strLen(t); i++)
+{
+    a = (a + char2Num(t, i)) mod 65521;
+    b = (b + a) mod 65521;
+}
+info(int642Str((b << 16) | a));
+=> 300286872
+
+### fnv1a | FNV-1a with 32 bits: "a" gives E40C292C = 3826002220, "foobar" gives BF9CF968 = 3214735720
+int64 fnv(str t)
+{
+    int64 h = 2166136261;
+    for (int i = 1; i <= strLen(t); i++) h = ((h ^ char2Num(t, i)) * 16777619) & 4294967295;
+    return h;
+}
+info(int642Str(fnv("a")));
+info(int642Str(fnv("foobar")));
+=> 3826002220
+=> 3214735720
+
+### sha256 | FIPS 180: the hash of "abc" starts with ba7816bf 8f01cfea, that of "" with e3b0c442 98fc1c14
+class Sha256
+{
+    int64 k[64];
+    int64 h[8];
+    const int64 Mask = 4294967295;
+    static int64 right(int64 x, int n)
+    {
+        return ((x >> n) | (x << (32 - n))) & 4294967295;
+    }
+    /** The first 32 bits behind the point of a root, found with whole numbers. */
+    static int64 rootBits(int prime, int power)
+    {
+        real low = 0, high = 20;
+        for (int i = 1; i <= 80; i++)
+        {
+            real mid = (low + high) / 2;
+            if ((power == 2 ? mid * mid : mid * mid * mid) > prime) high = mid;
+            else low = mid;
+        }
+        real part = frac(low) * 4294967296.0;
+        return any2Int64(trunc(part));
+    }
+    public void new()
+    {
+        int found, n = 1;
+        while (found < 64)
+        {
+            n++;
+            boolean isPrime = true;
+            for (int d = 2; d * d <= n; d++) if (n mod d == 0) isPrime = false;
+            if (!isPrime) continue;
+            found++;
+            if (found <= 8) h[found] = Sha256::rootBits(n, 2);
+            k[found] = Sha256::rootBits(n, 3);
+        }
+    }
+    public str of(str t)
+    {
+        // Short texts only: one block of 64 bytes.
+        int bytes[64];
+        for (int i = 1; i <= strLen(t); i++) bytes[i] = char2Num(t, i);
+        bytes[strLen(t) + 1] = 128;
+        bytes[64] = strLen(t) * 8;
+        int64 w[64];
+        for (int i = 1; i <= 16; i++)
+        {
+            int64 word;
+            for (int j = 1; j <= 4; j++) word = (word << 8) | bytes[(i - 1) * 4 + j];
+            w[i] = word;
+            word = 0;
+        }
+        for (int i = 17; i <= 64; i++)
+        {
+            int64 s0 = Sha256::right(w[i - 15], 7) ^ Sha256::right(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            int64 s1 = Sha256::right(w[i - 2], 17) ^ Sha256::right(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & Mask;
+        }
+        int64 v[8];
+        for (int i = 1; i <= 8; i++) v[i] = h[i];
+        for (int i = 1; i <= 64; i++)
+        {
+            int64 s1 = Sha256::right(v[5], 6) ^ Sha256::right(v[5], 11) ^ Sha256::right(v[5], 25);
+            int64 ch = (v[5] & v[6]) ^ ((~v[5]) & Mask & v[7]);
+            int64 t1 = (v[8] + s1 + ch + k[i] + w[i]) & Mask;
+            int64 s0 = Sha256::right(v[1], 2) ^ Sha256::right(v[1], 13) ^ Sha256::right(v[1], 22);
+            int64 maj = (v[1] & v[2]) ^ (v[1] & v[3]) ^ (v[2] & v[3]);
+            int64 t2 = (s0 + maj) & Mask;
+            for (int j = 8; j >= 2; j--) v[j] = v[j - 1];
+            v[5] = (v[5] + t1) & Mask;
+            v[1] = (t1 + t2) & Mask;
+        }
+        str result;
+        for (int i = 1; i <= 8; i++)
+        {
+            int64 sum = (h[i] + v[i]) & Mask;
+            str hex;
+            for (int j = 1; j <= 8; j++)
+            {
+                int64 d = sum & 15;
+                hex = subStr("0123456789abcdef", d + 1, 1) + hex;
+                sum = sum >> 4;
+            }
+            result += hex;
+            hex = "";
+        }
+        return result;
+    }
+    public static void main(Args _args)
+    {
+        Sha256 s = new Sha256();
+        info(s.of("abc"));
+        info(s.of(""));
+    }
+}
+=> ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+=> e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+
+### base64 | RFC 4648, section 10: foobar is Zm9vYmFy, fooba is Zm9vYmE=, foob is Zm9vYg==
+class Base64
+{
+    static const str Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    public static str encode(str t)
+    {
+        str result;
+        for (int i = 1; i <= strLen(t); i += 3)
+        {
+            int left = strLen(t) - i + 1;
+            int bits = (char2Num(t, i) << 16) | (left > 1 ? char2Num(t, i + 1) << 8 : 0) | (left > 2 ? char2Num(t, i + 2) : 0);
+            for (int part = 3; part >= 0; part--)
+            {
+                result += 3 - part > left ? "=" : subStr(Base64::Letters, ((bits >> (part * 6)) & 63) + 1, 1);
+            }
+        }
+        return result;
+    }
+    public static void main(Args _args)
+    {
+        for (int n = 1; n <= 6; n++) info(Base64::encode(subStr("foobar", 1, n)));
+    }
+}
+=> Zg==
+=> Zm8=
+=> Zm9v
+=> Zm9vYg==
+=> Zm9vYmE=
+=> Zm9vYmFy
+
+### levenshtein | The distance of kitten and sitting is 3, of flaw and lawn 2, of intention and execution 5
+class Distance
+{
+    public static int of(str a, str b)
+    {
+        container last;
+        for (int j = 0; j <= strLen(b); j++) last += j;
+        for (int i = 1; i <= strLen(a); i++)
+        {
+            container now = [i];
+            for (int j = 1; j <= strLen(b); j++)
+            {
+                int cost = subStr(a, i, 1) == subStr(b, j, 1) ? 0 : 1;
+                int up = conPeek(last, j + 1), left = conPeek(now, j), both = conPeek(last, j);
+                int least = min(min(up + 1, left + 1), both + cost);
+                now += least;
+            }
+            last = now;
+        }
+        return conPeek(last, conLen(last));
+    }
+    public static void main(Args _args)
+    {
+        info(strFmt("%1 %2 %3", Distance::of("kitten", "sitting"), Distance::of("flaw", "lawn"), Distance::of("intention", "execution")));
+    }
+}
+=> 3 2 5
+
+### common-subsequence | The longest common subsequence of AGGTAB and GXTXAYB is GTAB
+str lcs(str a, str b)
+{
+    if (!a || !b) return "";
+    if (subStr(a, 1, 1) == subStr(b, 1, 1)) return subStr(a, 1, 1) + lcs(strDel(a, 1, 1), strDel(b, 1, 1));
+    str left = lcs(strDel(a, 1, 1), b), right = lcs(a, strDel(b, 1, 1));
+    return strLen(left) >= strLen(right) ? left : right;
+}
+info(lcs("AGGTAB", "GXTXAYB"));
+=> GTAB
+
+### knapsack | Worked out by hand: weights 10, 20, 30 with values 60, 100, 120 and room for 50 give 220
+container weights = [10, 20, 30], values = [60, 100, 120];
+int best[51];
+for (int i = 1; i <= conLen(weights); i++)
+{
+    int w = conPeek(weights, i), v = conPeek(values, i);
+    for (int room = 50; room >= w; room--) best[room + 1] = max(best[room + 1], best[room - w + 1] + v);
+}
+info(int2Str(best[51]));
+=> 220
+
+### coins | Project Euler 31: 73682 ways to pay 200 with 1, 2, 5, 10, 20, 50, 100, 200
+container coins = [1, 2, 5, 10, 20, 50, 100, 200];
+int ways[201];
+ways[1] = 1;
+for (int i = 1; i <= conLen(coins); i++)
+{
+    int coin = conPeek(coins, i);
+    for (int n = coin; n <= 200; n++) ways[n + 1] += ways[n - coin + 1];
+}
+info(int2Str(ways[201]));
+=> 73682
+
+### queens | OEIS A000170: 4 queens in 2 ways, 5 in 10, 6 in 4, 7 in 40
+class Queens
+{
+    int size, found;
+    Set columns = new Set(Types::Integer), up = new Set(Types::Integer), down = new Set(Types::Integer);
+    public void new(int _size)
+    {
+        size = _size;
+    }
+    public int place(int row = 1)
+    {
+        if (row > size)
+        {
+            found++;
+            return found;
+        }
+        for (int c = 1; c <= size; c++)
+        {
+            if (columns.in(c) || up.in(row + c) || down.in(row - c)) continue;
+            columns.add(c);
+            up.add(row + c);
+            down.add(row - c);
+            this.place(row + 1);
+            columns.remove(c);
+            up.remove(row + c);
+            down.remove(row - c);
+        }
+        return found;
+    }
+    public static void main(Args _args)
+    {
+        for (int n = 4; n <= 7; n++) info(strFmt("%1: %2", n, new Queens(n).place()));
+    }
+}
+=> 4: 2
+=> 5: 10
+=> 6: 4
+=> 7: 40
+
+### knight-distance | On a board of 8 x 8 a knight needs 6 moves from one corner to the opposite one
+class Knight
+{
+    public static int moves(int fromX, int fromY, int toX, int toY)
+    {
+        int distance[64];
+        List now = new List(Types::Container);
+        now.addEnd([fromX, fromY]);
+        distance[(fromX - 1) * 8 + fromY] = 1;
+        container steps = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]];
+        while (now.elements())
+        {
+            List next = new List(Types::Container);
+            ListEnumerator e = now.getEnumerator();
+            while (e.moveNext())
+            {
+                int x, y;
+                [x, y] = e.current();
+                if (x == toX && y == toY) return distance[(x - 1) * 8 + y] - 1;
+                for (int i = 1; i <= 8; i++)
+                {
+                    int dx, dy;
+                    [dx, dy] = conPeek(steps, i);
+                    int nx = x + dx, ny = y + dy;
+                    if (nx < 1 || nx > 8 || ny < 1 || ny > 8 || distance[(nx - 1) * 8 + ny]) continue;
+                    distance[(nx - 1) * 8 + ny] = distance[(x - 1) * 8 + y] + 1;
+                    next.addEnd([nx, ny]);
+                }
+            }
+            now = next;
+        }
+        return -1;
+    }
+    public static void main(Args _args)
+    {
+        info(strFmt("%1 %2", Knight::moves(1, 1, 8, 8), Knight::moves(1, 1, 2, 2)));
+    }
+}
+=> 6 4
+
+### hanoi | 2^n - 1 moves: 1023 for 10 discs, and all moves for 2 discs
+class Hanoi
+{
+    int moves;
+    boolean isShown;
+    void move(int discs, str from, str to, str by)
+    {
+        if (!discs) return;
+        this.move(discs - 1, from, by, to);
+        moves++;
+        if (isShown) info(from + to);
+        this.move(discs - 1, by, to, from);
+    }
+    public static int solve(int discs, boolean isShown = false)
+    {
+        Hanoi h = new Hanoi();
+        h.show(isShown);
+        h.move(discs, "A", "C", "B");
+        return h.count();
+    }
+    public void show(boolean _isShown)
+    {
+        isShown = _isShown;
+    }
+    public int count()
+    {
+        return moves;
+    }
+    public static void main(Args _args)
+    {
+        Hanoi::solve(2, true);
+        info(int2Str(Hanoi::solve(10)));
+    }
+}
+=> AB
+=> AC
+=> BC
+=> 1023
+
+### permutation-millionth | Project Euler 24: the millionth permutation of 0123456789 is 2783915460
+str digits = "0123456789", result;
+int left = 999999, factorial = 3628800;
+for (int n = 10; n >= 1; n--)
+{
+    factorial = factorial div n;
+    int at = left div factorial;
+    left = left mod factorial;
+    result += subStr(digits, at + 1, 1);
+    digits = strDel(digits, at + 1, 1);
+}
+info(result);
+=> 2783915460
+
+### lattice-paths | Project Euler 15: C(40, 20) = 137846528820
+int64 grid[441];
+for (int x = 1; x <= 21; x++)
+{
+    for (int y = 1; y <= 21; y++) grid[(x - 1) * 21 + y] = x == 1 || y == 1 ? 1 : grid[(x - 2) * 21 + y] + grid[(x - 1) * 21 + y - 1];
+}
+info(int642Str(grid[441]));
+=> 137846528820
+
+### pascal | The rows 0 to 5 of Pascal's triangle, and C(10, 5) = 252
+int64 row[11];
+row[1] = 1;
+for (int n = 0; n <= 10; n++)
+{
+    if (n) for (int k = n + 1; k > 1; k--) row[k] = row[k] + row[k - 1];
+    str line;
+    for (int k = 1; k <= n + 1; k++) line += int642Str(row[k]) + " ";
+    if (n <= 5) info(strRTrim(line));
+    line = "";
+}
+info(int642Str(row[6]));
+=> 1
+=> 1 1
+=> 1 2 1
+=> 1 3 3 1
+=> 1 4 6 4 1
+=> 1 5 10 10 5 1
+=> 252
+
+### life-blinker | Conway's Game of Life: a blinker turns, and is the same after two steps
+class Life
+{
+    Set cells = new Set(Types::String);
+    public void add(int x, int y)
+    {
+        cells.add(strFmt("%1,%2", x, y));
+    }
+    int near(int x, int y)
+    {
+        int n;
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -1; dy <= 1; dy++)
+                if ((dx || dy) && cells.in(strFmt("%1,%2", x + dx, y + dy))) n++;
+        return n;
+    }
+    public Life step()
+    {
+        Life next = new Life();
+        for (int y = 1; y <= 5; y++)
+            for (int x = 1; x <= 5; x++)
+                if (this.near(x, y) == 3 || (this.near(x, y) == 2 && cells.in(strFmt("%1,%2", x, y)))) next.add(x, y);
+        return next;
+    }
+    public str text()
+    {
+        str result;
+        for (int y = 1; y <= 5; y++)
+        {
+            for (int x = 1; x <= 5; x++) result += cells.in(strFmt("%1,%2", x, y)) ? "#" : ".";
+            result += y < 5 ? "/" : "";
+        }
+        return result;
+    }
+    public static void main(Args _args)
+    {
+        Life life = new Life();
+        for (int x = 2; x <= 4; x++) life.add(x, 3);
+        for (int i = 0; i <= 2; i++)
+        {
+            info(life.text());
+            life = life.step();
+        }
+    }
+}
+=> ...../...../.###./...../.....
+=> ...../..#../..#../..#../.....
+=> ...../...../.###./...../.....
+
+### sudoku | A sudoku has one solution. This one is the example of Wikipedia, "Sudoku"
+class Sudoku
+{
+    int cells[81];
+    public void new(str t)
+    {
+        for (int i = 1; i <= 81; i++) cells[i] = str2Int(subStr(t, i, 1));
+    }
+    boolean fits(int at, int n)
+    {
+        int row = (at - 1) div 9, column = (at - 1) mod 9;
+        for (int i = 0; i < 9; i++)
+        {
+            if (cells[row * 9 + i + 1] == n || cells[i * 9 + column + 1] == n) return false;
+            if (cells[(row div 3 * 3 + i div 3) * 9 + column div 3 * 3 + i mod 3 + 1] == n) return false;
+        }
+        return true;
+    }
+    public boolean solve(int at = 1)
+    {
+        while (at <= 81 && cells[at]) at++;
+        if (at > 81) return true;
+        for (int n = 1; n <= 9; n++)
+        {
+            if (!this.fits(at, n)) continue;
+            cells[at] = n;
+            if (this.solve(at + 1)) return true;
+        }
+        cells[at] = 0;
+        return false;
+    }
+    public str row(int r)
+    {
+        str line;
+        for (int i = 1; i <= 9; i++) line += int2Str(cells[(r - 1) * 9 + i]);
+        return line;
+    }
+    public static void main(Args _args)
+    {
+        Sudoku s = new Sudoku("530070000600195000098000060800060003400803001700020006060000280000419005000080079");
+        s.solve();
+        info(s.row(1));
+        info(s.row(5));
+        info(s.row(9));
+    }
+}
+=> 534678912
+=> 426853791
+=> 345286179
+
+### dijkstra | The graph in the article "Dijkstra's algorithm" of Wikipedia: from 1 to 5 it is 20, by 3 and 6
+class Graph
+{
+    Map edges = new Map(Types::Integer, Types::Class);
+    Map distance = new Map(Types::Integer, Types::Integer);
+    Map before = new Map(Types::Integer, Types::Integer);
+    public void add(int a, int b, int length)
+    {
+        this.one(a, b, length);
+        this.one(b, a, length);
+    }
+    void one(int a, int b, int length)
+    {
+        if (!edges.exists(a)) edges.insert(a, new Map(Types::Integer, Types::Integer));
+        Map to = edges.lookup(a);
+        to.insert(b, length);
+    }
+    public void walk(int start)
+    {
+        Set done = new Set(Types::Integer);
+        distance.insert(start, 0);
+        while (true)
+        {
+            int at = 0, best = intMax();
+            MapEnumerator e = distance.getEnumerator();
+            while (e.moveNext())
+            {
+                if (!done.in(e.currentKey()) && e.currentValue() < best)
+                {
+                    at = e.currentKey();
+                    best = e.currentValue();
+                }
+            }
+            if (!at) break;
+            done.add(at);
+            Map to = edges.lookup(at);
+            MapEnumerator next = to.getEnumerator();
+            while (next.moveNext())
+            {
+                int length = next.currentValue();
+                length += best;
+                if (distance.exists(next.currentKey()) && distance.lookup(next.currentKey()) <= length) continue;
+                distance.insert(next.currentKey(), length);
+                before.insert(next.currentKey(), at);
+            }
+        }
+    }
+    public str path(int to)
+    {
+        str result = int2Str(to);
+        while (before.exists(to))
+        {
+            to = before.lookup(to);
+            result = strFmt("%1-%2", to, result);
+        }
+        return result;
+    }
+    public int far(int to)
+    {
+        return distance.lookup(to);
+    }
+    public static void main(Args _args)
+    {
+        Graph g = new Graph();
+        container all = [[1, 2, 7], [1, 3, 9], [1, 6, 14], [2, 3, 10], [2, 4, 15], [3, 4, 11], [3, 6, 2], [4, 5, 6], [5, 6, 9]];
+        for (int i = 1; i <= conLen(all); i++)
+        {
+            int a, b, length;
+            [a, b, length] = conPeek(all, i);
+            g.add(a, b, length);
+        }
+        g.walk(1);
+        info(strFmt("%1 %2", g.far(5), g.path(5)));
+        info(strFmt("%1 %2", g.far(4), g.path(4)));
+    }
+}
+=> 20 1-3-6-5
+=> 20 1-3-4
+
+### floyd-warshall | The matrix in the article "Floyd-Warshall algorithm" of Wikipedia
+class Distances
+{
+    int far[16];
+    int size = 4;
+    public int parmFar(int from, int to, int _far = far[(from - 1) * size + to])
+    {
+        far[(from - 1) * size + to] = _far;
+        return _far;
+    }
+    public static void main(Args _args)
+    {
+        Distances d = new Distances();
+        for (int i = 1; i <= 4; i++) for (int j = 1; j <= 4; j++) d.parmFar(i, j, i == j ? 0 : 1000);
+        d.parmFar(1, 3, -2);
+        d.parmFar(2, 1, 4);
+        d.parmFar(2, 3, 3);
+        d.parmFar(3, 4, 2);
+        d.parmFar(4, 2, -1);
+        for (int k = 1; k <= 4; k++)
+            for (int i = 1; i <= 4; i++)
+                for (int j = 1; j <= 4; j++)
+                    d.parmFar(i, j, min(d.parmFar(i, j), d.parmFar(i, k) + d.parmFar(k, j)));
+        for (int i = 1; i <= 4; i++) info(strFmt("%1 %2 %3 %4", d.parmFar(i, 1), d.parmFar(i, 2), d.parmFar(i, 3), d.parmFar(i, 4)));
+    }
+}
+=> 0 -1 -2 0
+=> 4 0 2 4
+=> 5 1 0 2
+=> 3 -1 1 0
+
+### topological-order | Worked out by hand: with the least free number first, the order is 4 5 0 2 3 1 for the edges 5>2 5>0 4>0 4>1 2>3 3>1
+container edges = [[5, 2], [5, 0], [4, 0], [4, 1], [2, 3], [3, 1]];
+int open[6];
+Set free = new Set(Types::Integer);
+for (int i = 1; i <= conLen(edges); i++)
+{
+    int to = conPeek(conPeek(edges, i), 2);
+    open[to + 1]++;
+}
+for (int n = 0; n <= 5; n++) if (!open[n + 1]) free.add(n);
+str line;
+while (free.elements())
+{
+    SetEnumerator e = free.getEnumerator();
+    e.moveNext();
+    int n = e.current();
+    free.remove(n);
+    line += int2Str(n) + " ";
+    for (int i = 1; i <= conLen(edges); i++)
+    {
+        int from, to;
+        [from, to] = conPeek(edges, i);
+        if (from != n) continue;
+        open[to + 1]--;
+        if (!open[to + 1]) free.add(to);
+    }
+}
+info(strRTrim(line));
+=> 4 5 0 2 3 1
+
+### kruskal | Worked out by hand: the least spanning tree of A-B 4, A-C 1, B-C 2, B-D 5, C-D 8, D-E 3 has the length 11
+class Forest
+{
+    Map parent = new Map(Types::String, Types::String);
+    public str root(str n)
+    {
+        while (parent.exists(n)) n = parent.lookup(n);
+        return n;
+    }
+    public boolean join(str a, str b)
+    {
+        str x = this.root(a), y = this.root(b);
+        if (x == y) return false;
+        parent.insert(x, y);
+        return true;
+    }
+    public static void main(Args _args)
+    {
+        Map edges = new Map(Types::Integer, Types::String);
+        edges.insert(4, "AB");
+        edges.insert(1, "AC");
+        edges.insert(2, "BC");
+        edges.insert(5, "BD");
+        edges.insert(8, "CD");
+        edges.insert(3, "DE");
+        Forest f = new Forest();
+        int length;
+        str used;
+        MapEnumerator e = edges.getEnumerator();
+        while (e.moveNext())
+        {
+            str edge = e.currentValue();
+            if (!f.join(subStr(edge, 1, 1), subStr(edge, 2, 1))) continue;
+            length += e.currentKey();
+            used += edge + " ";
+        }
+        info(strFmt("%1%2", used, length));
+    }
+}
+=> AC BC DE BD 11
+
+### josephus | The problem of Josephus: of 41 people, with every third one gone, number 31 is the last
+List circle = new List(Types::Integer);
+for (int i = 1; i <= 41; i++) circle.addEnd(i);
+int step;
+while (circle.elements() > 1)
+{
+    List next = new List(Types::Integer);
+    ListEnumerator e = circle.getEnumerator();
+    while (e.moveNext())
+    {
+        step++;
+        if (step mod 3) next.addEnd(e.current());
+    }
+    circle = next;
+}
+ListEnumerator last = circle.getEnumerator();
+last.moveNext();
+info(strFmt("%1", last.current()));
+=> 31
+
+### ackermann | A(2, 3) = 9 and A(3, 3) = 61
+int ackermann(int m, int n)
+{
+    if (m == 0) return n + 1;
+    if (n == 0) return ackermann(m - 1, 1);
+    return ackermann(m - 1, ackermann(m, n - 1));
+}
+info(strFmt("%1 %2", ackermann(2, 3), ackermann(3, 3)));
+=> 9 61
+
+### mccarthy-91 | McCarthy's function gives 91 up to 101, and n - 10 above
+int m(int n)
+{
+    return n > 100 ? n - 10 : m(m(n + 11));
+}
+info(strFmt("%1 %2 %3 %4", m(1), m(87), m(101), m(150)));
+=> 91 91 91 140
+
+### takeuchi | Tak(12, 8, 4) = 5, and it needs 1,733 calls more than none
+class Tak
+{
+    static int calls;
+    public static int of(int x, int y, int z)
+    {
+        Tak::calls++;
+        return y < x ? Tak::of(Tak::of(x - 1, y, z), Tak::of(y - 1, z, x), Tak::of(z - 1, x, y)) : z;
+    }
+    public static void main(Args _args)
+    {
+        info(int2Str(Tak::of(12, 8, 4)));
+        info(int2Str(Tak::calls));
+    }
+}
+=> 5
+=> 1733
+
+### look-and-say | OEIS A005150: 1, 11, 21, 1211, 111221, 312211, 13112221
+str next(str t)
+{
+    str result;
+    int count;
+    for (int i = 1; i <= strLen(t); i++)
+    {
+        count++;
+        if (subStr(t, i, 1) != subStr(t, i + 1, 1))
+        {
+            result += int2Str(count) + subStr(t, i, 1);
+            count = 0;
+        }
+    }
+    return result;
+}
+str t = "1", line = "1";
+for (int i = 1; i <= 6; i++)
+{
+    t = next(t);
+    line += " " + t;
+}
+info(line);
+=> 1 11 21 1211 111221 312211 13112221
+
+### spiral-diagonals | Project Euler 28: 101 for 5 x 5 and 669171001 for 1001 x 1001
+int diagonals(int size)
+{
+    int sum = 1, n = 1;
+    for (int step = 2; step < size; step += 2)
+        for (int corner = 1; corner <= 4; corner++)
+        {
+            n += step;
+            sum += n;
+        }
+    return sum;
+}
+info(strFmt("%1 %2", diagonals(5), diagonals(1001)));
+=> 101 669171001
+
+### park-miller | "Random number generators: good ones are hard to find": from 1, the 10,000th number is 1043618065
+int64 seed = 1;
+for (int i = 1; i <= 10000; i++) seed = seed * 16807 mod 2147483647;
+info(int642Str(seed));
+=> 1043618065
+
+### gray-code | The reflected binary code of 0 to 7
+str bits(int n, int count)
+{
+    return count ? bits(n >> 1, count - 1) + int2Str(n & 1) : "";
+}
+str line;
+for (int n = 0; n < 8; n++) line += bits(n ^ (n >> 1), 3) + " ";
+info(strRTrim(line));
+=> 000 001 011 010 110 111 101 100
+
+### bit-counts | OEIS A000120: the ones of 0 to 15 are 0 1 1 2 1 2 2 3 1 2 2 3 2 3 3 4, and 255 has 8
+int ones(int n)
+{
+    int count;
+    while (n)
+    {
+        n = n & (n - 1);
+        count++;
+    }
+    return count;
+}
+str line;
+for (int n = 0; n < 16; n++) line += int2Str(ones(n));
+info(line);
+info(strFmt("%1 %2 %3", ones(255), ones(2147483647), ones(-1)));
+=> 0112122312232334
+=> 8 31 32
+
+### sort-bubble | Sorting: 5 2 9 1 5 6 -3 0 in order is -3 0 1 2 5 5 6 9
+container numbers = [5, 2, 9, 1, 5, 6, -3, 0];
+int a[8];
+for (int i = 1; i <= 8; i++) a[i] = conPeek(numbers, i);
+boolean isChanged;
+int swaps;
+do
+{
+    isChanged = false;
+    for (int i = 1; i < 8; i++)
+    {
+        if (a[i] <= a[i + 1]) continue;
+        int keep = a[i];
+        a[i] = a[i + 1];
+        a[i + 1] = keep;
+        isChanged = true;
+        swaps++;
+    }
+}
+while (isChanged);
+str line;
+for (int i = 1; i <= 8; i++) line += int2Str(a[i]) + " ";
+info(line + "with " + int2Str(swaps));
+=> -3 0 1 2 5 5 6 9 with 18
+
+### sort-insertion | Sorting: the same numbers, each one put into a container at its place
+container numbers = [5, 2, 9, 1, 5, 6, -3, 0], sorted;
+for (int i = 1; i <= conLen(numbers); i++)
+{
+    int n = conPeek(numbers, i), at = 1;
+    while (at <= conLen(sorted) && conPeek(sorted, at) <= n) at++;
+    sorted = conIns(sorted, at, n);
+}
+info(con2Str(sorted, " "));
+=> -3 0 1 2 5 5 6 9
+
+### sort-quick | Sorting: the same numbers, by a pivot and two smaller lists
+class QuickSort
+{
+    public static container sort(container c)
+    {
+        if (conLen(c) < 2) return c;
+        container low, high;
+        int pivot = conPeek(c, 1);
+        for (int i = 2; i <= conLen(c); i++)
+        {
+            int n = conPeek(c, i);
+            if (n < pivot) low += n;
+            else high += n;
+        }
+        return QuickSort::sort(low) + [pivot] + QuickSort::sort(high);
+    }
+    public static void main(Args _args)
+    {
+        info(con2Str(QuickSort::sort([5, 2, 9, 1, 5, 6, -3, 0]), " "));
+        info(int2Str(conLen(QuickSort::sort(conNull()))));
+    }
+}
+=> -3 0 1 2 5 5 6 9
+=> 0
+
+### sort-merge | Sorting: the same numbers, by halves that are merged. The order of equal ones stays
+class MergeSort
+{
+    static container merge(container a, container b)
+    {
+        container result;
+        int i = 1, j = 1;
+        while (i <= conLen(a) || j <= conLen(b))
+        {
+            boolean isLeft = j > conLen(b);
+            if (!isLeft && i <= conLen(a)) isLeft = conPeek(conPeek(a, i), 1) <= conPeek(conPeek(b, j), 1);
+            if (isLeft)
+            {
+                result += [conPeek(a, i)];
+                i++;
+            }
+            else
+            {
+                result += [conPeek(b, j)];
+                j++;
+            }
+        }
+        return result;
+    }
+    public static container sort(container c)
+    {
+        int half = conLen(c) div 2;
+        if (!half) return c;
+        container left, right;
+        for (int i = 1; i <= conLen(c); i++)
+        {
+            if (i <= half) left += [conPeek(c, i)];
+            else right += [conPeek(c, i)];
+        }
+        return MergeSort::merge(MergeSort::sort(left), MergeSort::sort(right));
+    }
+    public static void main(Args _args)
+    {
+        container c = MergeSort::sort([[5, "a"], [2, "b"], [9, "c"], [1, "d"], [5, "e"], [2, "f"]]);
+        str line;
+        for (int i = 1; i <= conLen(c); i++) line += strFmt("%1%2 ", conPeek(conPeek(c, i), 1), conPeek(conPeek(c, i), 2));
+        info(strRTrim(line));
+    }
+}
+=> 1d 2b 2f 5a 5e 9c
+
+### sort-heap | Sorting: a heap gives its least number first
+class Heap
+{
+    Array items = new Array(Types::Integer);
+    int count;
+    void swap(int a, int b)
+    {
+        int keep = items.value(a);
+        items.value(a, items.value(b));
+        items.value(b, keep);
+    }
+    public void push(int n)
+    {
+        count++;
+        items.value(count, n);
+        for (int at = count; at > 1 && items.value(at) < items.value(at div 2); at = at div 2) this.swap(at, at div 2);
+    }
+    public int pop()
+    {
+        int least = items.value(1);
+        items.value(1, items.value(count));
+        count--;
+        int at = 1;
+        while (at * 2 <= count)
+        {
+            int kid = at * 2;
+            if (kid < count && items.value(kid + 1) < items.value(kid)) kid++;
+            if (items.value(at) <= items.value(kid)) break;
+            this.swap(at, kid);
+            at = kid;
+        }
+        return least;
+    }
+    public boolean isEmpty()
+    {
+        return count == 0;
+    }
+    public static void main(Args _args)
+    {
+        Heap h = new Heap();
+        container c = [5, 2, 9, 1, 5, 6, -3, 0];
+        for (int i = 1; i <= conLen(c); i++) h.push(conPeek(c, i));
+        str line;
+        while (!h.isEmpty()) line += int2Str(h.pop()) + " ";
+        info(strRTrim(line));
+    }
+}
+=> -3 0 1 2 5 5 6 9
+
+### sort-shell | Sorting: the same numbers, first those far away from each other
+container numbers = [5, 2, 9, 1, 5, 6, -3, 0];
+int a[8];
+for (int i = 1; i <= 8; i++) a[i] = conPeek(numbers, i);
+for (int gap = 4; gap; gap = gap div 2)
+{
+    for (int i = gap + 1; i <= 8; i++)
+    {
+        int n = a[i], j = i;
+        while (j > gap && a[j - gap] > n)
+        {
+            a[j] = a[j - gap];
+            j -= gap;
+        }
+        a[j] = n;
+    }
+}
+str line;
+for (int i = 1; i <= 8; i++) line += strFmt("%1%2", a[i], i < 8 ? " " : "");
+info(line);
+=> -3 0 1 2 5 5 6 9
+
+### sort-counting | Sorting: the letters of "mississippi" are iiii m pp ssss
+Map counts = new Map(Types::String, Types::Integer);
+str t = "mississippi", line;
+for (int i = 1; i <= strLen(t); i++)
+{
+    str c = subStr(t, i, 1);
+    int n = counts.exists(c) ? any2Int(counts.lookup(c)) : 0;
+    counts.insert(c, n + 1);
+}
+MapEnumerator e = counts.getEnumerator();
+while (e.moveNext()) line += strRep(e.currentKey(), e.currentValue());
+info(line);
+=> iiiimppssss
+
+### sort-radix | Sorting: 170 45 75 90 802 24 2 66 by one digit after the other
+container numbers = [170, 45, 75, 90, 802, 24, 2, 66];
+for (int place = 1; place <= 100; place *= 10)
+{
+    container next;
+    for (int digit = 0; digit <= 9; digit++)
+        for (int i = 1; i <= conLen(numbers); i++)
+        {
+            int n = conPeek(numbers, i);
+            if (n div place mod 10 == digit) next += n;
+        }
+    numbers = next;
+    next = conNull();
+}
+info(con2Str(numbers, " "));
+=> 2 24 45 66 75 90 170 802
+
+### binary-search | Worked out by hand: 23 is the sixth of ten numbers and found with three looks
+class Search
+{
+    static int looks;
+    public static int find(container c, int n)
+    {
+        int low = 1, high = conLen(c);
+        Search::looks = 0;
+        while (low <= high)
+        {
+            int mid = (low + high) div 2, value = conPeek(c, mid);
+            Search::looks++;
+            if (value == n) return mid;
+            if (value < n) low = mid + 1;
+            else high = mid - 1;
+        }
+        return 0;
+    }
+    public static void main(Args _args)
+    {
+        container c = [2, 5, 8, 12, 16, 23, 38, 56, 72, 91];
+        int at = Search::find(c, 23);
+        info(strFmt("%1 %2", at, Search::looks));
+        info(int2Str(Search::find(c, 24)));
+    }
+}
+=> 6 3
+=> 0
+
+### search-tree | Worked out by hand: a tree of 8 3 10 1 6 14 4 7 13 in three orders, and its height 4
+class TreeNode_
+{
+    int value;
+    TreeNode_ left, right;
+    public void new(int _value)
+    {
+        value = _value;
+    }
+    public void add(int n)
+    {
+        if (n < value)
+        {
+            if (left) left.add(n);
+            else left = new TreeNode_(n);
+        }
+        else
+        {
+            if (right) right.add(n);
+            else right = new TreeNode_(n);
+        }
+    }
+    public str walk(int kind)
+    {
+        str l = left ? left.walk(kind) : "", r = right ? right.walk(kind) : "", me = int2Str(value) + " ";
+        switch (kind)
+        {
+            case 1: return me + l + r;
+            case 2: return l + me + r;
+        }
+        return l + r + me;
+    }
+    public int height()
+    {
+        return 1 + max(left ? left.height() : 0, right ? right.height() : 0);
+    }
+    public static void main(Args _args)
+    {
+        TreeNode_ root = new TreeNode_(8);
+        container c = [3, 10, 1, 6, 14, 4, 7, 13];
+        for (int i = 1; i <= conLen(c); i++) root.add(conPeek(c, i));
+        for (int kind = 1; kind <= 3; kind++) info(strRTrim(root.walk(kind)));
+        info(int2Str(root.height()));
+    }
+}
+=> 8 3 1 6 4 7 10 14 13
+=> 1 3 4 6 7 8 10 13 14
+=> 1 4 7 6 3 13 14 10 8
+=> 4
+
+### linked-list | Worked out by hand: a list of 1 to 5, turned around
+class Link
+{
+    int value;
+    Link next;
+    public void new(int _value, Link _next)
+    {
+        value = _value;
+        next = _next;
+    }
+    public Link parmNext(Link _next = next)
+    {
+        next = _next;
+        return next;
+    }
+    public str text()
+    {
+        return int2Str(value) + (next ? ">" + next.text() : "");
+    }
+    public static Link turn(Link at)
+    {
+        Link before = null;
+        while (at)
+        {
+            Link after = at.parmNext();
+            at.parmNext(before);
+            before = at;
+            at = after;
+        }
+        return before;
+    }
+    public static void main(Args _args)
+    {
+        Link first = null;
+        for (int i = 5; i >= 1; i--) first = new Link(i, first);
+        info(first.text());
+        info(Link::turn(first).text());
+    }
+}
+=> 1>2>3>4>5
+=> 5>4>3>2>1
+
+### reverse-polish | "5 1 2 + 4 * + 3 -" is 14, and "3 4 2 * 1 5 - / +" is 1
+class Polish
+{
+    public static real calculate(str t)
+    {
+        container parts = str2Con(t, " "), stack;
+        for (int i = 1; i <= conLen(parts); i++)
+        {
+            str part = strFmt("%1", conPeek(parts, i));
+            if (!strScan("+-*/", part, 1, 4))
+            {
+                stack = conIns(stack, 1, str2Num(part));
+                continue;
+            }
+            real b = conPeek(stack, 1), a = conPeek(stack, 2), r;
+            switch (part)
+            {
+                case "+": r = a + b; break;
+                case "-": r = a - b; break;
+                case "*": r = a * b; break;
+                case "/": r = a / b; break;
+            }
+            stack = conIns(conDel(stack, 1, 2), 1, r);
+        }
+        return conPeek(stack, 1);
+    }
+    public static void main(Args _args)
+    {
+        info(num2Str(Polish::calculate("5 1 2 + 4 * + 3 -"), 0, 2, 1, 0));
+        info(num2Str(Polish::calculate("3 4 2 * 1 5 - / +"), 0, 2, 1, 0));
+    }
+}
+=> 14.00
+=> 1.00
+
+### expression-parser | 2 * (3 + 4) - 10 / 4 = 11.5 and -(2 - 5) * 1.5 = 4.5 by the rules of arithmetic
+class Parser_
+{
+    str t;
+    int at = 1;
+    public void new(str _t)
+    {
+        t = strRem(_t, " ");
+    }
+    str c()
+    {
+        return subStr(t, at, 1);
+    }
+    real factor()
+    {
+        real v;
+        str digits;
+        if (this.c() == "-")
+        {
+            at++;
+            return -this.factor();
+        }
+        if (this.c() == "(")
+        {
+            at++;
+            v = this.sum();
+            at++;
+            return v;
+        }
+        while (this.c() && strScan("0123456789.", this.c(), 1, 11))
+        {
+            digits += this.c();
+            at++;
+        }
+        return str2Num(digits);
+    }
+    real product()
+    {
+        real v = this.factor();
+        while (this.c() == "*" || this.c() == "/")
+        {
+            boolean isTimes = this.c() == "*";
+            at++;
+            if (isTimes) v *= this.factor();
+            else v /= this.factor();
+        }
+        return v;
+    }
+    public real sum()
+    {
+        real v = this.product();
+        while (this.c() == "+" || this.c() == "-")
+        {
+            boolean isPlus = this.c() == "+";
+            at++;
+            v += isPlus ? this.product() : -this.product();
+        }
+        return v;
+    }
+    public static void main(Args _args)
+    {
+        info(num2Str(new Parser_("2 * (3 + 4) - 10 / 4").sum(), 0, 2, 1, 0));
+        info(num2Str(new Parser_("-(2 - 5) * 1.5").sum(), 0, 2, 1, 0));
+    }
+}
+=> 11.50
+=> 4.50
+
+### shunting-yard | "3 + 4 * 2 / ( 1 - 5 )" in reverse Polish notation is 3 4 2 * 1 5 - / +
+int strength(str op)
+{
+    return op == "+" || op == "-" ? 1 : op == "*" || op == "/" ? 2 : 0;
+}
+container parts = str2Con("3 + 4 * 2 / ( 1 - 5 )", " ");
+container stack;
+str result;
+for (int i = 1; i <= conLen(parts); i++)
+{
+    str part = strFmt("%1", conPeek(parts, i));
+    if (part == "(") stack = conIns(stack, 1, part);
+    else if (part == ")")
+    {
+        while (conPeek(stack, 1) != "(")
+        {
+            result += conPeek(stack, 1) + " ";
+            stack = conDel(stack, 1, 1);
+        }
+        stack = conDel(stack, 1, 1);
+    }
+    else if (strength(part))
+    {
+        while (conLen(stack) && strength(conPeek(stack, 1)) >= strength(part))
+        {
+            result += conPeek(stack, 1) + " ";
+            stack = conDel(stack, 1, 1);
+        }
+        stack = conIns(stack, 1, part);
+    }
+    else result += part + " ";
+}
+while (conLen(stack))
+{
+    result += conPeek(stack, 1) + " ";
+    stack = conDel(stack, 1, 1);
+}
+info(strRTrim(result));
+=> 3 4 2 * 1 5 - / +
+
+### brackets | Worked out by hand: ([]{}) closes, ([)] and (( do not
+boolean closes(str t)
+{
+    str open;
+    for (int i = 1; i <= strLen(t); i++)
+    {
+        str c = subStr(t, i, 1);
+        int kind = strScan("([{", c, 1, 3);
+        if (kind)
+        {
+            open = subStr(")]}", kind, 1) + open;
+            continue;
+        }
+        if (subStr(open, 1, 1) != c) return false;
+        open = strDel(open, 1, 1);
+    }
+    return open == "";
+}
+container texts = ["([]{})", "([)]", "((", ""];
+for (int i = 1; i <= conLen(texts); i++) info(closes(conPeek(texts, i)) ? "yes" : "no");
+=> yes
+=> no
+=> no
+=> yes
+
+### matrix-power | [[1, 1], [1, 0]]^30 holds the Fibonacci numbers 1346269, 832040 and 514229 (OEIS A000045)
+class Matrix2
+{
+    int64 a, b, c, d;
+    public static Matrix2 of(int64 _a, int64 _b, int64 _c, int64 _d)
+    {
+        Matrix2 m = new Matrix2();
+        m.set(_a, _b, _c, _d);
+        return m;
+    }
+    public void set(int64 _a, int64 _b, int64 _c, int64 _d)
+    {
+        a = _a;
+        b = _b;
+        c = _c;
+        d = _d;
+    }
+    public container pack()
+    {
+        return [a, b, c, d];
+    }
+    public Matrix2 times(Matrix2 m)
+    {
+        int64 e, f, g, h;
+        [e, f, g, h] = m.pack();
+        return Matrix2::of(a * e + b * g, a * f + b * h, c * e + d * g, c * f + d * h);
+    }
+    public Matrix2 power(int n)
+    {
+        if (!n) return Matrix2::of(1, 0, 0, 1);
+        Matrix2 half = this.power(n div 2);
+        Matrix2 result = half.times(half);
+        return n mod 2 ? result.times(this) : result;
+    }
+    public static void main(Args _args)
+    {
+        info(con2Str(Matrix2::of(1, 1, 1, 0).power(30).pack(), " "));
+    }
+}
+=> 1346269 832040 832040 514229
+
+### determinant | Worked out by hand: the determinant of [[2, 0, 1], [1, 3, 2], [1, 1, 4]] is 18, and that of [[1, 2], [2, 4]] is 0
+class Determinant
+{
+    public static int of(container rows)
+    {
+        if (conLen(rows) == 1) return conPeek(conPeek(rows, 1), 1);
+        int sum;
+        container first = conPeek(rows, 1);
+        for (int column = 1; column <= conLen(first); column++)
+        {
+            container rest;
+            for (int r = 2; r <= conLen(rows); r++) rest += [conDel(conPeek(rows, r), column, 1)];
+            int factor = conPeek(first, column);
+            sum += (column mod 2 ? 1 : -1) * factor * Determinant::of(rest);
+        }
+        return sum;
+    }
+    public static void main(Args _args)
+    {
+        info(int2Str(Determinant::of([[2, 0, 1], [1, 3, 2], [1, 1, 4]])));
+        info(int2Str(Determinant::of([[1, 2], [2, 4]])));
+    }
+}
+=> 18
+=> 0
+
+### gauss | Wikipedia, "Gaussian elimination": 2x + y - z = 8, -3x - y + 2z = -11, -2x + y + 2z = -3 has x = 2, y = 3, z = -1
+container numbers = [2, 1, -1, 8, -3, -1, 2, -11, -2, 1, 2, -3];
+real m[12];
+for (int i = 1; i <= 12; i++) m[i] = conPeek(numbers, i);
+for (int k = 0; k < 3; k++)
+{
+    real pivot = m[k * 4 + k + 1];
+    for (int j = 1; j <= 4; j++) m[k * 4 + j] = m[k * 4 + j] / pivot;
+    for (int i = 0; i < 3; i++)
+    {
+        if (i == k) continue;
+        real factor = m[i * 4 + k + 1];
+        for (int j = 1; j <= 4; j++) m[i * 4 + j] = m[i * 4 + j] - factor * m[k * 4 + j];
+    }
+}
+info(strFmt("%1 %2 %3", m[4], m[8], m[12]));
+=> 2.00 3.00 -1.00
+
+### simpson | The integral of x^3 - x from 0 to 4 is 56, and Simpson's rule is exact for it
+interface Function_
+{
+    real at(real x)
+    {
+    }
+}
+class Cubic implements Function_
+{
+    public real at(real x)
+    {
+        return x * x * x - x;
+    }
+}
+class Simpson
+{
+    public static real integral(Function_ f, real from, real to, int parts)
+    {
+        real width = (to - from) / parts, sum = f.at(from) + f.at(to);
+        for (int i = 1; i < parts; i++) sum += f.at(from + i * width) * (i mod 2 ? 4 : 2);
+        return sum * width / 3;
+    }
+    public static void main(Args _args)
+    {
+        info(num2Str(Simpson::integral(new Cubic(), 0, 4, 8), 0, 6, 1, 0));
+    }
+}
+=> 56.000000
+
+### newton-root | The square root of 2 is 1.41421356237310, the cube root of 10 is 2.15443469003188 (OEIS A002193, A010582)
+real root(real n, int degree)
+{
+    real x = n;
+    for (int i = 1; i <= 60; i++) x = degree == 2 ? (x + n / x) / 2 : (2 * x + n / (x * x)) / 3;
+    return x;
+}
+info(num2Str(root(2, 2), 0, 14, 1, 0));
+info(num2Str(root(10, 3), 0, 14, 1, 0));
+=> 1.41421356237310
+=> 2.15443469003188
+
+### bisection | Wikipedia, "Bisection method": the root of x^3 - x - 2 near 1.5 is 1.521379706804568
+real low = 1, high = 2;
+while (high - low > 0.000000000001)
+{
+    real mid = (low + high) / 2;
+    if (mid * mid * mid - mid - 2 > 0) high = mid;
+    else low = mid;
+}
+info(num2Str(low, 0, 9, 1, 0));
+=> 1.521379707
+
+### machin-pi | OEIS A000796: pi is 3.141592653589793, by Machin's formula 16 atan(1/5) - 4 atan(1/239)
+real arcTangent(int inverse)
+{
+    real power = 1.0 / inverse, sum = power;
+    for (int k = 3; k <= 41; k += 2)
+    {
+        power = power / (inverse * inverse);
+        sum += (k mod 4 == 3 ? -1 : 1) * power / k;
+    }
+    return sum;
+}
+info(num2Str(16 * arcTangent(5) - 4 * arcTangent(239), 0, 15, 1, 0));
+=> 3.141592653589793
+
+### euler-number | OEIS A001113: e is 2.718281828459045
+real term = 1, e = 1;
+int n;
+while (term > 0.00000000000000000001)
+{
+    n++;
+    term /= n;
+    e += term;
+}
+info(num2Str(e, 0, 15, 1, 0));
+=> 2.718281828459045
+
+### run-length | Wikipedia, "Run-length encoding": WWWWWWWWWWWWBWWWWWWWWWWWWBBB is 12W1B12W3B, and back
+class RunLength
+{
+    public static str pack(str t)
+    {
+        str result;
+        int from = 1;
+        for (int i = 1; i <= strLen(t); i++)
+        {
+            if (subStr(t, i + 1, 1) == subStr(t, i, 1) && i < strLen(t)) continue;
+            result += strFmt("%1%2", i - from + 1, subStr(t, i, 1));
+            from = i + 1;
+        }
+        return result;
+    }
+    public static str unpack(str t)
+    {
+        str result, digits;
+        for (int i = 1; i <= strLen(t); i++)
+        {
+            str c = subStr(t, i, 1);
+            if (strFind(c, "0123456789", 1, 1)) digits += c;
+            else
+            {
+                result += strRep(c, str2Int(digits));
+                digits = "";
+            }
+        }
+        return result;
+    }
+    public static void main(Args _args)
+    {
+        str t = "WWWWWWWWWWWWBWWWWWWWWWWWWBBB", packed = RunLength::pack(t);
+        info(packed);
+        info(RunLength::unpack(packed) == t ? "same" : "other");
+    }
+}
+=> 12W1B12W3B
+=> same
+
+### rot13 | ROT13 of "Hello, World!" is "Uryyb, Jbeyq!", and twice gives the text again
+str turn(str t)
+{
+    str result;
+    for (int i = 1; i <= strLen(t); i++)
+    {
+        int c = char2Num(t, i);
+        if (c >= 65 && c <= 90) c = (c - 65 + 13) mod 26 + 65;
+        else if (c >= 97 && c <= 122) c = (c - 97 + 13) mod 26 + 97;
+        result += num2Char(c);
+    }
+    return result;
+}
+info(turn("Hello, World!"));
+info(turn(turn("Hello, World!")));
+=> Uryyb, Jbeyq!
+=> Hello, World!
+
+### vigenere | Wikipedia, "Vigenere cipher": ATTACKATDAWN with the key LEMON is LXFOPVEFRNHR
+str cipher(str t, str key, int sign)
+{
+    str result;
+    for (int i = 1; i <= strLen(t); i++)
+    {
+        int shift = char2Num(key, (i - 1) mod strLen(key) + 1) - 65;
+        result += num2Char((char2Num(t, i) - 65 + sign * shift + 26) mod 26 + 65);
+    }
+    return result;
+}
+str secret = cipher("ATTACKATDAWN", "LEMON", 1);
+info(secret);
+info(cipher(secret, "LEMON", -1));
+=> LXFOPVEFRNHR
+=> ATTACKATDAWN
+
+### huffman | Worked out by hand: "abracadabra" needs 23 bits in a Huffman code
+Map counts = new Map(Types::String, Types::Integer);
+str t = "abracadabra";
+for (int i = 1; i <= strLen(t); i++)
+{
+    str c = subStr(t, i, 1);
+    if (!counts.exists(c)) counts.insert(c, 0);
+    int n = counts.lookup(c);
+    counts.insert(c, n + 1);
+}
+container weights;
+MapEnumerator e = counts.getEnumerator();
+while (e.moveNext()) weights += e.currentValue();
+int bits;
+while (conLen(weights) > 1)
+{
+    int sum;
+    for (int k = 1; k <= 2; k++)
+    {
+        int best = 1;
+        for (int i = 2; i <= conLen(weights); i++) if (conPeek(weights, i) < conPeek(weights, best)) best = i;
+        sum += conPeek(weights, best);
+        weights = conDel(weights, best, 1);
+    }
+    bits += sum;
+    weights += sum;
+    sum = 0;
+}
+info(int2Str(bits));
+=> 23
+
+### anagrams | Worked out by hand: eat, tea, ate and tan, nat belong together, bat is alone
+str sortLetters(str t)
+{
+    str result;
+    for (int c = 97; c <= 122; c++) result += strKeep(t, num2Char(c));
+    return result;
+}
+Map groups = new Map(Types::String, Types::String);
+container words = ["eat", "tea", "tan", "ate", "nat", "bat"];
+for (int i = 1; i <= conLen(words); i++)
+{
+    str word = conPeek(words, i), key = sortLetters(word);
+    groups.insert(key, groups.exists(key) ? strFmt("%1,%2", groups.lookup(key), word) : word);
+}
+MapEnumerator e = groups.getEnumerator();
+while (e.moveNext()) info(strFmt("%1: %2", e.currentKey(), e.currentValue()));
+=> abt: bat
+=> aet: eat,tea,ate
+=> ant: tan,nat
+
+### longest-palindrome | Worked out by hand: the longest palindrome in "forgeeksskeegfor" is geeksskeeg
+str around(str t, int left, int right)
+{
+    while (left >= 1 && right <= strLen(t) && subStr(t, left, 1) == subStr(t, right, 1))
+    {
+        left--;
+        right++;
+    }
+    return subStr(t, left + 1, right - left - 1);
+}
+str t = "forgeeksskeegfor", best;
+for (int i = 1; i <= strLen(t); i++)
+{
+    str odd = around(t, i, i), even = around(t, i, i + 1);
+    if (strLen(odd) > strLen(best)) best = odd;
+    if (strLen(even) > strLen(best)) best = even;
+}
+info(best);
+=> geeksskeeg
+
+### knuth-morris-pratt | Worked out by hand: ABABCABAB is in ABABDABACDABABCABAB at 11, with the table 0 0 1 2 0 1 2 3 4
+str pattern = "ABABCABAB", t = "ABABDABACDABABCABAB", line;
+int table[9], k;
+for (int i = 2; i <= 9; i++)
+{
+    while (k && subStr(pattern, k + 1, 1) != subStr(pattern, i, 1)) k = table[k];
+    if (subStr(pattern, k + 1, 1) == subStr(pattern, i, 1)) k++;
+    table[i] = k;
+}
+for (int i = 1; i <= 9; i++) line += int2Str(table[i]) + " ";
+info(strRTrim(line));
+k = 0;
+for (int i = 1; i <= strLen(t); i++)
+{
+    while (k && subStr(pattern, k + 1, 1) != subStr(t, i, 1)) k = table[k];
+    if (subStr(pattern, k + 1, 1) == subStr(t, i, 1)) k++;
+    if (k < strLen(pattern)) continue;
+    info(int2Str(i - k + 1));
+    k = table[k];
+}
+=> 0 0 1 2 0 1 2 3 4
+=> 11
+
+### number-bases | 2026 is 11111101010 with base 2, 3752 with base 8, 7EA with base 16, 1KA with base 36
+class Base
+{
+    static str digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    public static str write(int n, int base)
+    {
+        return (n >= base ? Base::write(n div base, base) : "") + subStr(Base::digits, n mod base + 1, 1);
+    }
+    public static int read(str t, int base)
+    {
+        int n;
+        for (int i = 1; i <= strLen(t); i++) n = n * base + strScan(Base::digits, subStr(t, i, 1), 1, 36) - 1;
+        return n;
+    }
+    public static void main(Args _args)
+    {
+        container bases = [2, 8, 16, 36];
+        for (int i = 1; i <= conLen(bases); i++)
+        {
+            int base = conPeek(bases, i);
+            str t = Base::write(2026, base);
+            info(strFmt("%1 %2", t, Base::read(t, base)));
+        }
+    }
+}
+=> 11111101010 2026
+=> 3752 2026
+=> 7EA 2026
+=> 1KA 2026
+
+### subsets | A set of 4 has 16 subsets, and 7 of those of 1 2 3 4 have a sum above 5
+container items = [1, 2, 3, 4];
+int all, above;
+for (int mask = 0; mask < (1 << 4); mask++)
+{
+    int sum = 0;
+    for (int i = 0; i < 4; i++) if (mask & (1 << i)) sum += conPeek(items, i + 1);
+    all++;
+    if (sum > 5) above++;
+}
+info(strFmt("%1 %2", all, above));
+=> 16 7
+
+### prime-factors | 360 = 2^3 3^2 5, 97 is a prime, 600851475143 = 71 839 1471 6857 (Project Euler 3)
+class Factors
+{
+    public static str of(int64 n)
+    {
+        str result;
+        for (int64 p = 2; p * p <= n; p++)
+        {
+            int times = 0;
+            while (n mod p == 0)
+            {
+                n = n div p;
+                times++;
+            }
+            if (times) result += strFmt("%1%2 ", p, times > 1 ? strFmt("^%1", times) : "");
+        }
+        return strRTrim(result + (n > 1 ? int642Str(n) : ""));
+    }
+    public static void main(Args _args)
+    {
+        info(Factors::of(360));
+        info(Factors::of(97));
+        info(Factors::of(600851475143));
+    }
+}
+=> 2^3 3^2 5
+=> 97
+=> 71 839 1471 6857
+
+### sqrt-convergents | OEIS A001333 and A000129: the fractions near the root of 2 are 1/1 3/2 7/5 17/12 41/29 99/70
+int n = 1, d = 1;
+str line;
+for (int i = 1; i <= 6; i++)
+{
+    line += strFmt("%1/%2 ", n, d);
+    [n, d] = [n + 2 * d, n + d];
+}
+info(strRTrim(line));
+=> 1/1 3/2 7/5 17/12 41/29 99/70
+
+### magic-square | The method of Siam gives 8 1 6, 3 5 7, 4 9 2, and each line has the sum 15
+int size = 3, cells[9], row = 0, column = 1;
+for (int n = 1; n <= size * size; n++)
+{
+    cells[row * size + column + 1] = n;
+    int r = (row + size - 1) mod size, c = (column + 1) mod size;
+    if (cells[r * size + c + 1]) row = (row + 1) mod size;
+    else
+    {
+        row = r;
+        column = c;
+    }
+}
+for (int r = 0; r < 3; r++) info(strFmt("%1 %2 %3 = %4", cells[r * 3 + 1], cells[r * 3 + 2], cells[r * 3 + 3], cells[r * 3 + 1] + cells[r * 3 + 2] + cells[r * 3 + 3]));
+=> 8 1 6 = 15
+=> 3 5 7 = 15
+=> 4 9 2 = 15
+
+### increasing-subsequence | Wikipedia, "Longest increasing subsequence": 0 8 4 12 2 10 6 14 1 9 5 13 3 11 7 15 has one of length 6
+container c = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15];
+int best[], longest;
+for (int i = 1; i <= conLen(c); i++)
+{
+    best[i] = 1;
+    for (int j = 1; j < i; j++) if (conPeek(c, j) < conPeek(c, i) && best[j] >= best[i]) best[i] = best[j] + 1;
+    longest = max(longest, best[i]);
+}
+info(int2Str(longest));
+=> 6
+
+### largest-sum | Wikipedia, "Maximum subarray problem": -2 1 -3 4 -1 2 1 -5 4 has the part 4 -1 2 1 with the sum 6
+container c = [-2, 1, -3, 4, -1, 2, 1, -5, 4];
+int sum, best = -100, from = 1, bestFrom, bestTo;
+for (int i = 1; i <= conLen(c); i++)
+{
+    if (sum < 0)
+    {
+        sum = 0;
+        from = i;
+    }
+    sum += conPeek(c, i);
+    if (sum > best)
+    {
+        best = sum;
+        bestFrom = from;
+        bestTo = i;
+    }
+}
+info(strFmt("%1 from %2 to %3", best, bestFrom, bestTo));
+=> 6 from 4 to 7
+
+### flood-fill | Worked out by hand: the map has 3 islands, and the largest has 5 fields
+class Islands
+{
+    container rows;
+    Set seen = new Set(Types::Integer);
+    public void new(container _rows)
+    {
+        rows = _rows;
+    }
+    int size(int r, int c)
+    {
+        if (r < 1 || r > conLen(rows) || c < 1 || c > strLen(conPeek(rows, 1))) return 0;
+        if (subStr(conPeek(rows, r), c, 1) != "#" || seen.in(r * 100 + c)) return 0;
+        seen.add(r * 100 + c);
+        return 1 + this.size(r - 1, c) + this.size(r + 1, c) + this.size(r, c - 1) + this.size(r, c + 1);
+    }
+    public container count()
+    {
+        int islands, largest;
+        for (int r = 1; r <= conLen(rows); r++)
+            for (int c = 1; c <= strLen(conPeek(rows, r)); c++)
+            {
+                int n = this.size(r, c);
+                islands += n ? 1 : 0;
+                largest = max(largest, n);
+            }
+        return [islands, largest];
+    }
+    public static void main(Args _args)
+    {
+        info(con2Str(new Islands(["##..#", "#...#", ".....", ".###.", "..##."]).count(), " "));
+    }
+}
+=> 3 5
+
+### maze | Worked out by hand: the shortest way through the maze has 6 steps
+container maze = ["S.#.", "..#.", "#...", "..#E"];
+int distance[16];
+List queue = new List(Types::Integer);
+queue.addEnd(1);
+distance[1] = 1;
+int steps = -1;
+while (queue.elements() && steps < 0)
+{
+    List next = new List(Types::Integer);
+    ListEnumerator e = queue.getEnumerator();
+    while (e.moveNext())
+    {
+        int at = e.current(), row = (at - 1) div 4, column = (at - 1) mod 4;
+        if (subStr(conPeek(maze, row + 1), column + 1, 1) == "E") steps = distance[at] - 1;
+        for (int k = 0; k < 4; k++)
+        {
+            int r = row + (k == 0 ? 1 : k == 1 ? -1 : 0), c = column + (k == 2 ? 1 : k == 3 ? -1 : 0);
+            if (r < 0 || r > 3 || c < 0 || c > 3) continue;
+            if (subStr(conPeek(maze, r + 1), c + 1, 1) == "#" || distance[r * 4 + c + 1]) continue;
+            distance[r * 4 + c + 1] = distance[at] + 1;
+            next.addEnd(r * 4 + c + 1);
+        }
+    }
+    queue = next;
+}
+info(int2Str(steps));
+=> 6
+
+### egyptian-fraction | The greedy method of Fibonacci: 7/15 = 1/3 + 1/8 + 1/120
+int64 n = 7, d = 15;
+str line;
+while (n)
+{
+    int64 part = (d + n - 1) div n;
+    line += strFmt("1/%1 ", part);
+    n = n * part - d;
+    d = d * part;
+}
+info(strRTrim(line));
+=> 1/3 1/8 1/120
+
+### subset-sum | Worked out by hand: from 3 34 4 12 5 2 the sum 9 is possible, 30 is not
+boolean reaches(container c, int sum)
+{
+    if (!sum) return true;
+    if (sum < 0 || !conLen(c)) return false;
+    container rest = conDel(c, 1, 1);
+    int first = conPeek(c, 1);
+    return reaches(rest, sum - first) || reaches(rest, sum);
+}
+container c = [3, 34, 4, 12, 5, 2];
+info(strFmt("%1 %2", reaches(c, 9) ? "yes" : "no", reaches(c, 30) ? "yes" : "no"));
+=> yes no
+
+### combinations | The 10 ways to take 3 of 5 in the order of a dictionary
+void combine(int from, str done, int left)
+{
+    if (!left)
+    {
+        info(done);
+        return;
+    }
+    for (int i = from; i <= 5 - left + 1; i++) combine(i + 1, done + int2Str(i), left - 1);
+}
+combine(1, "", 3);
+=> 123
+=> 124
+=> 125
+=> 134
+=> 135
+=> 145
+=> 234
+=> 235
+=> 245
+=> 345
+
+### trie | Worked out by hand: car, card, care, cat and dog need 9 nodes; three of the words begin with "car"
+class Trie
+{
+    Map kids = new Map(Types::String, Types::Class);
+    boolean isWord;
+    public void add(str word)
+    {
+        if (!word)
+        {
+            isWord = true;
+            return;
+        }
+        str first = subStr(word, 1, 1);
+        if (!kids.exists(first)) kids.insert(first, new Trie());
+        Trie next = kids.lookup(first);
+        next.add(strDel(word, 1, 1));
+    }
+    public Trie at(str start)
+    {
+        if (!start) return this;
+        if (!kids.exists(subStr(start, 1, 1))) return null;
+        Trie next = kids.lookup(subStr(start, 1, 1));
+        return next.at(strDel(start, 1, 1));
+    }
+    public int count(boolean onlyWords)
+    {
+        int n = onlyWords ? (isWord ? 1 : 0) : 1;
+        MapEnumerator e = kids.getEnumerator();
+        while (e.moveNext())
+        {
+            Trie kid = e.currentValue();
+            n += kid.count(onlyWords);
+        }
+        return n;
+    }
+    public static void main(Args _args)
+    {
+        Trie t = new Trie();
+        container words = ["car", "card", "care", "cat", "dog"];
+        for (int i = 1; i <= conLen(words); i++) t.add(conPeek(words, i));
+        info(strFmt("%1 %2 %3", t.count(false) - 1, t.at("car").count(true), t.at("cow") ? "yes" : "no"));
+    }
+}
+=> 9 3 no
+
+### rule-90 | The cellular automaton of rule 90 draws the triangle of Sierpinski
+str cells = "...#...";
+for (int step = 1; step <= 4; step++)
+{
+    info(cells);
+    str next;
+    for (int i = 1; i <= 7; i++)
+    {
+        boolean left = i > 1 && subStr(cells, i - 1, 1) == "#", right = i < 7 && subStr(cells, i + 1, 1) == "#";
+        next += left != right ? "#" : ".";
+    }
+    cells = next;
+    next = "";
+}
+=> ...#...
+=> ..#.#..
+=> .#...#.
+=> #.#.#.#
+
+### iso-weeks | ISO 8601: 1 January 2021 is in week 53, 31 December 2024 in week 1, 29 December 2025 in week 1, 31 December 2026 in week 53
+container c = [1\1\2021, 31\12\2024, 29\12\2025, 31\12\2026];
+str line;
+for (int i = 1; i <= conLen(c); i++) line += int2Str(wkOfYr(conPeek(c, i))) + " ";
+info(strRTrim(line));
+=> 53 1 1 53
+
+### leap-years | The Gregorian calendar has 97 leap years in 400 years: 25 of them from 1901 to 2000
+int leap, days;
+for (int y = 1901; y <= 2000; y++)
+{
+    if (dayOfMth(endMth(mkDate(1, 2, y))) == 29) leap++;
+    days += mkDate(31, 12, y) - mkDate(1, 1, y) + 1;
+}
+info(strFmt("%1 %2 %3", leap, days, dayOfMth(endMth(1\2\2100))));
+=> 25 36525 28
+
+### age-in-days | From 20 July 1969 to 30 December 2026 it is 20982 days, and the first day was a Sunday
+date from = 20\7\1969, to = 30\12\2026;
+info(strFmt("%1 %2 %3", to - from, dayName(dayOfWk(from)), dayName(dayOfWk(to))));
+=> 20982 Sunday Wednesday

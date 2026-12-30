@@ -1,0 +1,1533 @@
+# Programs with tables and classes as somebody writes them for Finance & Operations. Each answer was worked out by hand, the way is in the title.
+# strFmt shows a real with two places and a comma after the thousands: see the conformance cases.
+# The format is that of known.txt. "@table Name: Field type, Field type | Field" is a table with a unique index over the fields at the end.
+
+### fifo-cost | By hand: receipts 10 at 5.00 and 20 at 6.00. An issue of 15 costs 10 x 5 + 5 x 6 = 80, and 15 x 6 = 90 stay
+@table StockIn: Item str 10, No int, Qty real, Price real | Item No
+class FifoCost
+{
+    public static real issue(str _item, real _qty)
+    {
+        StockIn receipt;
+        real cost;
+        ttsbegin;
+        while select forupdate receipt order by No where receipt.Item == _item && receipt.Qty > 0
+        {
+            real used = min(receipt.Qty, _qty);
+            if (!used) break;
+            cost += used * receipt.Price;
+            _qty -= used;
+            receipt.Qty -= used;
+            receipt.update();
+        }
+        if (_qty) throw error(strFmt("%1 pieces are missing", _qty));
+        ttscommit;
+        return cost;
+    }
+    static void receive(int _no, real _qty, real _price)
+    {
+        StockIn receipt;
+        receipt.Item = "A";
+        receipt.No = _no;
+        receipt.Qty = _qty;
+        receipt.Price = _price;
+        receipt.insert();
+    }
+    public static real value()
+    {
+        StockIn receipt;
+        real sum;
+        while select receipt sum += receipt.Qty * receipt.Price;
+        return sum;
+    }
+    public static void main(Args _args)
+    {
+        FifoCost::receive(1, 10, 5);
+        FifoCost::receive(2, 20, 6);
+        info(strFmt("%1 %2", FifoCost::issue("A", 15), FifoCost::value()));
+        try
+        {
+            FifoCost::issue("A", 16);
+        }
+        catch (Exception::Error)
+        {
+            info(strFmt("Still %1", FifoCost::value()));
+        }
+    }
+}
+=> 80.00 90.00
+=> 1.00 pieces are missing
+=> Still 90.00
+
+### moving-average | By hand: 10 at 5 and 20 at 8 have the average 7. After an issue of 12, 18 pieces at 7 stay; with 6 at 9 the average is 7.50
+class Average
+{
+    real qty, value;
+    public void receive(real _qty, real _price)
+    {
+        qty += _qty;
+        value += _qty * _price;
+    }
+    public real issue(real _qty)
+    {
+        real cost = decRound(_qty * this.price(), 2);
+        qty -= _qty;
+        value -= cost;
+        return cost;
+    }
+    public real price()
+    {
+        return qty ? value / qty : 0;
+    }
+    public static void main(Args _args)
+    {
+        Average a = new Average();
+        a.receive(10, 5);
+        a.receive(20, 8);
+        info(strFmt("%1 %2 %3", a.price(), a.issue(12), a.price()));
+        a.receive(6, 9);
+        info(strFmt("%1", a.price()));
+    }
+}
+=> 7.00 84.00 7.00
+=> 7.50
+
+### loan-plan | By hand: 1200.00 at 1 % a month in 3 parts of 408.03. The interest is 12.00, 8.04 and 4.04, and the last part is 408.01
+real left = 1200, part = 408.03;
+int month;
+while (left > 0)
+{
+    month++;
+    real interest = decRound(left / 100, 2);
+    real paid = min(part, left + interest);
+    left = left + interest - paid;
+    info(strFmt("%1: %2 %3 %4", month, interest, paid, left));
+}
+=> 1: 12.00 408.03 803.97
+=> 2: 8.04 408.03 403.98
+=> 3: 4.04 408.02 0.00
+
+### compound-interest | By hand: 1000 at 5 % for 10 years is 1000 x 1.05^10 = 1628.89, and it is doubled in year 15
+real amount = 1000;
+int years;
+while (amount < 2000)
+{
+    amount *= 1.05;
+    years++;
+    if (years == 10) info(num2Str(amount, 0, 2, 1, 0));
+}
+info(int2Str(years));
+=> 1628.89
+=> 15
+
+### customer-aging | By hand: on 31 December 2026, invoices of 31 December, 15 December, 20 November, and 1 June fall into 0, 1-30, 31-60 and over 60 days
+@table OpenInvoice: Customer str 10, DueDate date, Amount real
+class Aging
+{
+    static int bucket(date _due, date _today)
+    {
+        int days = _today - _due;
+        return days <= 0 ? 1 : days <= 30 ? 2 : days <= 60 ? 3 : 4;
+    }
+    public static void main(Args _args)
+    {
+        OpenInvoice invoice;
+        container all = [["C1", 31\12\2026, 100], ["C1", 15\12\2026, 50.5], ["C2", 20\11\2026, 70], ["C1", 1\6\2026, 30], ["C2", 30\11\2026, 5]];
+        for (int i = 1; i <= conLen(all); i++)
+        {
+            [invoice.Customer, invoice.DueDate, invoice.Amount] = conPeek(all, i);
+            invoice.insert();
+        }
+        Map rows = new Map(Types::String, Types::Container);
+        while select invoice order by Customer
+        {
+            container row = [0.0, 0.0, 0.0, 0.0];
+            if (rows.exists(invoice.Customer)) row = rows.lookup(invoice.Customer);
+            int at = Aging::bucket(invoice.DueDate, 31\12\2026);
+            real sum = conPeek(row, at);
+            rows.insert(invoice.Customer, conPoke(row, at, sum + invoice.Amount));
+        }
+        MapEnumerator e = rows.getEnumerator();
+        while (e.moveNext())
+        {
+            container row = e.currentValue();
+            info(strFmt("%1 %2 %3 %4 %5", e.currentKey(), conPeek(row, 1), conPeek(row, 2), conPeek(row, 3), conPeek(row, 4)));
+        }
+    }
+}
+=> C1 100.00 50.50 0.00 30.00
+=> C2 0.00 0.00 75.00 0.00
+
+### commission-tiers | By hand: 7500 gives 5 % of 1000, 7 % of 4000 and 10 % of 2500, which is 50 + 280 + 250 = 580
+@table CommissionTier: FromAmount real, Percent real | FromAmount
+CommissionTier tier;
+void add(real _from, real _percent)
+{
+    CommissionTier t;
+    t.FromAmount = _from;
+    t.Percent = _percent;
+    t.insert();
+}
+real commission(real _sales)
+{
+    CommissionTier t;
+    real left = _sales, sum;
+    while select t order by FromAmount desc where t.FromAmount < _sales
+    {
+        sum += (left - t.FromAmount) * t.Percent / 100;
+        left = t.FromAmount;
+    }
+    return sum;
+}
+add(0, 5);
+add(1000, 7);
+add(5000, 10);
+info(strFmt("%1 %2 %3", commission(7500), commission(1000), commission(0)));
+=> 580.00 50.00 0.00
+
+### tax-included | By hand: 119.00 with 19 % holds 19.00 of tax, 10.00 with 7 % holds 0.65
+class Tax
+{
+    public static real included(real _gross, real _percent)
+    {
+        return decRound(_gross * _percent / (100 + _percent), 2);
+    }
+    public static void main(Args _args)
+    {
+        real a = Tax::included(119, 19), b = Tax::included(10, 7);
+        info(strFmt("%1 %2 %3 %4", a, 119 - a, b, 10 - b));
+    }
+}
+=> 19.00 100.00 0.65 9.35
+
+### split-amount | By hand: 100.00 over three equal lines is 33.33, 33.34, 33.33 when each line takes what the lines before have left over
+class Split
+{
+    public static container over(real _amount, container _weights)
+    {
+        real all, given, weight;
+        container result;
+        for (int i = 1; i <= conLen(_weights); i++) all += conPeek(_weights, i);
+        for (int i = 1; i <= conLen(_weights); i++)
+        {
+            weight += conPeek(_weights, i);
+            real until = decRound(_amount * weight / all, 2);
+            result += until - given;
+            given = until;
+        }
+        return result;
+    }
+    public static void main(Args _args)
+    {
+        container parts = Split::over(100, [1, 1, 1]);
+        info(strFmt("%1 %2 %3", conPeek(parts, 1), conPeek(parts, 2), conPeek(parts, 3)));
+        parts = Split::over(0.05, [2, 1, 1]);
+        info(strFmt("%1 %2 %3", conPeek(parts, 1), conPeek(parts, 2), conPeek(parts, 3)));
+    }
+}
+=> 33.33 33.34 33.33
+=> 0.03 0.01 0.01
+
+### bank-transfer | By hand: 100 and 50. A transfer of 30 gives 70 and 80; one of 90 is refused and changes nothing
+@table BankAccount_: No str 10, Balance real | No
+class Bank
+{
+    static BankAccount_ find(str _no, boolean _forUpdate = false)
+    {
+        BankAccount_ account;
+        account.selectForUpdate(_forUpdate);
+        select firstonly account where account.No == _no;
+        return account;
+    }
+    static void book(str _no, real _amount)
+    {
+        BankAccount_ account = Bank::find(_no, true);
+        account.Balance += _amount;
+        if (account.Balance < 0) throw error(strFmt("%1 has not enough", _no));
+        account.update();
+    }
+    public static boolean transfer(str _from, str _to, real _amount)
+    {
+        try
+        {
+            ttsbegin;
+            // The receiver comes first, so that there is something to take back.
+            Bank::book(_to, _amount);
+            Bank::book(_from, -_amount);
+            ttscommit;
+        }
+        catch (Exception::Error)
+        {
+            return false;
+        }
+        return true;
+    }
+    public static void main(Args _args)
+    {
+        BankAccount_ account;
+        account.No = "A";
+        account.Balance = 100;
+        account.insert();
+        account.No = "B";
+        account.Balance = 50;
+        account.insert();
+        info(Bank::transfer("A", "B", 30) ? "done" : "refused");
+        info(strFmt("%1 %2", Bank::find("A").Balance, Bank::find("B").Balance));
+        info(Bank::transfer("A", "B", 90) ? "done" : "refused");
+        info(strFmt("%1 %2", Bank::find("A").Balance, Bank::find("B").Balance));
+    }
+}
+=> done
+=> 70.00 80.00
+=> A has not enough
+=> refused
+=> 70.00 80.00
+
+### journal-balance | By hand: voucher V1 has 100 on both sides and is posted, V2 is 5 apart and is not
+@table JournalLine: Voucher str 10, Account str 10, Debit real, Credit real, Posted NoYes
+class Journal
+{
+    static void line(str _voucher, str _account, real _debit, real _credit)
+    {
+        JournalLine l;
+        l.Voucher = _voucher;
+        l.Account = _account;
+        l.Debit = _debit;
+        l.Credit = _credit;
+        l.insert();
+    }
+    public static void post()
+    {
+        JournalLine sums, lines;
+        while select sum(Debit), sum(Credit) from sums group by Voucher
+        {
+            if (sums.Debit != sums.Credit)
+            {
+                warning(strFmt("%1 is %2 apart", sums.Voucher, abs(sums.Debit - sums.Credit)));
+                continue;
+            }
+            update_recordset lines setting Posted = NoYes::Yes where lines.Voucher == sums.Voucher;
+        }
+    }
+    public static void main(Args _args)
+    {
+        Journal::line("V1", "4000", 100, 0);
+        Journal::line("V1", "2000", 0, 81);
+        Journal::line("V1", "1600", 0, 19);
+        Journal::line("V2", "4000", 50, 0);
+        Journal::line("V2", "2000", 0, 45);
+        Journal::post();
+        JournalLine posted;
+        select count(RecId) from posted where posted.Posted == NoYes::Yes;
+        info(strFmt("%1 lines", posted.RecId));
+    }
+}
+=> V2 is 5.00 apart
+=> 3 lines
+
+### budget-months | By hand: 1000 over 12 months is 83.33 in 11 months and 83.37 in the last one
+real rest = 1000, each = decRound(1000 / 12, 2);
+Map months = new Map(Types::Integer, Types::Real);
+for (int m = 1; m <= 12; m++)
+{
+    real amount = m < 12 ? each : rest;
+    months.insert(m, amount);
+    rest -= amount;
+}
+real sum;
+MapEnumerator e = months.getEnumerator();
+while (e.moveNext()) sum += e.currentValue();
+info(strFmt("%1 %2 %3", months.lookup(1), months.lookup(12), sum));
+=> 83.33 83.37 1,000.00
+
+### depreciation | By hand: 10000 for 4 years is 2500 a year on a straight line; with 30 % of the rest it is 3000, 2100, 1470, 1029 and 2401 stay
+abstract class Depreciation
+{
+    protected real rest;
+    public void new(real _value)
+    {
+        rest = _value;
+    }
+    abstract protected real part()
+    {
+    }
+    public final real year()
+    {
+        real part = min(this.part(), rest);
+        rest -= part;
+        return part;
+    }
+    public real parmRest()
+    {
+        return rest;
+    }
+}
+class StraightLine extends Depreciation
+{
+    real each;
+    public void new(real _value, int _years)
+    {
+        super(_value);
+        each = _value / _years;
+    }
+    protected real part()
+    {
+        return each;
+    }
+}
+class Declining extends Depreciation
+{
+    public void new(real _value)
+    {
+        super(_value);
+    }
+    protected real part()
+    {
+        return rest * 0.3;
+    }
+}
+class DepreciationJob
+{
+    public static void main(Args _args)
+    {
+        Depreciation a = new StraightLine(10000, 4), b = new Declining(10000);
+        for (int y = 1; y <= 4; y++) info(strFmt("%1 %2", a.year(), b.year()));
+        info(strFmt("%1 %2 %3", a.parmRest(), b.parmRest(), a.year()));
+    }
+}
+=> 2,500.00 3,000.00
+=> 2,500.00 2,100.00
+=> 2,500.00 1,470.00
+=> 2,500.00 1,029.00
+=> 0.00 2,401.00 0.00
+
+### work-hours | By hand: 8:15 to 17:00 with a break of 45 minutes is 8 hours, 22:00 to 6:30 with 30 is 8 hours, and 9:00 to 19:00 with 60 is one hour more than 8
+int minutes(str _time)
+{
+    return str2Int(subStr(_time, 1, 2)) * 60 + str2Int(subStr(_time, 4, 2));
+}
+container shifts = [["08:15", "17:00", 45], ["22:00", "06:30", 30], ["09:00", "19:00", 60]];
+int all, over;
+for (int i = 1; i <= conLen(shifts); i++)
+{
+    str from, to;
+    int pause;
+    [from, to, pause] = conPeek(shifts, i);
+    int worked = (minutes(to) - minutes(from) + 1440) mod 1440 - pause;
+    all += worked;
+    over += max(worked - 480, 0);
+}
+info(strFmt("%1:%2 %3", all div 60, subStr(int2Str(100 + all mod 60), 2, 2), over));
+=> 25:00 60
+
+### exchange-rates | By hand: the rate of 1.10 is valid from 1 January, 1.20 from 1 July. 100 on 30 June is 110, on 1 July 120, and before there is none
+@table Rate_: Currency str 3, ValidFrom date, Rate real | Currency ValidFrom
+class Exchange
+{
+    static void rate(str _currency, date _from, real _rate)
+    {
+        Rate_ r;
+        r.Currency = _currency;
+        r.ValidFrom = _from;
+        r.Rate = _rate;
+        r.insert();
+    }
+    public static str convert(real _amount, str _currency, date _on)
+    {
+        Rate_ r;
+        select firstonly r order by ValidFrom desc where r.Currency == _currency && r.ValidFrom <= _on;
+        return r ? num2Str(_amount * r.Rate, 0, 2, 1, 0) : "no rate";
+    }
+    public static void main(Args _args)
+    {
+        Exchange::rate("EUR", 1\7\2026, 1.2);
+        Exchange::rate("EUR", 1\1\2026, 1.1);
+        Exchange::rate("GBP", 1\1\2026, 1.3);
+        info(Exchange::convert(100, "EUR", 30\6\2026));
+        info(Exchange::convert(100, "EUR", 1\7\2026));
+        info(Exchange::convert(100, "EUR", 31\12\2025));
+    }
+}
+=> 110.00
+=> 120.00
+=> no rate
+
+### bill-of-materials | By hand: 2 bikes need 4 wheels with 36 spokes each, which is 144 spokes, 2 frames, and 5 m of tube for each frame
+@table BomLine: Parent str 10, Child str 10, Qty real
+class Bom
+{
+    Map needs = new Map(Types::String, Types::Real);
+    static void line(str _parent, str _child, real _qty)
+    {
+        BomLine l;
+        l.Parent = _parent;
+        l.Child = _child;
+        l.Qty = _qty;
+        l.insert();
+    }
+    public void explode(str _item, real _qty)
+    {
+        BomLine l;
+        boolean isBought = true;
+        while select l where l.Parent == _item
+        {
+            isBought = false;
+            this.explode(l.Child, _qty * l.Qty);
+        }
+        if (!isBought) return;
+        real before = needs.exists(_item) ? any2Real(needs.lookup(_item)) : 0;
+        needs.insert(_item, before + _qty);
+    }
+    public void show()
+    {
+        MapEnumerator e = needs.getEnumerator();
+        while (e.moveNext()) info(strFmt("%1 %2", e.currentKey(), e.currentValue()));
+    }
+    public static void main(Args _args)
+    {
+        Bom::line("bike", "wheel", 2);
+        Bom::line("bike", "frame", 1);
+        Bom::line("bike", "bolt", 8);
+        Bom::line("wheel", "spoke", 36);
+        Bom::line("wheel", "bolt", 2);
+        Bom::line("frame", "tube", 5);
+        Bom b = new Bom();
+        b.explode("bike", 2);
+        b.show();
+    }
+}
+=> bolt 24.00
+=> spoke 144.00
+=> tube 10.00
+
+### net-requirements | By hand: 20 on hand, needs of 15, 10 and 30, a receipt of 10 in period 2 and lots of 25 give orders of 0, 0 and 25
+container needs = [15, 10, 30], receipts = [0, 10, 0];
+int stock = 20, lot = 25;
+for (int period = 1; period <= 3; period++)
+{
+    stock += conPeek(receipts, period) - conPeek(needs, period);
+    int ordered;
+    while (stock < 0)
+    {
+        stock += lot;
+        ordered += lot;
+    }
+    info(strFmt("%1: order %2, stock %3", period, ordered, stock));
+    ordered = 0;
+}
+=> 1: order 0, stock 5
+=> 2: order 0, stock 5
+=> 3: order 25, stock 0
+
+### organization | By hand: Ann leads Bob and Cid, Bob leads Dan. Ann has 3 people below her
+@table Worker_: Name str 20, Leader str 20 | Name
+class Organization_
+{
+    public static int show(str _name, int _level = 0)
+    {
+        Worker_ w;
+        int below;
+        info(strRep("-", _level) + _name);
+        while select w order by Name where w.Leader == _name below += 1 + Organization_::show(w.Name, _level + 1);
+        return below;
+    }
+    public static void main(Args _args)
+    {
+        Worker_ w;
+        container all = [["Dan", "Bob"], ["Cid", "Ann"], ["Bob", "Ann"], ["Ann", ""]];
+        for (int i = 1; i <= conLen(all); i++)
+        {
+            [w.Name, w.Leader] = conPeek(all, i);
+            w.insert();
+        }
+        info(int2Str(Organization_::show("Ann")));
+    }
+}
+=> Ann
+=> -Bob
+=> --Dan
+=> -Cid
+=> 3
+
+### pivot-months | By hand: north has 10 + 5 in January and 7 in March, south 20 in February
+@table Sale_: Region str 10, Day date, Amount real
+Sale_ s;
+container all = [["north", 5\1\2026, 10], ["north", 31\1\2026, 5], ["south", 14\2\2026, 20], ["north", 1\3\2026, 7]];
+for (int i = 1; i <= conLen(all); i++)
+{
+    [s.Region, s.Day, s.Amount] = conPeek(all, i);
+    s.insert();
+}
+Sale_ regions, one;
+while select Region from regions group by Region
+{
+    str line = regions.Region;
+    for (int m = 1; m <= 3; m++)
+    {
+        date first = mkDate(1, m, 2026), last = endMth(first);
+        select sum(Amount) from one where one.Region == regions.Region && one.Day >= first && one.Day <= last;
+        line += strFmt(" %1", one.Amount);
+    }
+    info(line);
+}
+=> north 15.00 0.00 7.00
+=> south 0.00 20.00 0.00
+
+### remove-duplicates | By hand: from a a b a c c the first of each stays, so 3 of 6 rows go
+@table Entry_: Name str 10
+Entry_ row, first, other;
+container names = ["a", "a", "b", "a", "c", "c"];
+for (int i = 1; i <= conLen(names); i++)
+{
+    row.Name = conPeek(names, i);
+    row.insert();
+}
+while select minof(RecId) from first group by Name
+{
+    delete_from other where other.Name == first.Name && other.RecId != first.RecId;
+    info(strFmt("%1 %2", first.Name, other.RowCount()));
+}
+select count(RecId) from row;
+info(strFmt("%1", row.RecId));
+=> a 2
+=> b 0
+=> c 1
+=> 3
+
+### update-or-insert | By hand: counting the words of "to be or not to be" gives be 2, not 1, or 1, to 2
+@table WordCount: Word str 20, Times int | Word
+class Counter_
+{
+    public static void count(str _word)
+    {
+        WordCount w;
+        ttsbegin;
+        select firstonly forupdate w where w.Word == _word;
+        w.Times++;
+        if (w)
+        {
+            w.update();
+        }
+        else
+        {
+            w.Word = _word;
+            w.insert();
+        }
+        ttscommit;
+    }
+    public static void main(Args _args)
+    {
+        container words = str2Con("to be or not to be", " ");
+        for (int i = 1; i <= conLen(words); i++) Counter_::count(conPeek(words, i));
+        WordCount w;
+        while select w order by Word info(strFmt("%1 %2", w.Word, w.Times));
+    }
+}
+=> be 2
+=> not 1
+=> or 1
+=> to 2
+
+### running-balance | By hand: 100, -30, 50 and -120 give the balances 100, 70, 120 and 0, and the lowest one is 0
+@table Movement: No int, Amount real | No
+Movement m;
+container amounts = [100, -30, 50, -120];
+for (int i = conLen(amounts); i; i--)
+{
+    m.No = i;
+    m.Amount = conPeek(amounts, i);
+    m.insert();
+}
+real balance, lowest = 999999;
+while select m order by No
+{
+    balance += m.Amount;
+    lowest = min(lowest, balance);
+    info(strFmt("%1 %2", m.Amount, balance));
+}
+info(strFmt("%1", lowest));
+=> 100.00 100.00
+=> -30.00 70.00
+=> 50.00 120.00
+=> -120.00 0.00
+=> 0.00
+
+### best-of-group | By hand: the two largest amounts are 9 and 7 for A, 8 for B
+@table Order_: Customer str 10, Amount int
+Order_ o, customers, best;
+container all = [["A", 3], ["B", 8], ["A", 9], ["A", 7], ["A", 1]];
+for (int i = 1; i <= conLen(all); i++)
+{
+    [o.Customer, o.Amount] = conPeek(all, i);
+    o.insert();
+}
+while select customers group by Customer
+{
+    int n;
+    str line = customers.Customer;
+    while select best order by Amount desc where best.Customer == customers.Customer
+    {
+        n++;
+        if (n > 2) break;
+        line += " " + int2Str(best.Amount);
+    }
+    info(line);
+    n = 0;
+}
+=> A 9 7
+=> B 8
+
+### number-gaps | By hand: 1 2 5 6 9 have the gaps 3-4 and 7-8
+@table Number_: No int | No
+Number_ n, next;
+container numbers = [9, 1, 5, 2, 6];
+for (int i = 1; i <= conLen(numbers); i++)
+{
+    n.No = conPeek(numbers, i);
+    n.insert();
+}
+while select n order by No
+    notexists join next where next.No == n.No + 1
+{
+    Number_ after;
+    select minof(No) from after where after.No > n.No;
+    if (after.No) info(strFmt("%1-%2", n.No + 1, after.No - 1));
+}
+=> 3-4
+=> 7-8
+
+### on-hand | By hand: A has 10 - 4 = 6, B 5 - 5 = 0, and C was never moved
+@table Item_: Id str 10 | Id
+@table Moved: Id str 10, Qty int
+class OnHand
+{
+    public static void main(Args _args)
+    {
+        Item_ item;
+        Moved moved;
+        container items = ["A", "B", "C"], moves = [["A", 10], ["B", 5], ["A", -4], ["B", -5]];
+        for (int i = 1; i <= conLen(items); i++)
+        {
+            item.Id = conPeek(items, i);
+            item.insert();
+        }
+        for (int i = 1; i <= conLen(moves); i++)
+        {
+            [moved.Id, moved.Qty] = conPeek(moves, i);
+            moved.insert();
+        }
+        while select Id from item group by Id join sum(Qty) from moved where moved.Id == item.Id info(strFmt("%1 %2", item.Id, moved.Qty));
+        while select item notexists join moved where moved.Id == item.Id info(item.Id + " never");
+        while select item exists join moved where moved.Id == item.Id && moved.Qty < -4 info(item.Id + " large");
+    }
+}
+=> A 6
+=> B 0
+=> C never
+=> B large
+
+### credit-limit | By hand: with a limit of 1000 and 700 open, an order of 200 passes, one of 200 more does not, and with 100 it passes again
+class CreditCheck
+{
+    real limit, open;
+    public void new(real _limit, real _open)
+    {
+        limit = _limit;
+        open = _open;
+    }
+    public boolean check(real _amount)
+    {
+        boolean ret = true;
+        if (_amount <= 0) ret = checkFailed("The amount must be above zero");
+        if (open + _amount > limit) ret = ret && checkFailed(strFmt("%1 too much", open + _amount - limit));
+        if (ret) open += _amount;
+        return ret;
+    }
+    public static void main(Args _args)
+    {
+        CreditCheck c = new CreditCheck(1000, 700);
+        str line;
+        container amounts = [200, 200, 100, 0];
+        for (int i = 1; i <= conLen(amounts); i++) line += c.check(conPeek(amounts, i)) ? "y" : "n";
+        info(line);
+    }
+}
+=> 100.00 too much
+=> The amount must be above zero
+=> ynyn
+
+### csv-line | RFC 4180: 1,"Smith, John","said ""hi""",, has the fields 1 / Smith, John / said "hi" / empty / empty
+class CsvReader
+{
+    public static container read(str _line)
+    {
+        container fields;
+        str field;
+        boolean isQuoted;
+        for (int i = 1; i <= strLen(_line); i++)
+        {
+            str c = subStr(_line, i, 1);
+            if (c == "\"")
+            {
+                if (isQuoted && subStr(_line, i + 1, 1) == "\"")
+                {
+                    field += c;
+                    i++;
+                }
+                else isQuoted = !isQuoted;
+            }
+            else if (c == "," && !isQuoted)
+            {
+                fields += field;
+                field = "";
+            }
+            else field += c;
+        }
+        return fields + [field];
+    }
+    public static void main(Args _args)
+    {
+        container c = CsvReader::read("1,\"Smith, John\",\"said \"\"hi\"\"\",,");
+        for (int i = 1; i <= conLen(c); i++) info(strFmt("%1: [%2]", i, conPeek(c, i)));
+    }
+}
+=> 1: [1]
+=> 2: [Smith, John]
+=> 3: [said "hi"]
+=> 4: []
+=> 5: []
+
+### text-template | By hand: each {name} is replaced by its value, and an unknown one stays
+str fill(str _template, Map _values)
+{
+    str result;
+    int at = 1;
+    while (at <= strLen(_template))
+    {
+        int open = strScan(_template, "{", at, strLen(_template)), close = open ? strScan(_template, "}", open, strLen(_template)) : 0;
+        if (!close) return result + subStr(_template, at, strLen(_template));
+        str name = subStr(_template, open + 1, close - open - 1);
+        result += subStr(_template, at, open - at);
+        if (_values.exists(name)) result += _values.lookup(name);
+        else result += "{" + name + "}";
+        at = close + 1;
+    }
+    return result;
+}
+Map values = new Map(Types::String, Types::String);
+values.insert("customer", "Ann");
+values.insert("days", "14");
+info(fill("Dear {customer}, please pay within {days} days. {sign}!", values));
+=> Dear Ann, please pay within 14 days. {sign}!
+
+### working-days | By hand: December 2026 has 23 days from Monday to Friday, and 21 without 25 and 28 December
+int workDays(date _from, date _to, Set _free)
+{
+    int n;
+    for (date d = _from; d <= _to; d++) if (dayOfWk(d) < 6 && !_free.in(d)) n++;
+    return n;
+}
+Set free = new Set(Types::Date);
+info(int2Str(workDays(1\12\2026, 31\12\2026, free)));
+free.add(25\12\2026);
+free.add(28\12\2026);
+free.add(26\12\2026);
+info(int2Str(workDays(1\12\2026, 31\12\2026, free)));
+=> 23
+=> 21
+
+### due-dates | By hand: 31 January 2026 with 30 days is 2 March, end of month and 10 days is 10 February, and the next 15th is 15 February
+class PaymentTerm_
+{
+    public static date due(date _invoice, str _term)
+    {
+        switch (_term)
+        {
+            case "N30": return _invoice + 30;
+            case "EOM10": return endMth(_invoice) + 10;
+            case "DAY15":
+                date d = mkDate(15, mthOfYr(_invoice), year(_invoice));
+                return d >= _invoice ? d : nextMth(d);
+        }
+        throw error(strFmt("Unknown term %1", _term));
+    }
+    public static void main(Args _args)
+    {
+        container terms = ["N30", "EOM10", "DAY15", "X"];
+        try
+        {
+            for (int i = 1; i <= conLen(terms); i++) info(date2Str(PaymentTerm_::due(31\1\2026, conPeek(terms, i)), 321, DateDay::Digits2, DateSeparator::Hyphen, DateMonth::Digits2, DateSeparator::Hyphen, DateYear::Digits4));
+        }
+        catch
+        {
+            info("stopped");
+        }
+    }
+}
+=> 2026-03-02
+=> 2026-02-10
+=> 2026-02-15
+=> Unknown term X
+=> stopped
+
+### observer | By hand: both handlers get 5 and 7, and after one of them has left, the other gets 1 alone
+class Meter
+{
+    int value;
+    delegate void changed(int _old, int _new)
+    {
+    }
+    public void set(int _value)
+    {
+        int old = value;
+        value = _value;
+        this.changed(old, value);
+    }
+}
+class Watcher
+{
+    int sum;
+    str name;
+    public void new(str _name)
+    {
+        name = _name;
+    }
+    public void onChanged(int _old, int _new)
+    {
+        sum += _new - _old;
+        info(strFmt("%1 %2>%3 %4", name, _old, _new, sum));
+    }
+    public static void main(Args _args)
+    {
+        Meter m = new Meter();
+        Watcher a = new Watcher("a"), b = new Watcher("b");
+        m.changed += eventhandler(a.onChanged);
+        m.set(5);
+        m.changed -= eventhandler(a.onChanged);
+        m.changed += eventhandler(b.onChanged);
+        m.set(7);
+        m.set(1);
+    }
+}
+=> a 0>5 5
+=> b 5>7 2
+=> b 7>1 -4
+
+### strategy | By hand: 200 is 180 with 10 % off, 170 with 30 off, and never below 0
+interface IDiscount
+{
+    public real price(real _amount)
+    {
+    }
+}
+class PercentOff implements IDiscount
+{
+    real percent;
+    public void new(real _percent)
+    {
+        percent = _percent;
+    }
+    public real price(real _amount)
+    {
+        return _amount * (100 - percent) / 100;
+    }
+}
+class AmountOff implements IDiscount
+{
+    real off;
+    public void new(real _off)
+    {
+        off = _off;
+    }
+    public real price(real _amount)
+    {
+        return max(_amount - off, 0);
+    }
+}
+class Shop
+{
+    public static void main(Args _args)
+    {
+        List all = new List(Types::Class);
+        all.addEnd(new PercentOff(10));
+        all.addEnd(new AmountOff(30));
+        container amounts = [200, 20];
+        for (int i = 1; i <= conLen(amounts); i++)
+        {
+            ListEnumerator e = all.getEnumerator();
+            while (e.moveNext())
+            {
+                IDiscount d = e.current();
+                info(num2Str(d.price(conPeek(amounts, i)), 0, 2, 1, 0));
+            }
+        }
+    }
+}
+=> 180.00
+=> 170.00
+=> 18.00
+=> 0.00
+
+### visitor | By hand: the tree (2 + 3) * 4 has the value 20, 2 operators and the text ((2+3)*4)
+abstract class Expr
+{
+    abstract public void accept(Visitor_ _v)
+    {
+    }
+}
+class NumberExpr extends Expr
+{
+    public int value;
+    public void new(int _value)
+    {
+        value = _value;
+    }
+    public void accept(Visitor_ _v)
+    {
+        _v.number(this);
+    }
+}
+class BinaryExpr extends Expr
+{
+    public Expr left, right;
+    public str op;
+    public void new(Expr _left, str _op, Expr _right)
+    {
+        left = _left;
+        op = _op;
+        right = _right;
+    }
+    public void accept(Visitor_ _v)
+    {
+        _v.binary(this);
+    }
+}
+abstract class Visitor_
+{
+    abstract public void number(NumberExpr _e)
+    {
+    }
+    public void binary(BinaryExpr _e)
+    {
+        _e.left.accept(this);
+        _e.right.accept(this);
+    }
+}
+class Calculate extends Visitor_
+{
+    container stack;
+    public int operators;
+    public void number(NumberExpr _e)
+    {
+        stack += _e.value;
+    }
+    public void binary(BinaryExpr _e)
+    {
+        super(_e);
+        int b = conPeek(stack, conLen(stack)), a = conPeek(stack, conLen(stack) - 1);
+        stack = conDel(stack, conLen(stack) - 1, 2);
+        stack += _e.op == "+" ? a + b : a * b;
+        operators++;
+    }
+    public int result()
+    {
+        return conPeek(stack, 1);
+    }
+}
+class Print_ extends Visitor_
+{
+    public str text;
+    public void number(NumberExpr _e)
+    {
+        text += int2Str(_e.value);
+    }
+    public void binary(BinaryExpr _e)
+    {
+        text += "(";
+        _e.left.accept(this);
+        text += _e.op;
+        _e.right.accept(this);
+        text += ")";
+    }
+    public static void main(Args _args)
+    {
+        Expr e = new BinaryExpr(new BinaryExpr(new NumberExpr(2), "+", new NumberExpr(3)), "*", new NumberExpr(4));
+        Calculate c = new Calculate();
+        Print_ p = new Print_();
+        e.accept(c);
+        e.accept(p);
+        info(strFmt("%1 %2 %3", p.text, c.result(), c.operators));
+    }
+}
+=> ((2+3)*4) 20 2
+
+### turnstile | By hand: push, coin, coin, push, push goes locked, unlocked, unlocked, locked, locked. Two pushes fail
+class Turnstile
+{
+    str state = "locked";
+    int refused;
+    Map rules = new Map(Types::String, Types::String);
+    public void new()
+    {
+        rules.insert("locked coin", "unlocked");
+        rules.insert("unlocked coin", "unlocked");
+        rules.insert("unlocked push", "locked");
+    }
+    public str event(str _event)
+    {
+        str key = strFmt("%1 %2", state, _event);
+        if (rules.exists(key)) state = rules.lookup(key);
+        else refused++;
+        return state;
+    }
+    public static void main(Args _args)
+    {
+        Turnstile t = new Turnstile();
+        container events = ["push", "coin", "coin", "push", "push"];
+        for (int i = 1; i <= conLen(events); i++) info(t.event(conPeek(events, i)));
+        info(strFmt("%1", t.failures()));
+    }
+    public int failures()
+    {
+        return refused;
+    }
+}
+=> locked
+=> unlocked
+=> unlocked
+=> locked
+=> locked
+=> 2
+
+### undo | By hand: 0 +5 *3 -4 is 11. Two steps back is 5, one step forward again is 15
+class Calculator_
+{
+    int value;
+    container done, undone;
+    public Calculator_ enter(str _op, int _n)
+    {
+        done += [value];
+        undone = conNull();
+        switch (_op)
+        {
+            case "+": value += _n; break;
+            case "-": value -= _n; break;
+            case "*": value *= _n; break;
+        }
+        return this;
+    }
+    public Calculator_ undo()
+    {
+        undone += [value];
+        value = conPeek(done, conLen(done));
+        done = conDel(done, conLen(done), 1);
+        return this;
+    }
+    public Calculator_ redo()
+    {
+        done += [value];
+        value = conPeek(undone, conLen(undone));
+        undone = conDel(undone, conLen(undone), 1);
+        return this;
+    }
+    public int parmValue()
+    {
+        return value;
+    }
+    public static void main(Args _args)
+    {
+        Calculator_ c = new Calculator_();
+        info(int2Str(c.enter("+", 5).enter("*", 3).enter("-", 4).parmValue()));
+        info(int2Str(c.undo().undo().parmValue()));
+        info(int2Str(c.redo().parmValue()));
+    }
+}
+=> 11
+=> 5
+=> 15
+
+### decorator | By hand: coffee 2.00 with milk 0.50 and twice sugar 0.10 is 2.70
+class Drink
+{
+    public real price()
+    {
+        return 2;
+    }
+    public str text()
+    {
+        return "coffee";
+    }
+}
+class Extra extends Drink
+{
+    Drink inner;
+    str name;
+    real more;
+    public static Extra with(Drink _inner, str _name, real _more)
+    {
+        Extra e = new Extra();
+        e.init(_inner, _name, _more);
+        return e;
+    }
+    public void init(Drink _inner, str _name, real _more)
+    {
+        inner = _inner;
+        name = _name;
+        more = _more;
+    }
+    public real price()
+    {
+        return inner.price() + more;
+    }
+    public str text()
+    {
+        return inner.text() + "+" + name;
+    }
+    public static void main(Args _args)
+    {
+        Drink d = Extra::with(Extra::with(Extra::with(new Drink(), "milk", 0.5), "sugar", 0.1), "sugar", 0.1);
+        info(strFmt("%1 %2", d.text(), d.price()));
+    }
+}
+=> coffee+milk+sugar+sugar 2.70
+
+### pack-unpack | By hand: a version of 2 gives all three values back, version 1 has no name, an unknown version is refused
+class Settings_
+{
+    int count;
+    str name = "none";
+    boolean isOpen;
+    #define.CurrentVersion(2)
+    #define.Version1(1)
+    #localmacro.CurrentList
+        count,
+        isOpen,
+        name
+    #endmacro
+    public container pack()
+    {
+        return [#CurrentVersion, #CurrentList];
+    }
+    public boolean unpack(container _packed)
+    {
+        int version = conPeek(_packed, 1);
+        switch (version)
+        {
+            case #CurrentVersion:
+                [version, #CurrentList] = _packed;
+                return true;
+            case #Version1:
+                [version, count, isOpen] = _packed;
+                return true;
+        }
+        return false;
+    }
+    public void set(int _count, str _name, boolean _isOpen)
+    {
+        count = _count;
+        name = _name;
+        isOpen = _isOpen;
+    }
+    public str text()
+    {
+        return strFmt("%1 %2 %3", count, name, isOpen ? "open" : "closed");
+    }
+    public static void main(Args _args)
+    {
+        Settings_ a = new Settings_(), b = new Settings_(), c = new Settings_();
+        a.set(7, "seven", true);
+        info(b.unpack(a.pack()) ? b.text() : "refused");
+        info(c.unpack([1, 3, true]) ? c.text() : "refused");
+        info(c.unpack([9]) ? c.text() : "refused");
+    }
+}
+=> 7 seven open
+=> 3 none open
+=> refused
+
+### retry-limit | By hand: the third try works, and a try that never works stops after 5
+class Unstable
+{
+    int left;
+    public void new(int _failures)
+    {
+        left = _failures;
+    }
+    public str work()
+    {
+        int tries;
+        try
+        {
+            tries++;
+            if (left)
+            {
+                left--;
+                throw Exception::Deadlock;
+            }
+        }
+        catch (Exception::Deadlock)
+        {
+            if (tries < 5) retry;
+            return strFmt("gave up after %1", tries);
+        }
+        return strFmt("done after %1", tries);
+    }
+    public static void main(Args _args)
+    {
+        info(new Unstable(2).work());
+        info(new Unstable(99).work());
+    }
+}
+=> done after 3
+=> gave up after 5
+
+### nested-transactions | By hand: the inner block does not save alone. After the error, no row of both blocks is there, and the level is 0
+@table Note_: Text str 20
+void write(str _text, boolean _fails)
+{
+    Note_ n;
+    ttsbegin;
+    n.Text = _text;
+    n.insert();
+    info(strFmt("level %1", appl.ttsLevel()));
+    if (_fails) throw error("no");
+    ttscommit;
+}
+Note_ all;
+try
+{
+    ttsbegin;
+    write("one", false);
+    write("two", true);
+    ttscommit;
+}
+catch (Exception::Error)
+{
+    select count(RecId) from all;
+    info(strFmt("%1 rows, level %2", all.RecId, appl.ttsLevel()));
+}
+ttsbegin;
+write("three", false);
+ttscommit;
+select count(RecId) from all;
+info(strFmt("%1 rows", all.RecId));
+=> level 2
+=> level 2
+=> no
+=> 0 rows, level 0
+=> level 2
+=> 1 rows
+
+### archive | By hand: of 5 rows, the 3 that are closed move to the archive, with a sum of 60
+@table Work_: Id int, Amount int, Closed NoYes | Id
+@table Archive_: Id int, Amount int | Id
+Work_ w;
+Archive_ a;
+for (int i = 1; i <= 5; i++)
+{
+    w.Id = i;
+    w.Amount = i * 10;
+    w.Closed = i mod 2 == 0 || i == 1 ? NoYes::No : NoYes::Yes;
+    if (i == 2) w.Closed = NoYes::Yes;
+    if (i == 5) w.Amount = 10;
+    w.insert();
+}
+ttsbegin;
+insert_recordset a (Id, Amount) select Id, Amount from w where w.Closed == NoYes::Yes;
+info(strFmt("%1 moved", a.RowCount()));
+delete_from w exists join a where a.Id == w.Id;
+ttscommit;
+Work_ left;
+Archive_ sums;
+select count(RecId) from left;
+select sum(Amount) from sums;
+info(strFmt("%1 left, sum %2", left.RecId, sums.Amount));
+=> 3 moved
+=> 2 left, sum 60
+
+### lru-cache | By hand: with room for 2, a and b go in, a is read, c takes the place of b
+class Cache_
+{
+    int size;
+    Map values = new Map(Types::String, Types::Integer);
+    List order = new List(Types::String);
+    public void new(int _size)
+    {
+        size = _size;
+    }
+    void touch(str _key, boolean _isGone = false)
+    {
+        List next = new List(Types::String);
+        ListEnumerator e = order.getEnumerator();
+        while (e.moveNext()) if (e.current() != _key) next.addEnd(e.current());
+        if (!_isGone) next.addEnd(_key);
+        order = next;
+    }
+    public void put(str _key, int _value)
+    {
+        values.insert(_key, _value);
+        this.touch(_key);
+        if (values.elements() <= size) return;
+        ListEnumerator e = order.getEnumerator();
+        e.moveNext();
+        str oldest = e.current();
+        values.remove(oldest);
+        this.touch(oldest, true);
+    }
+    public int get(str _key)
+    {
+        if (!values.exists(_key)) return -1;
+        this.touch(_key);
+        return values.lookup(_key);
+    }
+    public static void main(Args _args)
+    {
+        Cache_ c = new Cache_(2);
+        c.put("a", 1);
+        c.put("b", 2);
+        info(int2Str(c.get("a")));
+        c.put("c", 3);
+        info(strFmt("%1 %2 %3", c.get("a"), c.get("b"), c.get("c")));
+    }
+}
+=> 1
+=> 1 -1 3
+
+### priority-tasks | By hand: tasks with the same priority keep their order: c, a, d, b
+class TaskList_
+{
+    Map byPriority = new Map(Types::Integer, Types::Class);
+    public void add(int _priority, str _name)
+    {
+        if (!byPriority.exists(_priority)) byPriority.insert(_priority, new List(Types::String));
+        List names = byPriority.lookup(_priority);
+        names.addEnd(_name);
+    }
+    public static void main(Args _args)
+    {
+        TaskList_ t = new TaskList_();
+        t.add(2, "a");
+        t.add(3, "b");
+        t.add(1, "c");
+        t.add(2, "d");
+        info(t.text());
+    }
+    public str text()
+    {
+        str result;
+        MapEnumerator e = byPriority.getEnumerator();
+        while (e.moveNext())
+        {
+            List names = e.currentValue();
+            ListEnumerator n = names.getEnumerator();
+            while (n.moveNext()) result += n.current();
+        }
+        return result;
+    }
+}
+=> cadb
+
+### invoice-discount | By hand: 3 x 19.99 = 59.97, 2 x 5.55 less 10 % = 9.99, together 69.96. With 20 % tax of 13.99 it is 83.95
+class InvoiceLine_
+{
+    real qty, price, percent;
+    public static InvoiceLine_ of(real _qty, real _price, real _percent = 0)
+    {
+        InvoiceLine_ l = new InvoiceLine_();
+        l.parmAll(_qty, _price, _percent);
+        return l;
+    }
+    public void parmAll(real _qty, real _price, real _percent)
+    {
+        qty = _qty;
+        price = _price;
+        percent = _percent;
+    }
+    public real amount()
+    {
+        return decRound(qty * price * (1 - percent / 100), 2);
+    }
+    public static void main(Args _args)
+    {
+        InvoiceLine_ lines[2];
+        lines[1] = InvoiceLine_::of(3, 19.99);
+        lines[2] = InvoiceLine_::of(2, 5.55, 10);
+        real net;
+        for (int i = 1; i <= 2; i++)
+        {
+            InvoiceLine_ line = lines[i];
+            net += line.amount();
+        }
+        real tax = decRound(net * 0.2, 2);
+        info(strFmt("%1 %2 %3", net, tax, net + tax));
+    }
+}
+=> 69.96 13.99 83.95
+
+### settlement | By hand: a payment of 100 pays 60 and 40 of the 70 of the second invoice, so 30 and 20 stay open
+@table Open_: Invoice str 10, DueDate date, Amount real | Invoice
+Open_ o;
+container all = [["I2", 5\2\2026, 70], ["I1", 1\2\2026, 60], ["I3", 9\2\2026, 20]];
+for (int i = 1; i <= conLen(all); i++)
+{
+    [o.Invoice, o.DueDate, o.Amount] = conPeek(all, i);
+    o.insert();
+}
+real payment = 100;
+ttsbegin;
+while select forupdate o order by DueDate
+{
+    real part = min(payment, o.Amount);
+    o.Amount -= part;
+    payment -= part;
+    if (o.Amount) o.update();
+    else o.delete();
+    if (!payment) break;
+}
+ttscommit;
+while select o order by Invoice info(strFmt("%1 %2", o.Invoice, o.Amount));
+=> I2 30.00
+=> I3 20.00
+
+### warehouse-transfer | By hand: 10 in A1. Two moves of 6 to B1: the first is done, the second finds only 4
+@table Bin_: Place str 10, Qty int | Place
+class Warehouse
+{
+    static void move(str _from, str _to, int _qty)
+    {
+        Bin_ from, to;
+        ttsbegin;
+        update_recordset from setting Qty = from.Qty - _qty where from.Place == _from && from.Qty >= _qty;
+        if (!from.RowCount()) throw error(strFmt("Not %1 in %2", _qty, _from));
+        update_recordset to setting Qty = to.Qty + _qty where to.Place == _to;
+        ttscommit;
+    }
+    public static void main(Args _args)
+    {
+        Bin_ b;
+        b.Place = "A1";
+        b.Qty = 10;
+        b.insert();
+        b.Place = "B1";
+        b.Qty = 0;
+        b.insert();
+        for (int i = 1; i <= 2; i++)
+        {
+            try
+            {
+                Warehouse::move("A1", "B1", 6);
+                info("moved");
+            }
+            catch
+            {
+                info("stopped");
+            }
+        }
+        while select b order by Place info(strFmt("%1 %2", b.Place, b.Qty));
+    }
+}
+=> moved
+=> Not 6 in A1
+=> stopped
+=> A1 4
+=> B1 6
