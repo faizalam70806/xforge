@@ -65,6 +65,8 @@ export interface Buffer {
   forUpdate?: boolean;
   /** The key of its rows, for a temporary table. */
   temp?: string;
+  /** The key of its connection, for a record with setConnection. */
+  link?: string;
   /** Where next goes on. */
   cursor?: Cursor;
   /** The records that the last statement for many records changed. */

@@ -1,10 +1,10 @@
-// [PreHandlerFor], [PostHandlerFor] and [DataEventHandler]. For each method that has handlers, this file writes X++ code
+// [PreHandlerFor], [PostHandlerFor], [DataEventHandler] and the handlers for the events of a form. For each method that has handlers, this file writes X++ code
 // that calls them: an extension with Chain of Command around a method, and a static class for the events of a table.
 
 import type { Attribute, ClassDecl, MethodDecl } from '../ast.ts';
 import { BUILTINS } from '../builtins.ts';
 import type { FileUnit } from '../checker.ts';
-import { findAttribute, nameArgument, systemMember } from '../classes.ts';
+import { findAttribute, nameArgument, systemAttribute, systemMember } from '../classes.ts';
 import type { DiagnosticBag, SourceFile } from '../source.ts';
 import { typeName } from '../types.ts';
 
@@ -40,6 +40,36 @@ const EVENTS: Record<string, { before: string; after: string; parameters: string
   modifiedField: { before: 'ModifyingField', after: 'ModifiedField', parameters: 'FieldId _field', returns: 'void', args: 'ModifyFieldEventArgs' },
 };
 
+/**
+ * The events of a form that have a method of the same meaning: an event with -ing runs before the method, the other ones after it.
+ * The names come from public code of Dynamics 365. Whether a handler runs before or after code behind super() in the form itself is unverified.
+ */
+const FORM_EVENTS: Record<string, { type: string; sender: string; args: string; events: Record<string, [method: string, isAfter: boolean]> }> = {
+  FormEventHandler: {
+    type: 'formeventtype', sender: 'xformrun', args: 'FormEventArgs',
+    events: { Initializing: ['init', false], Initialized: ['init', true], PostRun: ['run', true], Closing: ['close', false] },
+  },
+  FormDataSourceEventHandler: {
+    type: 'formdatasourceeventtype', sender: 'formdatasource', args: 'FormDataSourceEventArgs',
+    events: {
+      Initialized: ['init', true], Activated: ['active', true], Creating: ['create', false], Created: ['create', true], InitValue: ['initValue', true], Writing: ['write', false], Written: ['write', true],
+      Deleting: ['delete', false], Deleted: ['delete', true], QueryExecuting: ['executeQuery', false], QueryExecuted: ['executeQuery', true],
+    },
+  },
+  FormControlEventHandler: { type: 'formcontroleventtype', sender: 'formcontrol', args: 'FormControlEventArgs', events: { Clicked: ['clicked', true] } },
+};
+/** The methods of forms with parameters or a result. */
+const FORM_METHODS: Record<string, { returns: string; parameter?: [type: string, name: string] }> = { active: { returns: 'int' }, create: { returns: 'void', parameter: ['boolean', '_append'] } };
+
+interface FormHandler {
+  /** What ExtensionOf needs, such as formStr(Orders). */
+  target: string;
+  method: string;
+  isAfter: boolean;
+  args: string;
+  handler: Handler;
+}
+
 export interface Generated {
   file: SourceFile;
   /** Puts what is wrong with the written code where the handlers are. */
@@ -50,11 +80,43 @@ export function writeHandlers(units: FileUnit[]): Generated | undefined {
   const around = new Map<string, Around>();
   const events = new Map<string, Map<string, { before: Handler[]; after: Handler[] }>>();
   const all: Handler[] = [];
+  const onForms: FormHandler[] = [];
   const classes = new Map(units.flatMap((u) => u.ast.classes.map((c): [string, { decl: ClassDecl; unit: FileUnit }] => [(u.table ? u.name : c.name).toLowerCase(), { decl: c, unit: u }])));
 
   for (const { ast, bag } of units) {
     for (const cls of ast.classes) {
       for (const method of cls.methods) {
+        for (const [name, kind] of Object.entries(FORM_EVENTS)) {
+          for (const attribute of method.attributes.filter((a) => systemAttribute(a.name) === name)) {
+            const wrong = (message: string): void => bag.add('name', message, attribute.start, attribute.end);
+            const [place, type] = attribute.args;
+            const by = { FormEventHandler: 'formstr', FormDataSourceEventHandler: 'formdatasourcestr', FormControlEventHandler: 'formcontrolstr' }[name];
+            const target = nameArgument(place);
+            if (!target || target.by !== by || type?.k !== 'staticMember' || type.cls.toLowerCase() !== kind.type) {
+              wrong(`${name} needs ${{ formstr: 'formStr(Orders) and a value such as FormEventType::Initialized', formdatasourcestr: 'formDataSourceStr(Orders, SalesTable) and a value such as FormDataSourceEventType::Activated', formcontrolstr: 'formControlStr(Orders, PostButton) and FormControlEventType::Clicked' }[by!]}.`);
+              continue;
+            }
+            const event = Object.entries(kind.events).find(([e]) => e.toLowerCase() === type.name.toLowerCase())?.[1];
+            if (!event) {
+              bag.unsupported(`${type.cls}::${type.name}`, type.start, type.end);
+              continue;
+            }
+            const [sender, args] = method.params.map((p) => p.type.name.toLowerCase());
+            if (method.params.length !== 2 || sender !== kind.sender || args !== kind.args.toLowerCase()) {
+              wrong(`${method.name} needs two parameters: ${{ xformrun: 'xFormRun', formdatasource: 'FormDataSource', formcontrol: 'FormControl' }[kind.sender]} sender, ${kind.args} e.`);
+              continue;
+            }
+            const isStatic = method.modifiers.includes('static');
+            const own = nameArgument(findAttribute(cls.attributes, 'ExtensionOf')?.args[0]);
+            if (!isStatic && (own?.by !== 'formstr' || own.name.toLowerCase() !== target.name.toLowerCase())) {
+              wrong(`A method with ${name} must be static, or belong to an extension of the form ${target.name}.`);
+              continue;
+            }
+            const handler: Handler = { call: isStatic ? `${cls.name}::${method.name}` : `element.${method.name}`, attribute, bag };
+            onForms.push({ target: bag.file.text.slice(place.start, place.end), method: event[0], isAfter: event[1], args: kind.args, handler });
+            all.push(handler);
+          }
+        }
         for (const name of ['PreHandlerFor', 'PostHandlerFor', 'DataEventHandler'] as const) {
           const attribute = findAttribute(method.attributes, name);
           if (!attribute) continue;
@@ -130,6 +192,20 @@ export function writeHandlers(units: FileUnit[]): Generated | undefined {
     parts.push(`[ExtensionOf(${list[0].isTable ? 'tableStr' : 'classStr'}(${owner}))]\nfinal class ${owner}PlaygroundHandlers_Extension\n{\n${methods.join('\n')}}\n`);
   }
   for (const [table, list] of events) parts.push(`static class ${eventsOf(table)}\n{\n${[...list].map(([method, h]) => raise(table, method, h)).join('\n')}}\n`);
+  const byTarget = new Map<string, FormHandler[]>();
+  for (const h of onForms) {
+    const key = h.target.toLowerCase().replace(/\s+/g, '');
+    byTarget.set(key, [...(byTarget.get(key) ?? []), h]);
+  }
+  for (const list of byTarget.values()) {
+    const methods = [...new Set(list.map((h) => h.method))].map((method) => {
+      const { returns, parameter } = FORM_METHODS[method] ?? { returns: 'void' };
+      const calls = (isAfter: boolean): string => list.filter((h) => h.method === method && h.isAfter === isAfter).map((h) => `        ${h.handler.call}(this, new ${h.args}());\n`).join('');
+      const next = `next ${method}(${parameter?.[1] ?? ''});`;
+      return `    public ${returns} ${method}(${parameter?.join(' ') ?? ''})\n    {\n${calls(false)}        ${returns === 'void' ? next : `${returns} playgroundResult = ${next}`}\n${calls(true)}${returns === 'void' ? '' : '        return playgroundResult;\n'}    }\n`;
+    });
+    parts.push(`[ExtensionOf(${list[0].target})]\nfinal class PlaygroundFormEvents${parts.length}_Extension\n{\n${methods.join('\n')}}\n`);
+  }
   return {
     file: { id: HANDLER_FILE, name: 'handlers', text: parts.join('\n') },
     report: (bag) => {

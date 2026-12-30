@@ -42,6 +42,11 @@ const INVOICES: [string, string, string, string, string, string, string, string,
   ['CI-0005', '2026-01-20', '2026-02-19', 'SO-1002', 'C0003', 'Greenfield Garden Supplies', '20', 'D30', 'EUR', [['A220', 'Rain cape', 25, 32], ['S200', 'Delivery', 1, 9.5]]],
   ['CI-0006', '2026-02-10', '2026-02-20', '', 'C0006', 'Blue Door Books', '30', 'D10', 'EUR', [['', 'Gift wrapping', 1, 75.25]]],
 ];
+/** Code, name, next number, format, continuous. */
+const SEQUENCES: [string, string, number, string, string][] = [
+  ['Cust', 'Customer accounts', 10, 'C####', 'No'], ['Sales', 'Sales orders', 1009, 'SO-####', 'No'], ['Purch', 'Purchase orders', 2005, 'PO-####', 'No'],
+  ['CustInv', 'Customer invoices', 7, 'CI-####', 'Yes'], ['GenJrn', 'Journals', 4, 'J-#####', 'Yes'],
+];
 const total = (lines: [string, string, number, number][]): number => round(lines.reduce((sum, [, , qty, price]) => sum + qty * price, 0));
 
 /** Account, date, voucher, invoice, text, type, currency, amount, settled, due, closed. */
@@ -85,6 +90,13 @@ const ROWS: Record<string, Row[]> = {
   CustInvoiceTrans: INVOICES.flatMap(([InvoiceId, InvoiceDate, , SalesId, , , , , CurrencyCode, lines]) => lines.map(([ItemId, Name, Qty, SalesPrice], i) => company({
     InvoiceId, InvoiceDate, LineNum: i + 1, SalesId, ItemId, Name, InventDimId: ItemId.startsWith('A') ? 'D000001' : '', Qty, SalesPrice, LineAmount: round(Qty * SalesPrice), CurrencyCode,
   }))),
+  NumberSequenceTable: SEQUENCES.map(([NumberSequence, Txt, NextRec, Format, Continuous]) => company({ NumberSequence, Txt, Lowest: 1, Highest: 10 ** Format.replace(/[^#]/g, '').length - 1, NextRec, Format, Continuous, InUse: 'Yes' })),
+  // The first three belong to the parameter tables.
+  NumberSequenceReference: SEQUENCES.map(([code], i) => company({ NumberSequenceDatatype: i + 1, NumberSequenceId: `row:${code}` })),
+  NumberSequenceList: [],
+  CustParameters: [company({ Key: 0 })],
+  SalesParameters: [company({ Key: 0 })],
+  PurchParameters: [company({ Key: 0 })],
   LedgerJournalTable: [
     company({ JournalNum: 'J-00001', JournalName: 'GenJrn', Name: 'Rent of January', JournalType: 'Daily', CurrencyCode: 'EUR', Posted: 'Yes', PostedDateTime: '2026-01-31', JournalTotalDebit: 850, JournalTotalCredit: 850, NumOfLines: 2 }),
     company({ JournalNum: 'J-00002', JournalName: 'GenJrn', Name: 'Costs of February', JournalType: 'Daily', CurrencyCode: 'EUR', Posted: 'No', JournalTotalDebit: 1010.4, JournalTotalCredit: 1010.4, NumOfLines: 4 }),
@@ -101,6 +113,9 @@ const ROWS: Record<string, Row[]> = {
   })),
 };
 
+/** The RecIds that other rows name. */
+const ids = new Map<string, bigint>();
+
 /** An empty cell is the empty value of the type. */
 function valueOf(cell: Cell | undefined, key: string): Value {
   const [type, detail] = key.split(':');
@@ -108,7 +123,7 @@ function valueOf(cell: Cell | undefined, key: string): Value {
   if (type === 'enum') return cell === undefined ? 0 : SYSTEM_ENUM[detail][cell];
   if (type === 'date') return cell ? day() : 0;
   if (type === 'utcdatetime') return cell ? day() * DAY_SECONDS + 17 * 3600 : 0;
-  if (type === 'int64') return BigInt(cell ?? 0);
+  if (type === 'int64') return ids.get(cell as string) ?? BigInt(cell ?? 0);
   if (type === 'real') return decFromNumber(Number(cell ?? 0));
   return cell ?? (type === 'str' ? '' : 0);
 }
@@ -119,13 +134,17 @@ let made: Record<string, StoredTable> | undefined;
 
 function businessRows(): Record<string, StoredTable> {
   let next = FIRST;
+  const seen = (row: Row, id: bigint): bigint => {
+    if (row.NumberSequence) ids.set(`row:${row.NumberSequence}`, id);
+    return id;
+  };
   return (made ??= Object.fromEntries(BUSINESS_TABLES.map((file) => {
     const design: TableDesign = readDesign(splitTableFile(file.text).design)!;
     const types = design.fields.map((f) => keyOf(f.type));
     return [file.name.toLowerCase(), {
       fields: [...SYSTEM_FIELDS.map((f) => f.name), ...design.fields.map((f) => f.name)],
       types: [...SYSTEM_FIELDS.map((f) => typeKey(f.type)), ...types],
-      rows: ROWS[file.name].map((row): Value[] => [next++, 0, row.dataAreaId, 1, 0, '', 0, '', ...design.fields.map((f, i) => valueOf(row[f.name], types[i]))]),
+      rows: ROWS[file.name].map((row): Value[] => [seen(row, next++), 0, row.dataAreaId, 1, 0, '', 0, '', ...design.fields.map((f, i) => valueOf(row[f.name], types[i]))]),
     }];
   })));
 }

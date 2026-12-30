@@ -36,6 +36,15 @@ export interface Data {
   isUsed: boolean;
   sql?: SqlStore;
   disk: Disk;
+  /** The connections that a program has opened beside the main one, by their keys. Each one has a transaction of its own. */
+  links: Record<string, Link>;
+}
+
+export interface Link {
+  tts: number;
+  /** Below 0, so that it is never the number of a transaction of the main connection. */
+  transaction: number;
+  before: Record<string, Before>;
 }
 
 export interface Before {
@@ -72,7 +81,7 @@ const systemTypes = ['int64', 'int', 'str:4', 'int', 'utcdatetime', 'str:20', 'u
 
 export function loadData(program: Program, stored?: StoredData): Data {
   const data: Data = {
-    tables: {}, nextRecId: stored?.nextRecId ?? FIRST_RECID, temporary: {}, nextKey: 1, before: {}, transaction: 0, touched: false, changed: {}, isUsed: false, sql: stored?.sql,
+    tables: {}, nextRecId: stored?.nextRecId ?? FIRST_RECID, temporary: {}, nextKey: 1, before: {}, transaction: 0, touched: false, changed: {}, isUsed: false, links: {}, sql: stored?.sql,
     disk: Object.fromEntries(Object.entries(stored?.files ?? {}).map(([name, text]) => [name.toLowerCase(), { name, text: text ?? '' }])),
   };
   for (const [key, table] of Object.entries(stored?.tables ?? {})) {
@@ -105,7 +114,7 @@ const cut = (v: Value, type: string): Value => (typeof v === 'string' && type.st
 /** The rows of one table in the form for the browser. */
 export function storeTable(program: Program, data: Data, key: string): StoredTable {
   const table = program.classes.find((c) => c.table?.name.toLowerCase() === key)!.table!;
-  const rows = committedRows(data, table.root);
+  const rows = [...committedRows(data.tables[table.root] ?? new Map(), [data.before, ...Object.values(data.links).map((l) => l.before)].flatMap((b) => b[table.root] ?? [])).values()];
   return {
     fields: [...SYSTEM_FIELDS.map((f) => f.name), ...table.fields.map((f) => f.name)],
     types: [...systemTypes, ...table.fields.map((f) => f.type)],
@@ -154,10 +163,10 @@ export function copyRecord(rec: Rec): Rec {
 
 /** Empties a record. What the program told the variable, such as setTmp, stays. */
 export function clearRecord(program: Program, rec: Rec): void {
-  const { temp, forUpdate, skipMethods, periodMode } = rec.b;
+  const { temp, forUpdate, skipMethods, periodMode, link } = rec.b;
   rec.cls = declaredOf(rec);
   rec.f = program.classes[rec.cls as number].fields.slice();
-  rec.b = { temp, forUpdate, skipMethods, periodMode };
+  rec.b = { temp, forUpdate, skipMethods, periodMode, ...(link === undefined ? {} : { link }) };
 }
 
 export function isTemporary(program: Program, rec: Rec): boolean {
@@ -168,6 +177,74 @@ export function isTemporary(program: Program, rec: Rec): boolean {
 export function rowsOf({ program, state: { data } }: Context, rec: Rec): Rows {
   if (isTemporary(program, rec)) return (data.temporary[temporaryKey(data, rec)] ??= new Map());
   return (data.tables[realTable(program, rec).root] ??= new Map());
+}
+
+/** The connection of a record that has another one than the program. */
+function linkOf(data: Data, rec: Rec): Link | undefined {
+  return rec.b.link === undefined ? undefined : (data.links[rec.b.link] ?? unsupported('a table variable after finalize of its UserConnection'));
+}
+
+/** The transaction that a record takes part in. */
+export function transactionOf({ state }: Context, rec: Rec): { tts: number; transaction: number } {
+  return linkOf(state.data, rec) ?? { tts: state.tts, transaction: state.data.transaction };
+}
+
+/** What the open transactions of the other connections changed in the table of a record. */
+function othersOf({ program, state: { data } }: Context, rec: Rec): Before[] {
+  const mine = linkOf(data, rec);
+  const links = Object.values(data.links);
+  if (!links.length || isTemporary(program, rec)) return [];
+  const { root } = realTable(program, rec);
+  return [...(mine ? [data.before] : []), ...links.filter((l) => l !== mine).map((l) => l.before)].flatMap((b) => (b[root]?.rows.size ? [b[root]] : []));
+}
+
+/** What a search finds. The database of Dynamics 365 reads committed rows (READ_COMMITTED_SNAPSHOT), so the open changes of another connection are not there. */
+export function visibleRows(context: Context, rec: Rec): Rows {
+  const rows = rowsOf(context, rec);
+  const others = othersOf(context, rec);
+  return others.length ? committedRows(rows, others) : rows;
+}
+
+/** In a database, the change of a row that another connection has changed waits for the end of that transaction. */
+function checkLocks(context: Context, rec: Rec, list: Row[]): void {
+  const others = othersOf(context, rec);
+  if (others.some((before) => list.some((row) => before.rows.has(idOf(row))))) {
+    unsupported(`a change of a record of ${realTable(context.program, rec).name} that another connection has changed in its open transaction`);
+  }
+}
+
+export function openLink(data: Data): string {
+  const key = `c${data.nextKey++}`;
+  data.links[key] = { tts: 0, transaction: 0, before: {} };
+  return key;
+}
+
+export function closeLink(data: Data, key: string): void {
+  delete data.links[key];
+}
+
+export function changeLink(data: Data, key: string, op: 'begin' | 'commit' | 'abort'): void {
+  const link = data.links[key] ?? unsupported('a UserConnection after its finalize');
+  if (op === 'begin') {
+    if (link.tts++ === 0) link.transaction = -data.nextKey++;
+  } else if (link.tts === 0) {
+    if (op === 'commit') unsupported('ttscommit of a UserConnection without its ttsbegin');
+  } else if (op === 'abort') {
+    link.tts = 0;
+    takeAllBack(data, link.before);
+    link.before = {};
+  } else if (--link.tts === 0) {
+    for (const { names } of Object.values(link.before)) for (const name of names) data.changed[name] = true;
+    link.before = {};
+  }
+}
+
+/** The end of a program closes its connections. What they did not commit goes back. */
+export function closeLinks(data: Data): void {
+  for (const [key, link] of Object.entries(data.links)) {
+    takeAllBack(data, link.before);
+    delete data.links[key];
+  }
 }
 
 export function temporaryKey(data: Data, rec: Rec): string {
@@ -367,7 +444,7 @@ function putAll(rows: Rows, list: Row[]): void {
 }
 
 /** Puts rows into a table, or none of them when one breaks a unique index. */
-export function* putRows(table: TableCode, rows: Rows, list: Row[], before?: Before): Steps<void> {
+export function* putRows(table: TableCode, rows: Rows, list: Row[], before?: Before, others: Before[] = []): Steps<void> {
   const known = yield* knowledge(table, rows);
   const ids = new Set(list.map(idOf));
   let size = rows.size;
@@ -383,6 +460,7 @@ export function* putRows(table: TableCode, rows: Rows, list: Row[], before?: Bef
       const key = keyOf(row, fields, table.company);
       const other = known.unique[i].get(key);
       if (mine.has(key) || (other !== undefined && !ids.has(other))) {
+        if (others.some((o) => o.rows.has(other!))) unsupported(`a record of ${table.name} with the same key as one that another connection has changed in its open transaction`);
         const values = fields.map((at) => fieldText(row[at])).join(', ');
         throw new RunError(`${table.name} has a record with ${fieldNames(table, fields)} ${values} already. The index ${name} is unique.`, 'error', SYSTEM_ENUM.Exception.DuplicateKeyException);
       }
@@ -409,6 +487,7 @@ function fieldText(v: Value): string {
 /** Notes that a table changes. Gives back where the old rows go. */
 function change({ state }: Context, table: TableCode, rec: Rec, program: Program, rows?: Row[]): Before | undefined {
   const { data } = state;
+  const link = linkOf(data, rec);
   if (isTemporary(program, rec)) {
     if (state.tts > 0) data.touched = true;
     return undefined;
@@ -416,17 +495,17 @@ function change({ state }: Context, table: TableCode, rec: Rec, program: Program
   if (table.view) throw new RunError(`${table.name} is a view. Its rows can only be read.`);
   // A statement for the base table can reach rows of the tables that extend it.
   const names = table.kinds && rows ? new Set(rows.map((row) => program.classes[classOfTable(program, row[TABLEID] as number)].name.toLowerCase())) : [table.name.toLowerCase()];
-  return touch(data, table.root, state.tts > 0, names);
+  return touch(data, table.root, (link ?? state).tts > 0, names, link?.before);
 }
 
 /** Where the old rows go, while a transaction is open. */
-export function touch(data: Data, key: string, isOpen: boolean, names: Iterable<string> = [key]): Before | undefined {
+export function touch(data: Data, key: string, isOpen: boolean, names: Iterable<string> = [key], into = data.before): Before | undefined {
   data.isUsed = true;
   if (!isOpen) {
     for (const name of names) data.changed[name] = true;
     return undefined;
   }
-  const before = (data.before[key] ??= { rows: new Map(), names: new Set() });
+  const before = (into[key] ??= { rows: new Map(), names: new Set() });
   for (const name of names) before.names.add(name);
   return before;
 }
@@ -449,8 +528,12 @@ export function commitTransaction(data: Data): void {
 /** Puts back every table that the transaction changed. The numbers it used are gone, as in a real database. */
 export function abortTransaction(data: Data): void {
   transactionEnds.get(data)?.(true);
-  for (const [key, before] of Object.entries(data.before)) if (before.rows.size) takeBack(data.tables[key], before);
+  takeAllBack(data, data.before);
   data.before = {};
+}
+
+function takeAllBack(data: Data, all: Record<string, Before>): void {
+  for (const [key, before] of Object.entries(all)) if (before.rows.size) takeBack(data.tables[key], before);
 }
 
 function takeBack(rows: Rows, { rows: before, order }: Before): void {
@@ -479,22 +562,22 @@ function takeBack(rows: Rows, { rows: before, order }: Before): void {
   if (order) putInOrder(rows, order);
 }
 
-/** The rows without what an open transaction did. */
-function committedRows(data: Data, key: string): Row[] {
-  const rows = data.tables[key];
-  const before = data.before[key];
-  if (!rows || !before?.rows.size) return [...(rows ?? new Map<bigint, Row>()).values()];
+/** The rows without what open transactions did. */
+function committedRows(rows: Rows, open: Before[]): Rows {
+  if (!open.some((before) => before.rows.size)) return rows;
   const copy: Rows = new Map(rows);
-  let isBack = false;
-  for (const [id, old] of before.rows) {
-    if (!old) copy.delete(id);
-    else {
-      if (!copy.has(id)) isBack = true;
-      copy.set(id, old);
+  for (const before of open) {
+    let isBack = false;
+    for (const [id, old] of before.rows) {
+      if (!old) copy.delete(id);
+      else {
+        if (!copy.has(id)) isBack = true;
+        copy.set(id, old);
+      }
     }
+    if (isBack || before.order) putInOrder(copy, before.order);
   }
-  if (isBack || before.order) putInOrder(copy, before.order);
-  return [...copy.values()];
+  return copy;
 }
 
 // ---- insert, update, delete
@@ -529,7 +612,7 @@ export function* insertRecords(context: Context, target: Rec, list: Row[]): Step
     if (added.push(row) % PART === 0) yield;
   }
   if (table.periods) checkNewPeriods(table, table.periods, rows, added, periodKey(table));
-  yield* putRows(table, rows, added, change(context, table, target, program));
+  yield* putRows(table, rows, added, change(context, table, target, program), othersOf(context, target));
   return added;
 }
 
@@ -543,7 +626,7 @@ export function insertRecord(context: Context, rec: Rec): void {
 
 /** Is this record allowed to change its row? The reference: it must be selected for update, inside of a transaction. */
 function writable(context: Context, rec: Rec, verb: string): { table: TableCode; rows: Rows; stored: Row } {
-  const { program, state } = context;
+  const { program } = context;
   const table = realTable(program, rec);
   const rows = rowsOf(context, rec);
   const stop = (message: string): never => {
@@ -557,11 +640,13 @@ function writable(context: Context, rec: Rec, verb: string): { table: TableCode;
     stop(`This record was not selected for update. Write select forupdate before you ${verb} it.`);
   }
   if (rec.b.partial) unsupported(`${verb} of a record that was read with a list of fields`);
-  if (state.tts === 0) {
+  const open = transactionOf(context, rec);
+  if (open.tts === 0) {
     if (isTemporary(program, rec)) unsupported(`${verb} of a record of a temporary table outside of ttsbegin and ttscommit`);
     stop(`A record can only be ${verb === 'update' ? 'updated' : 'deleted'} between ttsbegin and ttscommit.`);
   }
-  if (rec.b.pessimistic && rec.b.update !== state.data.transaction) stop('This record was selected in another transaction. Select it again in this one.');
+  if (rec.b.pessimistic && rec.b.update !== open.transaction) stop('This record was selected in another transaction. Select it again in this one.');
+  checkLocks(context, rec, [rec.f]);
   const stored = rows.get(rec.f[RECID] as bigint);
   if (!stored || stored[RECVERSION] !== rec.f[RECVERSION]) {
     throw new RunError(`${table.name}: Another ${verb} changed this record after it was selected.`, 'error', SYSTEM_ENUM.Exception.UpdateConflict);
@@ -579,7 +664,7 @@ export function updateRecord(context: Context, rec: Rec): void {
     r[RECVERSION] = (r[RECVERSION] as number) + 1;
     stamp(context, table, r, false);
   }
-  finish(putRows(table, rows, changed, change(context, table, rec, context.program)));
+  finish(putRows(table, rows, changed, change(context, table, rec, context.program), othersOf(context, rec)));
   rec.f = row.slice();
   rec.b.orig = row;
 }
@@ -620,12 +705,14 @@ export function* updateRows(context: Context, target: Rec, list: Row[]): Steps<v
     stamp(context, table, row, false);
     if (changed.push(row) % PART === 0) yield;
   }
+  checkLocks(context, target, list);
   yield* putRows(table, rowsOf(context, target), changed, change(context, table, target, context.program, list));
 }
 
 export function* deleteRows(context: Context, target: Rec, list: Row[]): Steps<void> {
   const table = realTable(context.program, target);
   const rows = rowsOf(context, target);
+  checkLocks(context, target, list);
   if (table.periods) checkRemovedPeriods(table, table.periods, rows, list, periodKey(table));
   yield* removeRows(table, rows, list, change(context, table, target, context.program, list));
 }

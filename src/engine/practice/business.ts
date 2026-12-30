@@ -31,6 +31,29 @@ const transactions = (name: string, label: string, account: string, title: strin
   code: byRecId(name),
 });
 
+/** The tables of parameters have many fields in Dynamics 365. Here they only lead to a number sequence. */
+const parameters = (name: string, label: string, method: string, datatype: number): Practice => ({
+  name, label, index: ['Key', 'Key'], keys: [], fields: [['Key', 'int', 'Key']],
+  code: `    public static ${name} find(boolean _forUpdate = false)
+    {
+        ${name} parameters;
+
+        parameters.selectForUpdate(_forUpdate);
+        select firstonly parameters;
+        return parameters;
+    }
+
+    public static NumberSequenceReference ${method}()
+    {
+        NumberSequenceReference reference;
+
+        select firstonly reference
+            where reference.NumberSequenceDatatype == ${datatype};
+        return reference;
+    }
+`,
+});
+
 const DIMENSIONS = ['InventSiteId', 'InventLocationId', 'wMSLocationId', 'inventBatchId', 'inventSerialId', 'configId', 'InventSizeId', 'InventColorId', 'InventStyleId'];
 
 const LIST: Practice[] = [
@@ -120,13 +143,46 @@ const LIST: Practice[] = [
       ['DocumentDate', 'DocumentDate', 'Document date'], ['Due', 'DueDate', 'Due date'],
     ],
   },
+  // A number sequence of Dynamics 365 has a scope, such as a company. Here each company has its own rows.
+  {
+    name: 'NumberSequenceTable', label: 'Number sequences', index: ['NumberSequenceIdx', 'NumberSequence'], keys: [],
+    fields: [
+      ['NumberSequence', 'NumberSequenceCode!', 'Number sequence code'], ['Txt', 'Name', 'Name'], ['Lowest', 'int', 'Smallest'], ['Highest', 'int', 'Largest'], ['NextRec', 'int', 'Next'],
+      ['Format', 'str 20', 'Format'], ['Continuous', 'NoYesId', 'Continuous'], ['Manual', 'NoYesId', 'Manual'], ['Blocked', 'NoYesId', 'Stopped'], ['InUse', 'NoYesId', 'In use'],
+    ],
+    code: byRecId('NumberSequenceTable'),
+  },
+  {
+    name: 'NumberSequenceReference', label: 'Number sequence references', index: ['DatatypeIdx', 'NumberSequenceDatatype'], keys: [],
+    fields: [['NumberSequenceDatatype', 'RefRecId', 'Reference'], ['NumberSequenceId', 'RefRecId', 'Number sequence']],
+    code: `${byRecId('NumberSequenceReference')}
+    public NumberSequenceTable numberSequenceTable()
+    {
+        return NumberSequenceTable::find(this.NumberSequenceId);
+    }
+`,
+  },
+  {
+    name: 'NumberSequenceList', label: 'Numbers of continuous sequences', index: ['NumberIdx', 'NumberSequenceId', 'NextRec'], keys: [],
+    // Status: 0 is free, 1 is taken. This meaning is the playground's own.
+    fields: [['NumberSequenceId', 'RefRecId', 'Number sequence'], ['NextRec', 'int', 'Number'], ['Status', 'int', 'Status']],
+  },
+  parameters('CustParameters', 'Accounts receivable parameters', 'numRefCustAccount', 1),
+  parameters('SalesParameters', 'Sales parameters', 'numRefSalesId', 2),
+  parameters('PurchParameters', 'Procurement parameters', 'numRefPurchId', 3),
 ];
 
 export const BUSINESS_TABLES: SourceFile[] = LIST.map(practiceFile);
 export const BUSINESS_NAMES = LIST.map((t) => t.name);
 export const isBusiness = (file: string): boolean => BUSINESS_TABLES.some((t) => t.id === file);
 
-const NAMED = new RegExp(`\\b(?:${BUSINESS_NAMES.join('|')})\\b`, 'gi');
+/** These tables work with other ones. */
+const NUMBERS = ['numbersequencetable', 'numbersequencereference', 'numbersequencelist'];
+const WITH: Record<string, string[]> = {
+  numberseq: NUMBERS, numbersequencereference: NUMBERS, custparameters: NUMBERS, salesparameters: NUMBERS, purchparameters: NUMBERS,
+};
+
+const NAMED = new RegExp(`\\b(?:${BUSINESS_NAMES.join('|')}|NumberSeq)\\b`, 'gi');
 
 /**
  * The tables that the files of a project name. A table or class of the project with the same name goes first,
@@ -136,7 +192,7 @@ export function businessTables(all: SourceFile[]): SourceFile[] {
   const files = all.filter((f) => f.kind !== 'text');
   const named = new Set<string>();
   const own = new Set<string>();
-  for (const f of files) for (const [name] of f.text.matchAll(NAMED)) named.add(name.toLowerCase());
+  for (const f of files) for (const [name] of f.text.matchAll(NAMED)) for (const key of [name.toLowerCase(), ...(WITH[name.toLowerCase()] ?? [])]) named.add(key);
   if (!named.size) return [];
   for (const f of files) {
     if (f.kind !== 'sql') own.add(f.name.toLowerCase());

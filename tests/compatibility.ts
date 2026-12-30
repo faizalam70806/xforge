@@ -64,7 +64,7 @@ const NOT_SUPPORTED: [string, string][] = [
   ['Labels of Microsoft', 'info("@SYS1");'],
   ['Full text search', 'SysDaFullTextSearch search;'],
   ['Batch jobs', 'BatchHeader header;'],
-  ['Number sequences', 'NumberSeq number;'],
+  ['Number sequences with a scope or a voucher', 'NumberSeqScope scope;'],
   ['Business logic of Microsoft', 'SalesFormLetter letter;'],
 ];
 

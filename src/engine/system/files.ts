@@ -2,7 +2,9 @@
 // and methods come from Dynamics 365. A file takes part when the project, or another one of these files, names its class.
 
 import type { SourceFile } from '../source.ts';
+import { EXTENSION_SOURCES } from './extensions.ts';
 import { FORM_SOURCES } from './forms.ts';
+import { NUMBER_SOURCES } from './numbers.ts';
 import { SYSDA_SOURCES } from './sysda.ts';
 
 const SOURCES: Record<string, string> = {
@@ -764,7 +766,7 @@ const SOURCES: Record<string, string> = {
 `,
 };
 
-Object.assign(SOURCES, FORM_SOURCES, SYSDA_SOURCES);
+Object.assign(SOURCES, FORM_SOURCES, SYSDA_SOURCES, NUMBER_SOURCES, EXTENSION_SOURCES);
 
 const FILES = new Map(Object.entries(SOURCES).map(([name, text]) => [name.toLowerCase(), { id: `system:${name}`, name, text } as SourceFile]));
 

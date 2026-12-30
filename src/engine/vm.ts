@@ -11,7 +11,7 @@ import { catches, rememberException, runClr } from './clr/run.ts';
 import type { Clr } from './clr/types.ts';
 import { changeRecords } from './data/change.ts';
 import { fetch, fieldNumber, fieldType, openCursor } from './data/query.ts';
-import { abortTransaction, beginTransaction, commitTransaction, loadData, newRecord, realTable, type Data, type StoredData } from './data/store.ts';
+import { abortTransaction, beginTransaction, closeLinks, commitTransaction, loadData, newRecord, realTable, type Data, type StoredData } from './data/store.ts';
 import { answerValue, type Answer, type Question } from './library/dialogs.ts';
 import { countMemory, newMemory, weigh, weighJoin, type Memory } from './memory.ts';
 import { decAdd, decCompare, decDiv, decFromInt, DecimalOverflow, decMul, decNeg, decSub, decTruncate, type Dec } from './decimal.ts';
@@ -307,6 +307,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
               state.steps += budget - left;
               return fail(state, new RunError('The program ends inside a transaction: this ttsbegin has no ttscommit.'), state.ttsAt!);
             }
+            closeLinks(state.data);
             state.status = 'done';
             state.result = result;
             stack.length = 0;
@@ -1045,6 +1046,7 @@ const nameOf = (key: string): string => key.slice(key.indexOf(':') + 1);
 function fail(state: VmState, error: RunError, at: { file: string; offset: number }): 'failed' {
   state.status = 'failed';
   if (state.tts > 0) abortTransaction(state.data);
+  closeLinks(state.data);
   state.failure = { message: error.message, kind: error.kind, file: at.file, offset: at.offset };
   return 'failed';
 }

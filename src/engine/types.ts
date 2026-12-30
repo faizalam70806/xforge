@@ -137,7 +137,7 @@ export const EXTENDED: ExtendedType[] = [
     ['DataAreaId', 4], ['SelectableDataArea', 4], ['UserId', 20], ['LanguageId', 7], ['Email', 80], ['Phone', 20], ['URL', 255], ['City', 60], ['Street', 250], ['ZipCode', 10],
     ['LogisticsAddressCity', 60], ['LogisticsAddressZipCodeId', 10], ['LogisticsAddressCountryRegionId', 10], ['ClassDescription', 60], ['ClassName', 80], ['MethodName', 80], ['TableName', 80],
     ['FieldName', 80], ['IdentifierName', 80], ['Caption', 255], ['Filename', 259], ['FileName', 259], ['FilePath', 259], ['TransactionTextId', 10],
-    ['InventDimId', 20], ['InventSiteId', 10], ['InventLocationId', 10], ['WMSLocationId', 25], ['InventBatchId', 20], ['InventSerialId', 20], ['LedgerJournalNameId', 10], ['TransTxt', 60],
+    ['InventDimId', 20], ['InventSiteId', 10], ['InventLocationId', 10], ['WMSLocationId', 25], ['InventBatchId', 20], ['InventSerialId', 20], ['LedgerJournalNameId', 10], ['TransTxt', 60], ['NumberSequenceCode', 10],
     ['String30', 30], ['String50', 50], ['String255', 255], ['Str1260', 1260],
   ] as [string, number][]).filter(([name], i, all) => all.findIndex(([other]) => other.toLowerCase() === name.toLowerCase()) === i)
     .map(([name, length]): ExtendedType => ({ name, type: text(length), practice: true })),

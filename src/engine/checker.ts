@@ -16,7 +16,7 @@ import { QueryChecker } from './select.ts';
 import { FUNCTION_HABITS, METHOD_HABITS, TEXT_HABITS, TEXT_HINTS, TYPE_HABITS } from './habits.ts';
 import { near, nearest } from './near.ts';
 import { change, type DiagnosticBag, type DiagnosticCode, type Fix } from './source.ts';
-import { checkForm, formDecls, outerField, type FormInfo } from './forms.ts';
+import { checkForm, extendedPart, formDecls, outerField, type FormInfo } from './forms.ts';
 import { endOfLine, fieldDecl, fieldId, isOff, SYSTEM_FIELDS, tableDecl, type TableInfo } from './tables.ts';
 import {
   ANYTYPE, aType, BOOLEAN, CONTAINER, DATE, ERROR, EXTENDED, EXTENDED_TYPES, GUID, INT, INT64, isMembered, isNumber, isWhole, NULL, REAL, sameType, STR,
@@ -128,10 +128,11 @@ export function checkProject(units: FileUnit[]): ProjectSymbols {
       else symbols.enums.set(key, unit.enum);
     }
   }
+  const extended = new Set(units.flatMap((u) => u.ast.classes.flatMap((c) => extendedPart(c) ?? [])));
   for (const unit of units) {
     const { table, form } = unit;
     if (table) unit.ast.classes = [tableDecl(unit.bag.file, table, unit.ast.classes, unit.bag)];
-    if (form) unit.ast.classes = formDecls(unit.bag.file, form, unit.ast.classes, unit.bag);
+    if (form) unit.ast.classes = formDecls(unit.bag.file, form, unit.ast.classes, unit.bag, extended);
     for (const decl of unit.ast.classes) {
       const key = decl.name.toLowerCase();
       const where = taken(key, unit);
@@ -1391,7 +1392,7 @@ export class FileChecker {
 
   /** element, which is the form, and the variables of the form for the code of its data source and buttons. */
   private outside(key: string, { start, end }: { start: number; end: number }): Expr | undefined {
-    if (key === 'element' && this.cls?.form) return this.self(start, end);
+    if (key === 'element' && (this.cls?.target ?? this.cls)?.form) return this.self(start, end);
     const found = outerField(this.symbols, this.cls, key);
     if (!found) return undefined;
     const { form, field, link } = found;
@@ -1901,6 +1902,18 @@ export class FileChecker {
         if (!info) return first?.k === 'name' ? (this.unknown(`enum ${first.name}`, first.start, first.end), { ...e, type: ERROR }) : wrong('the name of an enum');
         if (info.file) this.unit.uses.add(info.file);
         return { k: 'int', value: enumId(info.name, this.symbols.enums), type: INT, start, end };
+      }
+      case 'formdatasourcestr':
+      case 'formcontrolstr': {
+        const [, second] = e.args;
+        if (first?.k !== 'name' || second?.k !== 'name' || e.args.length !== 2) return wrong(word === 'formcontrolstr' ? 'a form and one of its buttons' : 'a form and its data source');
+        const form = this.symbols.classes.get(first.name.toLowerCase());
+        if (!form?.form) return (this.unknown(`form ${first.name}`, first.start, first.end), { ...e, type: ERROR });
+        this.use(form);
+        const names = word === 'formcontrolstr' ? form.form.buttons.map((b) => b.name) : [form.form.table];
+        const name = names.find((n) => n.toLowerCase() === second.name.toLowerCase());
+        if (!name) return (this.bag.add('name', `The form ${form.name} has no ${word === 'formcontrolstr' ? 'button' : 'data source'} ${second.name}.`, second.start, second.end), { ...e, type: ERROR });
+        return text(name);
       }
       case 'identifierstr':
       case 'literalstr':

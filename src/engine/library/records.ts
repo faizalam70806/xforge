@@ -1,19 +1,20 @@
 // What every record can do, and the classes that work with records and tables.
 
 import {
-  copyRecord, clearRecord, deleteRecord, fieldName, insertRecord, insertRecords, isTemporary, newRecord, prepareRows, realTable, rowsOf, tableOf, temporaryKey, updateRecord,
+  copyRecord, clearRecord, deleteRecord, fieldName, insertRecord, insertRecords, isTemporary, newRecord, prepareRows, realTable, tableOf, temporaryKey, updateRecord, visibleRows,
 } from '../data/store.ts';
 import type { Program } from '../bytecode.ts';
 import { compareValues, fieldNumber, fieldType } from '../data/query.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import { FIRST_CLASS, FIRST_ENUM, FIRST_EXTENDED, systemClassOf } from '../ids.ts';
-import { className, fromAny, Invoke, isObj, isRec, RunError, say, there, toAny, truthOf, unsupported, type Con, type Context, type Rec, type Value } from '../runtime.ts';
+import { className, fromAny, Invoke, isObj, isRec, RunError, say, there, toAny, truthOf, unsupported, type Con, type Context, type Obj, type Rec, type Value } from '../runtime.ts';
 import { fieldAt, RECID, SYSTEM_FIELDS, type TableCode } from '../tables.ts';
 import { ANYTYPE, BOOLEAN, CONTAINER, EXTENDED, INT, INT64, STR, type Type } from '../types.ts';
 import { inParts, params, type Builtin, type BuiltinParameter } from './builtin.ts';
 import { create, method, VOID } from './objects.ts';
 
 const UPDATE_MODE: Type = { k: 'enum', name: 'ValidTimeStateUpdate' };
+const OBJECT: Type = { k: 'class', name: 'Object' };
 const COMMON: Type = { k: 'record', name: 'Common', cls: -1 };
 
 function record(name: string, list: BuiltinParameter[], returns: Builtin['returns'], help: string, run: (rec: Rec, args: Value[], context: Context) => Value): Builtin {
@@ -79,8 +80,17 @@ const RECORDS: Builtin[] = [
     return rec.b.forUpdate ?? false;
   }),
 
+  record('setConnection', params(['_connection', OBJECT]), VOID, 'Gives this variable the connection of a UserConnection, so that its changes have a transaction of their own.', nothing((rec, [connection], { program, state }) => {
+    const { cls, f } = there(connection) as Obj;
+    const at = typeof cls === 'number' ? program.classes[cls].variables.findIndex((v) => v.name === 'playgroundLink') : -1;
+    if (isTemporary(program, rec)) unsupported('setConnection for a temporary table');
+    if (at < 0) unsupported('setConnection with something else than a UserConnection');
+    if (!state.data.links[f[at] as string]) unsupported('a UserConnection after its finalize');
+    rec.b.link = f[at] as string;
+  })),
+
   record('reread', [], VOID, 'Reads the record again from its table.', nothing((rec, _, context) => {
-    const row = rowsOf(context, rec).get(rec.f[RECID] as bigint);
+    const row = visibleRows(context, rec).get(rec.f[RECID] as bigint);
     if (!row) unsupported('reread for a record that is not in its table');
     rec.f = row!.slice();
     rec.b.orig = row!.slice();

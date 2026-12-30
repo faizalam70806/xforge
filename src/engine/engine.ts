@@ -24,6 +24,7 @@ import { openSession, sessions } from './sql/run.ts';
 import { checkSql, type SqlHost } from './sql/session.ts';
 import { formCode, parseForm } from './forms.ts';
 import { DiagnosticBag, positionAt, type Diagnostic, type Fix, type SourceFile } from './source.ts';
+import { EXTENSION_FILE, writeExtensions } from './system/extensions.ts';
 import { isSystemFile, systemFiles } from './system/files.ts';
 import { eventsOf, HANDLER_FILE, writeHandlers } from './system/handlers.ts';
 import { fieldId, parseTable, relationOf, SYSTEM_FIELDS, TABLEID, type TableCode, type TableInfo } from './tables.ts';
@@ -69,10 +70,13 @@ export function compile(all: SourceFile[]): Compilation {
   const units: FileUnit[] = [...files, ...PRACTICE_TABLES, ...businessTables(all)].map(read);
   namePasted(units);
   const handlers = writeHandlers(units);
-  units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' || f.kind === 'label' ? [] : f.kind === 'form' ? [f.text, 'FormRun'] : [f.text])), handlers?.file.text ?? '']).map(read));
+  const extensions = writeExtensions(units);
+  units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' || f.kind === 'label' ? [] : f.kind === 'form' ? [f.text, 'FormRun'] : [f.text])), handlers?.file.text ?? '', extensions?.file.text ?? '']).map(read));
+  if (extensions) units.push(read(extensions.file));
   if (handlers) units.push(read(handlers.file));
   const symbols = checkProject(units);
   handlers?.report(units.at(-1)!.bag);
+  extensions?.report(units.find((u) => u.id === EXTENSION_FILE)!.bag);
   // Whoever uses a class or table with handlers also runs the handlers.
   if (handlers) for (const cls of symbols.classes.values()) {
     if (cls.file === HANDLER_FILE || !symbols.classes.has(eventsOf(cls.name).toLowerCase())) continue;

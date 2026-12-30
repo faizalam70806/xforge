@@ -10,7 +10,7 @@ import {
 } from '../runtime.ts';
 import { DATAAREAID, fieldAt, RECID, RECVERSION, TABLEID, type TableCode } from '../tables.ts';
 import { currentMoment, isValid } from './periods.ts';
-import { classOfTable, clearRecord, declaredOf, isKind, isTemporary, newRecord, PART, realTable, rowsOf, rowsWith, sameValue, type Row, type Rows } from './store.ts';
+import { classOfTable, clearRecord, declaredOf, isKind, isTemporary, newRecord, PART, realTable, rowsWith, sameValue, transactionOf, visibleRows, type Row, type Rows } from './store.ts';
 
 /** A calculation over the rows of a search. Types are those of typeKey, without the length of a text. */
 export type Term =
@@ -340,7 +340,7 @@ export function* search(plan: QueryPlan, params: Value[], buffers: Rec[], contex
   for (const [i, { join, where }] of plan.sources.entries()) {
     const table = tables[i];
     const isView = table.view !== undefined && !isTemporary(program, buffers[i]);
-    const rows = isView ? yield* viewRows(table, context) : rowsOf(context, buffers[i]);
+    const rows = isView ? yield* viewRows(table, context) : visibleRows(context, buffers[i]);
     const takes: ((row: Row) => boolean)[] = [];
     if (table.kinds) takes.push((row) => isKind(table, row));
     const { periods } = table;
@@ -598,7 +598,8 @@ export function* openCursor(plan: QueryPlan, params: Value[], buffers: Rec[], co
 }
 
 /** Puts the next record into its variables, or empties them when there is none. */
-export function fetch(cursor: Cursor, { program, state }: Context): boolean {
+export function fetch(cursor: Cursor, context: Context): boolean {
+  const { program } = context;
   const tuple = cursor.rows[cursor.at++];
   cursor.buffers.forEach((rec, i) => {
     const row = tuple?.[i];
@@ -618,7 +619,7 @@ export function fetch(cursor: Cursor, { program, state }: Context): boolean {
       else rec.f = row.slice();
       rec.b.orig = rec.f.slice();
       if (cursor.update || rec.b.forUpdate) {
-        rec.b.update = state.data.transaction;
+        rec.b.update = transactionOf(context, rec).transaction;
         if (cursor.pessimistic) rec.b.pessimistic = true;
         if (fields) rec.b.partial = true;
       }

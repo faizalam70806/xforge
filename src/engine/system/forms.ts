@@ -2,7 +2,47 @@
 // "Methods on a Form Data Source" and "Event Method Sequences when a Form is Opened" of Microsoft. PROGRESS.md lists what they leave open.
 
 export const FORM_SOURCES: Record<string, string> = {
-  FormRun: `public class FormRun
+  // Handlers for the events of a form get the form under this name.
+  xFormRun: `public abstract class xFormRun
+{
+    public abstract Args args()
+    {
+    }
+
+    public abstract str name()
+    {
+    }
+
+    public abstract FormDesign design()
+    {
+    }
+
+    public abstract FormDataSource dataSource(anytype _nameOrNumber = 1)
+    {
+    }
+
+    public abstract void close()
+    {
+    }
+
+    public abstract boolean closed()
+    {
+    }
+}
+`,
+  FormEventArgs: `public class FormEventArgs
+{
+}
+`,
+  FormDataSourceEventArgs: `public class FormDataSourceEventArgs
+{
+}
+`,
+  FormControlEventArgs: `public class FormControlEventArgs
+{
+}
+`,
+  FormRun: `public class FormRun extends xFormRun
 {
     Args playgroundArgs;
     FormDataSource playgroundSource;
@@ -172,31 +212,29 @@ export const FORM_SOURCES: Record<string, string> = {
         playgroundForm.playgroundCaption = _caption;
         return playgroundForm.playgroundCaption;
     }
+
+    /** Gives the button with this name, or null. */
+    public FormControl controlName(str _name)
+    {
+        return PlaygroundTools::formButton(playgroundForm, _name);
+    }
 }
 `,
-  FormButtonControl: `public class FormButtonControl
+  FormControl: `public class FormControl
 {
     FormRun playgroundForm;
     str playgroundName;
-    str playgroundText;
     boolean playgroundIsOff;
     boolean playgroundIsHidden;
-
-    /** Runs when somebody presses the button. */
-    public void clicked()
-    {
-    }
 
     public str name()
     {
         return playgroundName;
     }
 
-    /** Gives the text of the button, or sets it. */
-    public str text(str _text = playgroundText)
+    public FormRun formRun()
     {
-        playgroundText = _text;
-        return playgroundText;
+        return playgroundForm;
     }
 
     /** With false, nobody can press the button. */
@@ -211,6 +249,23 @@ export const FORM_SOURCES: Record<string, string> = {
     {
         playgroundIsHidden = !_visible;
         return !playgroundIsHidden;
+    }
+}
+`,
+  FormButtonControl: `public class FormButtonControl extends FormControl
+{
+    str playgroundText;
+
+    /** Runs when somebody presses the button. */
+    public void clicked()
+    {
+    }
+
+    /** Gives the text of the button, or sets it. */
+    public str text(str _text = playgroundText)
+    {
+        playgroundText = _text;
+        return playgroundText;
     }
 }
 `,

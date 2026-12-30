@@ -47,7 +47,7 @@ logN max min power round sin sinh tan tanh trunc cTerm ddb dg fV idg intvMax int
 term classIdGet dimOf fieldId2Name fieldId2PName fieldName2Id indexId2Name indexName2Id tableId2Name tableId2PName
 tableName2Id typeOf curExt curUserId funcName getCurrentPartition getCurrentPartitionRecId getPrefix sessionId prmIsDefault
 runAs setPrefix classStr methodStr staticMethodStr fieldNum fieldStr tableNum tableStr
-enumNum enumStr classNum extendedTypeNum extendedTypeStr literalStr identifierStr formStr menuItemDisplayStr varStr
+enumNum enumStr classNum extendedTypeNum extendedTypeStr literalStr identifierStr formStr formDataSourceStr formControlStr menuItemDisplayStr varStr
 evalBuf runBuf beep sleep halt
 `.trim().split(/\s+/);
 

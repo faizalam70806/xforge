@@ -7,6 +7,7 @@ import { sameParameters, type FileUnit, type ProjectSymbols } from './checker.ts
 import {
   ancestors, attributeFlag, EXTENDABLE, findAttribute, findMethod, nameArgument, originalMethod, systemAttribute, systemMember, type ClassSymbol, type Found,
 } from './classes.ts';
+import { extendedPart } from './forms.ts';
 import { endOfLine, RELATION, relationOf } from './tables.ts';
 import { sameType, typeName, type Type } from './types.ts';
 import { checkPeriods } from './periods.ts';
@@ -23,7 +24,7 @@ function entries(symbols: ProjectSymbols): Entry[] {
 }
 
 /** Only the parts of a form file extend these. */
-const FORM_PARTS = /^Form(Run|Design|DataSource|DataObject|ButtonControl)$/i;
+const FORM_PARTS = /^(xFormRun|Form(Run|Design|DataSource|DataObject|Control|ButtonControl|(DataSource|Control)?EventArgs))$/i;
 
 const missing = (what: string): string => `The ${what} does not exist in this project. If it belongs to Dynamics 365, it is not supported yet.`;
 
@@ -159,10 +160,22 @@ function extension(symbols: ProjectSymbols, cls: ClassSymbol, { bag, uses }: Fil
   const target = nameArgument(attribute.args[0]);
   const at = attribute.args[0] ?? attribute;
   if (!target) return bag.add('syntax', 'ExtensionOf needs the name of a class, such as ExtensionOf(classStr(Shop)).', at.start, at.end);
-  if (target.by !== 'classstr' && target.by !== 'tablestr') return bag.unsupported(`ExtensionOf(${target.by}(...))`, at.start, at.end);
+  const isForm = target.by === 'formstr';
+  const part = extendedPart(decl);
+  if (target.by !== 'classstr' && target.by !== 'tablestr' && !isForm && !part) return bag.unsupported(`ExtensionOf(${target.by}(...))`, at.start, at.end);
   if (!decl.modifiers.includes('final')) bag.add('name', 'A class with ExtensionOf must be final.', decl.nameStart, decl.nameEnd);
   if (!/_Extension$/i.test(decl.name)) bag.add('name', 'The name of a class with ExtensionOf must end with _Extension.', decl.nameStart, decl.nameEnd);
   if (decl.base) bag.add('name', 'A class with ExtensionOf cannot extend another class.', decl.base.start, decl.base.end);
+  if (isForm || part) {
+    const form = symbols.classes.get(target.name.toLowerCase());
+    if (!form?.form) return bag.add('unknown', missing(`form ${target.name}`), at.start, at.end);
+    uses.add(form.file);
+    const extended = part ? symbols.classes.get(part) : form;
+    if (!extended) return bag.add('name', `The form ${form.name} has no ${target.by === 'formcontrolstr' ? 'button' : 'data source'} ${nameArgument(attribute.args[0], 1)!.name}.`, at.start, at.end);
+    cls.target = extended;
+    extended.extensions.push(cls);
+    return;
+  }
   const found = symbols.classes.get(target.name.toLowerCase());
   const kind = target.by === 'tablestr' ? 'table' : 'class';
   if (found && Boolean(found.table) !== (kind === 'table')) {
@@ -307,6 +320,9 @@ function wrapper(cls: ClassSymbol, method: MethodDecl, { bag }: FileUnit): void 
   const { method: above, owner } = other;
   const title = `${owner.name}.${above.name}`;
   if (level(above) === 0) return report(`${title} is private, so an extension cannot wrap it.`);
+  // Microsoft's page: such a wrapper compiles, but nothing calls it.
+  if (owner.decl.outer && findMethod(owner.base!, method.name) === undefined) return bag.unsupported(`Chain of Command for ${above.name}, which the form itself has added to ${owner.name}. Dynamics 365 does not run such a method either`, method.nameStart, method.nameEnd);
+  if (cls.target!.form && method.info!.self !== 1) return bag.unsupported('Chain of Command for a static method of a form', method.nameStart, method.nameEnd);
   const wrappable = attributeFlag(above.attributes, 'Wrappable');
   if (wrappable === false || attributeFlag(above.attributes, 'Hookable') === false) return report(`${title} does not allow to be wrapped.`);
   if (above.modifiers.includes('final') && wrappable !== true) return report(`${title} is final, so an extension cannot wrap it.`);
@@ -353,7 +369,7 @@ function attributes(symbols: ProjectSymbols, { bag, uses }: FileUnit, list: Meth
     const key = a.name.toLowerCase();
     const cls = symbols.classes.get(key) ?? symbols.classes.get(`${key}attribute`);
     if (!cls) {
-      if (/^form\w*eventhandler$/.test(key)) bag.unsupported(`${a.name}. Put the code into the form itself`, a.start, a.end);
+      if (/^form\w*eventhandler$/.test(key)) bag.unsupported(`${a.name}. The events of forms, data sources and buttons work`, a.start, a.end);
       else if (/^form(attribute)?$/.test(key)) bag.add('name', 'A form needs a file of its own kind. Make one with New form.', a.start, a.end);
       else bag.add('unknown', missing(`attribute ${a.name}`), a.start, a.end);
     } else {
