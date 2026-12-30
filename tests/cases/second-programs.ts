@@ -3,10 +3,10 @@
 
 import { compare, generate, LEARN, type Case, type Dice } from './case.ts';
 
-type Made = Omit<Case, 'id'> | undefined;
+export type Made = Omit<Case, 'id'> | undefined;
 const CLASSES = `${LEARN}xpp-data-collection`;
-const indent = (text: string): string => text.replace(/^(?=.)/gm, '    ');
-const made = (source: string, code: string, expected: string[]): Made => (new Set(expected).size < 2 ? undefined : { source, code, check: () => compare(code, expected) });
+export const indent = (text: string): string => text.replace(/^(?=.)/gm, '    ');
+export const made = (source: string, code: string, expected: string[]): Made => (new Set(expected).size < 2 ? undefined : { source, code, check: () => compare(code, expected) });
 
 // ---- containers
 

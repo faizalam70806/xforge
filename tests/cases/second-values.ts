@@ -18,20 +18,20 @@ export interface Exp<T> {
 
 /** The rules are silent here, or a value gets too large. The case is not used. */
 export class Unclear extends Error {}
-const unclear = (): never => {
+export const unclear = (): never => {
   throw new Unclear();
 };
 
 const put = (e: Exp<unknown>, p: number): string => (e.p >= p ? e.x : `(${e.x})`);
 /** Operators of the same row go from left to right, so only the right side needs brackets then. */
-const infix = <A, B, R>(a: Exp<A>, op: string, b: Exp<B>, p: number, calculate: (a: A, b: B) => R): Exp<R> => ({ x: `${put(a, p)} ${op} ${put(b, p + 1)}`, p, v: (e) => calculate(a.v(e), b.v(e)), n: a.n + b.n + 1 });
-const call = <R>(name: string, args: Exp<never>[], calculate: (...values: never[]) => R): Exp<R> => ({ x: `${name}(${args.map((a) => a.x).join(', ')})`, p: 7, v: (e) => calculate(...args.map((a) => a.v(e))), n: args.reduce((n, a) => n + a.n, 1) });
-const any = (e: Exp<unknown>): Exp<never> => e as Exp<never>;
+export const infix = <A, B, R>(a: Exp<A>, op: string, b: Exp<B>, p: number, calculate: (a: A, b: B) => R): Exp<R> => ({ x: `${put(a, p)} ${op} ${put(b, p + 1)}`, p, v: (e) => calculate(a.v(e), b.v(e)), n: a.n + b.n + 1 });
+export const call = <R>(name: string, args: Exp<never>[], calculate: (...values: never[]) => R): Exp<R> => ({ x: `${name}(${args.map((a) => a.x).join(', ')})`, p: 7, v: (e) => calculate(...args.map((a) => a.v(e))), n: args.reduce((n, a) => n + a.n, 1) });
+export const any = (e: Exp<unknown>): Exp<never> => e as Exp<never>;
 export const variable = <T>(name: string): Exp<T> => ({ x: name, p: 7, v: (e) => e[name] as T, n: 0 });
-const constant = <T>(x: string, value: T): Exp<T> => ({ x, p: 7, v: () => value, n: 0 });
-const literal = (n: number): Exp<number> => constant(String(n), n);
+export const constant = <T>(x: string, value: T): Exp<T> => ({ x, p: 7, v: () => value, n: 0 });
+export const literal = (n: number): Exp<number> => constant(String(n), n);
 const quoted = (text: string): Exp<string> => constant(`"${text}"`, text);
-const choose = <T>(c: Exp<boolean>, a: Exp<T>, b: Exp<T>): Exp<T> => ({ x: `(${put(c, 2)} ? ${put(a, 2)} : ${put(b, 2)})`, p: 7, v: (e) => (c.v(e) ? a.v(e) : b.v(e)), n: a.n + b.n + c.n + 1 });
+export const choose = <T>(c: Exp<boolean>, a: Exp<T>, b: Exp<T>): Exp<T> => ({ x: `(${put(c, 2)} ? ${put(a, 2)} : ${put(b, 2)})`, p: 7, v: (e) => (c.v(e) ? a.v(e) : b.v(e)), n: a.n + b.n + c.n + 1 });
 
 // ---- whole numbers
 
@@ -307,7 +307,7 @@ export function dayAt(days: number): Day {
   for (; days >= lengthOf(y, m); m++) days -= lengthOf(y, m);
   return { y, m, d: days + 1 };
 }
-const months = (day: Day, n: number): Day => {
+export const months = (day: Day, n: number): Day => {
   const all = day.y * 12 + day.m - 1 + n;
   const [y, m] = [Math.floor(all / 12), (all % 12) + 1];
   return { y, m, d: Math.min(day.d, lengthOf(y, m)) };

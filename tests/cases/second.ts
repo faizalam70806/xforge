@@ -2,10 +2,11 @@
 // Expressions are in second-values.ts, whole programs and collections in second-programs.ts.
 
 import { compare, Dice, generate, type Case, type Kind } from './case.ts';
+import { containerValues, moments, morePrograms } from './second-more.ts';
 import { programs } from './second-programs.ts';
 import { date, dateNumber, decimal, fixed, lengthOf, number, PAGES, real, realTruth, text, textTruth, truth, Unclear, whole, written, type Day, type Exp } from './second-values.ts';
 
-interface Shape {
+export interface Shape {
   /** The variables, as X++ declares them. */
   variables: string;
   names: string[];
@@ -103,7 +104,8 @@ const kind: Kind = {
   cases: () => [
     ...generate('int', 70, expression(wholeNumbers('int'), 4)), ...generate('int64', 20, expression(wholeNumbers('int64'), 4)),
     ...generate('real', 70, expression(reals, 4)), ...generate('text', 90, expression(texts, 3)), ...generate('date', 60, expression(dates, 3)),
-    ...programs(),
+    ...generate('moment', 80, expression(moments, 3)), ...generate('container value', 60, expression(containerValues, 3)),
+    ...programs(), ...morePrograms(),
   ],
 };
 export default kind;
