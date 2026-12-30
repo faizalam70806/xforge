@@ -133,7 +133,7 @@ export class QueryChecker {
       return field && { source, at: field.index, field };
     };
     tables.forEach(({ cls }, i) => {
-      if (q.forUpdate && cls.table?.view) checker.unsupported(`forupdate with ${cls.name}, because it is a view`, q.sources[i]);
+      if ((q.forUpdate || q.sources[i].forUpdate) && cls.table?.view) checker.unsupported(`forupdate with ${cls.name}, because it is a view`, q.sources[i]);
     });
     const isGrouped = q.sources.some((s) => s.group.length || s.fields?.some((f) => f.aggregate));
     for (const [i, s] of q.sources.entries()) {
@@ -154,7 +154,7 @@ export class QueryChecker {
           checker.unsupported(`the field ${field.name} in a select with groups, without group by ${field.name}`, ref);
         } else fields.push(at);
       }
-      plan.sources.push({ join: s.join, table: tables[i].cls.isInherited ? tables[i].cls.index : undefined, fields: s.fields && !isGrouped ? fields : undefined });
+      plan.sources.push({ join: s.join, table: tables[i].cls.isInherited ? tables[i].cls.index : undefined, fields: s.fields && !isGrouped ? fields : undefined, ...(s.forUpdate ? { forUpdate: true } : {}) });
       for (const ref of s.order) {
         const p = place(ref, i);
         if (!p || !this.sortable(p.field, ref)) continue;

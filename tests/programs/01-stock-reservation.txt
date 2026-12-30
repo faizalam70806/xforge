@@ -1,0 +1,366 @@
+# Stock reservation by warehouse
+# A line takes from its own warehouse first, then from the one with the most free pieces. An order is reserved whole or not at all.
+# Free at the start (practice rows, posted minus reserved): A100 11:5 21:2, A110 11:1, A200 11:25 12:12.
+# R1: A100 x 6 from 21 -> 2 + 4 from 11, so 11:1 21:0. A200 x 30 from 12 -> 12 + 18 from 11, so 11:7 12:0.
+# R2: A200 x 5 fits, A110 x 2 does not (1 is missing), so A200 stays 7. R3: A100 x 1 from 11 -> 0.
+# Without R1: A100 11:4 21:2, A200 11:25 12:12. All of A100: 8 there, 6 free, so 2 are reserved.
+@table ResOrder: OrderId str 10, Status ResStatus | OrderId
+@table ResLine: OrderId str 10, LineNum int, ItemId ItemId, Warehouse InventLocationId, Qty InventQty | OrderId LineNum
+@table ResTrans: OrderId str 10, LineNum int, ItemId ItemId, InventDimId InventDimId, Qty InventQty
+@enum ResStatus: Open, Reserved, Canceled
+@file ResOrder.table
+public class ResOrder extends common
+{
+    public static ResOrder find(str _orderId, boolean _forUpdate = false)
+    {
+        ResOrder resOrder;
+
+        resOrder.selectForUpdate(_forUpdate);
+        select firstonly resOrder
+            where resOrder.OrderId == _orderId;
+        return resOrder;
+    }
+
+    public void setStatus(ResStatus _status)
+    {
+        if (this.Status == _status)
+        {
+            throw error(strFmt("Order %1 is already %2", this.OrderId, enum2Str(_status)));
+        }
+        this.Status = _status;
+        this.update();
+    }
+}
+@file ResLine.table
+public class ResLine extends common
+{
+    public void insert()
+    {
+        ResLine last;
+
+        if (!this.LineNum)
+        {
+            select maxof(LineNum) from last
+                where last.OrderId == this.OrderId;
+            this.LineNum = last.LineNum + 1;
+        }
+        super();
+    }
+
+    public boolean validateWrite()
+    {
+        boolean ret = super();
+
+        if (this.Qty <= 0)
+        {
+            ret = checkFailed(strFmt("Line %1 needs a quantity", this.LineNum));
+        }
+        return ret;
+    }
+}
+@file ReservationShortage
+/// <summary>
+/// What is missing for one line.
+/// </summary>
+class ReservationShortage
+{
+    ItemId itemId;
+    InventQty wanted;
+    InventQty missing;
+
+    public static ReservationShortage newFromLine(ResLine _line, InventQty _missing)
+    {
+        ReservationShortage shortage = new ReservationShortage();
+
+        shortage.setItem(_line.ItemId);
+        shortage.setQty(_line.Qty, _missing);
+        return shortage;
+    }
+
+    private void setItem(ItemId _itemId)
+    {
+        itemId = _itemId;
+    }
+
+    private void setQty(InventQty _wanted, InventQty _missing)
+    {
+        wanted = _wanted;
+        missing = _missing;
+    }
+
+    public str toString()
+    {
+        return strFmt("%1: %2 of %3 pieces are missing", itemId, missing, wanted);
+    }
+}
+@file ReservationEngine
+class ReservationEngine
+{
+    ResOrder order;
+    List shortages;
+
+    protected void new()
+    {
+        shortages = new List(Types::Class);
+    }
+
+    public static ReservationEngine newFromOrder(str _orderId)
+    {
+        ReservationEngine engine = new ReservationEngine();
+
+        engine.parmOrder(ResOrder::find(_orderId, true));
+        return engine;
+    }
+
+    public ResOrder parmOrder(ResOrder _order = order)
+    {
+        order = _order;
+        return order;
+    }
+
+    /** Takes from one row of the stock what it has, and gives back what is still needed. */
+    private InventQty take(InventSum _sum, ResLine _line, InventQty _needed)
+    {
+        ResTrans trans;
+        InventSum sum = InventSum::find(_sum.ItemId, _sum.InventDimId, true);
+        InventQty used = min(sum.AvailPhysical, _needed);
+
+        if (used <= 0)
+        {
+            return _needed;
+        }
+        sum.ReservPhysical += used;
+        sum.AvailPhysical -= used;
+        sum.update();
+        trans.OrderId = _line.OrderId;
+        trans.LineNum = _line.LineNum;
+        trans.ItemId = _line.ItemId;
+        trans.InventDimId = sum.InventDimId;
+        trans.Qty = used;
+        trans.insert();
+        return _needed - used;
+    }
+
+    private void reserveLine(ResLine _line)
+    {
+        InventSum sum;
+        InventDim dim;
+        InventQty needed = _line.Qty;
+
+        select firstonly sum
+            where sum.ItemId == _line.ItemId
+            join dim
+            where dim.inventDimId == sum.InventDimId
+                && dim.InventLocationId == _line.Warehouse
+                && dim.wMSLocationId == '';
+        if (sum)
+        {
+            needed = this.take(sum, _line, needed);
+        }
+        while select sum
+            order by AvailPhysical desc, InventDimId
+            where sum.ItemId == _line.ItemId
+                && sum.InventLocationId != _line.Warehouse
+                && sum.AvailPhysical > 0
+        {
+            if (!needed)
+            {
+                break;
+            }
+            needed = this.take(sum, _line, needed);
+        }
+        if (needed)
+        {
+            shortages.addEnd(ReservationShortage::newFromLine(_line, needed));
+        }
+    }
+
+    public boolean reserve()
+    {
+        ResLine line;
+        ListEnumerator all;
+        ReservationShortage shortage;
+
+        try
+        {
+            ttsbegin;
+            while select line
+                order by LineNum
+                where line.OrderId == order.OrderId
+            {
+                this.reserveLine(line);
+            }
+            if (shortages.elements())
+            {
+                throw Exception::Error;
+            }
+            order.setStatus(ResStatus::Reserved);
+            ttscommit;
+            return true;
+        }
+        catch (Exception::Error)
+        {
+            all = shortages.getEnumerator();
+            while (all.moveNext())
+            {
+                shortage = all.current();
+                warning(strFmt("%1 %2", order.OrderId, shortage.toString()));
+            }
+            return false;
+        }
+    }
+
+    public void cancel()
+    {
+        ResTrans trans;
+        InventSum sum;
+
+        ttsbegin;
+        while select forupdate trans
+            where trans.OrderId == order.OrderId
+        {
+            sum = InventSum::find(trans.ItemId, trans.InventDimId, true);
+            sum.ReservPhysical -= trans.Qty;
+            sum.AvailPhysical += trans.Qty;
+            sum.update();
+            trans.delete();
+        }
+        order.setStatus(ResStatus::Canceled);
+        ttscommit;
+    }
+}
+@file ReservationEvents
+class ReservationEvents
+{
+    static int moves;
+
+    [DataEventHandler(tableStr(ResTrans), DataEventType::Inserted)]
+    public static void ResTrans_onInserted(Common sender, DataEventArgs e)
+    {
+        ResTrans trans = sender as ResTrans;
+
+        if (trans.Qty)
+        {
+            moves++;
+        }
+    }
+
+    public static int count()
+    {
+        return moves;
+    }
+}
+@file ReservationJob
+class ReservationJob
+{
+    public static void makeOrder(str _orderId, container _lines)
+    {
+        ResOrder order;
+        ResLine line;
+        int i;
+
+        ttsbegin;
+        order.OrderId = _orderId;
+        order.insert();
+        for (i = 1; i <= conLen(_lines); i += 3)
+        {
+            line.clear();
+            line.OrderId = _orderId;
+            [line.ItemId, line.Warehouse, line.Qty] = [conPeek(_lines, i), conPeek(_lines, i + 1), conPeek(_lines, i + 2)];
+            if (line.validateWrite())
+            {
+                line.insert();
+            }
+        }
+        ttscommit;
+    }
+
+    public static str free(ItemId _itemId)
+    {
+        InventSum sum;
+        str text;
+
+        while select sum
+            order by InventLocationId
+            where sum.ItemId == _itemId
+        {
+            text += strFmt(" %1:%2", sum.InventLocationId, any2Int(sum.AvailPhysical));
+        }
+        return _itemId + text;
+    }
+
+    public static void main(Args _args)
+    {
+        InventSum sum;
+        ReservationEngine engine;
+
+        ReservationJob::makeOrder("R1", ["A100", "21", 6, "A200", "12", 30]);
+        ReservationJob::makeOrder("R2", ["A200", "11", 5, "A110", "11", 2]);
+        ReservationJob::makeOrder("R3", ["A100", "11", 1, "A100", "11", 0]);
+
+        engine = ReservationEngine::newFromOrder("R1");
+        info(strFmt("R1 %1", engine.reserve() ? "reserved" : "failed"));
+        info(strFmt("%1, %2", ReservationJob::free("A100"), ReservationJob::free("A200")));
+        info(strFmt("R2 %1", ReservationEngine::newFromOrder("R2").reserve() ? "reserved" : "failed"));
+        info(strFmt("%1, %2", ReservationJob::free("A200"), ReservationJob::free("A110")));
+        info(strFmt("R3 %1", ReservationEngine::newFromOrder("R3").reserve() ? "reserved" : "failed"));
+        engine.cancel();
+        info(strFmt("%1, %2", ReservationJob::free("A100"), ReservationJob::free("A200")));
+        select sum(PhysicalInvent), sum(ReservPhysical), sum(AvailPhysical) from sum
+            where sum.ItemId == "A100";
+        info(strFmt("A100 has %1, reserved %2, free %3", sum.PhysicalInvent, sum.ReservPhysical, sum.AvailPhysical));
+        info(strFmt("%1 moves", ReservationEvents::count()));
+        try
+        {
+            engine.cancel();
+        }
+        catch (Exception::Error)
+        {
+            info(strFmt("tts level %1", appl.ttsLevel()));
+        }
+    }
+}
+@file ReservationTest
+[SysTestTarget(classStr(ReservationEngine), UtilElementType::Class)]
+class ReservationTest extends SysTestCase
+{
+    public void setUp()
+    {
+        super();
+        ReservationJob::makeOrder("T1", ["A220", "12", 8]);
+        ReservationJob::makeOrder("T2", ["A220", "12", 9]);
+    }
+
+    [SysTestMethod]
+    public void takesTheLastPiece()
+    {
+        this.assertTrue(ReservationEngine::newFromOrder("T1").reserve());
+        this.assertEquals("A220 12:0", ReservationJob::free("A220"));
+    }
+
+    [SysTestMethod]
+    public void leavesTheStockAloneWhenOneIsMissing()
+    {
+        this.assertFalse(ReservationEngine::newFromOrder("T2").reserve());
+        this.assertEquals("A220 12:8", ReservationJob::free("A220"));
+        this.assertEquals(ResStatus::Open, ResOrder::find("T2").Status);
+    }
+}
+@run ReservationJob
+=> Line 0 needs a quantity
+=> R1 reserved
+=> A100 11:1 21:0, A200 11:7 12:0
+=> R2 A110: 1.00 of 2.00 pieces are missing
+=> R2 failed
+=> A200 11:7 12:0, A110 11:1
+=> R3 reserved
+=> A100 11:4 21:2, A200 11:25 12:12
+=> A100 has 8.00, reserved 2.00, free 6.00
+=> 7 moves
+=> Order R1 is already Canceled
+=> tts level 0
+@run ReservationTest
+=> takesTheLastPiece passed
+=> T2 A220: 1.00 of 9.00 pieces are missing
+=> leavesTheStockAloneWhenOneIsMissing passed
+=> 2 of 2 tests passed

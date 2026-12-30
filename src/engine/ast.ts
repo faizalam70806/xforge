@@ -201,6 +201,8 @@ export interface Source extends Node {
   order: FieldRef[];
   group: FieldRef[];
   where?: Expr;
+  /** join forupdate: only this table is read for update. */
+  forUpdate?: boolean;
 }
 
 export interface Query extends Node {

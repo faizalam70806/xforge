@@ -1,0 +1,413 @@
+# From the order to the invoice, with part deliveries, discounts, tax and rounding
+# Order of C0003: 40 x A200 at 45.50 less 10 %, 30 x A210 at 19.95, 1 x S200 at 9.50. Net 1638.00 + 598.50 + 9.50 = 2246.00, so the end discount is 5 % (from 1500.00 on).
+# Invoice 1: 25 x 45.50 = 1137.50, less 10 % = 1023.75, and 598.50: 1622.25. 5 % = 81.1125 -> 81.11. Tax 19 % of 1541.14 = 292.8166 -> 292.82. 1833.96 -> 1833.95 in steps of 0.05.
+# Invoice 2: 15 x 45.50 = 682.50, less 10 % = 614.25, and 9.50: 623.75. 5 % by tax group: 30.7125 -> 30.71 and 0.475 -> 0.48, so 31.19.
+#            Tax 19 % of 583.54 = 110.8726 -> 110.87, 7 % of 9.02 = 0.6314 -> 0.63: 111.50. 623.75 - 31.19 + 111.50 = 704.06 -> 704.05.
+# Together 2538.00. The practice rows have 6 invoices, the last one is CI-0006.
+@table OtiOrder: SalesId SalesId, CustAccount CustAccount, OrderDate TransDate, EndDiscPercent DiscPct, Status OtiStatus | SalesId
+@table OtiLine: SalesId SalesId, LineNum int, ItemId ItemId, Qty SalesQty, Delivered SalesQty, Invoiced SalesQty, Price Price, DiscPercent DiscPct, TaxGroup OtiTaxGroup | SalesId LineNum
+@table OtiSlip: SlipId str 10, SalesId SalesId, LineNum int, Qty SalesQty, InvoiceId InvoiceId | SlipId LineNum
+@enum OtiStatus: Open, Delivered, Invoiced
+@enum OtiTaxGroup: Full, Low
+@file OtiLine.table
+public class OtiLine extends common
+{
+    public void modifiedField(FieldId _fieldId)
+    {
+        super(_fieldId);
+        switch (_fieldId)
+        {
+            case fieldNum(OtiLine, ItemId):
+                this.TaxGroup = InventTable::find(this.ItemId).ItemType == ItemType::Service ? OtiTaxGroup::Low : OtiTaxGroup::Full;
+                break;
+        }
+    }
+
+    public AmountCur amountFor(SalesQty _qty)
+    {
+        return decRound(_qty * this.Price * (100 - this.DiscPercent) / 100, 2);
+    }
+
+    public SalesQty toDeliver()
+    {
+        return this.Qty - this.Delivered;
+    }
+}
+@file OtiTax
+class OtiTax
+{
+    #define.FullRate(19)
+    #define.LowRate(7)
+
+    public static Percent rate(OtiTaxGroup _group)
+    {
+        switch (_group)
+        {
+            case OtiTaxGroup::Full:
+                return #FullRate;
+            case OtiTaxGroup::Low:
+                return #LowRate;
+        }
+        throw error(strFmt("No rate for %1", _group));
+    }
+
+    public static AmountCur tax(AmountCur _base, OtiTaxGroup _group)
+    {
+        return decRound(_base * OtiTax::rate(_group) / 100, 2);
+    }
+}
+@file OtiTotals
+/// <summary>
+/// Sums the lines of one invoice by tax group. Discount and tax are rounded for each group.
+/// </summary>
+class OtiTotals
+{
+    Map byGroup;
+    DiscPct endDiscPercent;
+    AmountCur net, endDisc, tax;
+
+    public void new(DiscPct _endDiscPercent)
+    {
+        endDiscPercent = _endDiscPercent;
+        byGroup = new Map(Types::Integer, Types::Real);
+    }
+
+    public void add(OtiTaxGroup _group, AmountCur _amount)
+    {
+        int key = enum2int(_group);
+        AmountCur before = byGroup.exists(key) ? byGroup.lookup(key) : 0.0;
+
+        byGroup.insert(key, before + _amount);
+    }
+
+    public void calculate()
+    {
+        MapEnumerator e = byGroup.getEnumerator();
+        AmountCur amount, discount;
+
+        net = 0;
+        endDisc = 0;
+        tax = 0;
+        while (e.moveNext())
+        {
+            amount = e.currentValue();
+            discount = decRound(amount * endDiscPercent / 100, 2);
+            net += amount;
+            endDisc += discount;
+            tax += OtiTax::tax(amount - discount, e.currentKey());
+        }
+    }
+
+    public AmountCur net()
+    {
+        return net;
+    }
+
+    public AmountCur endDisc()
+    {
+        return endDisc;
+    }
+
+    public AmountCur tax()
+    {
+        return tax;
+    }
+
+    public AmountCur exact()
+    {
+        return net - endDisc + tax;
+    }
+
+    public AmountCur toPay()
+    {
+        return round(this.exact(), 0.05);
+    }
+}
+@file OtiOrderService
+class OtiOrderService
+{
+    OtiOrder header;
+
+    public static OtiOrderService open(SalesId _salesId)
+    {
+        OtiOrderService service = new OtiOrderService();
+
+        service.load(_salesId);
+        return service;
+    }
+
+    private void load(SalesId _salesId)
+    {
+        select firstonly header
+            where header.SalesId == _salesId;
+        if (!header)
+        {
+            throw error(strFmt("Order %1 does not exist", _salesId));
+        }
+    }
+
+    private void lock()
+    {
+        SalesId id = header.SalesId;
+
+        select firstonly forupdate header
+            where header.SalesId == id;
+    }
+
+    /** Large orders get 5 % on everything. */
+    public void confirm()
+    {
+        OtiLine line;
+        AmountCur total;
+
+        while select line
+            where line.SalesId == header.SalesId
+        {
+            total += line.amountFor(line.Qty);
+        }
+        ttsbegin;
+        this.lock();
+        header.EndDiscPercent = total >= 1500 ? 5 : 0;
+        header.update();
+        ttscommit;
+        info(strFmt("%1 has %2 before the discount of %3 %", header.SalesId, total, header.EndDiscPercent));
+    }
+
+    public void deliver(str _slipId, Map _quantities)
+    {
+        MapEnumerator e = _quantities.getEnumerator();
+        OtiLine line;
+        OtiSlip slip;
+
+        ttsbegin;
+        while (e.moveNext())
+        {
+            select firstonly forupdate line
+                where line.SalesId == header.SalesId
+                    && line.LineNum == e.currentKey();
+            if (e.currentValue() > line.toDeliver())
+            {
+                throw error(strFmt("Line %1: only %2 of %3 are left", line.LineNum, line.toDeliver(), line.Qty));
+            }
+            line.Delivered += e.currentValue();
+            line.update();
+            slip.clear();
+            slip.SlipId = _slipId;
+            slip.SalesId = header.SalesId;
+            slip.LineNum = line.LineNum;
+            slip.Qty = e.currentValue();
+            slip.insert();
+        }
+        ttscommit;
+    }
+
+    private InvoiceId nextInvoice()
+    {
+        CustInvoiceJour last;
+        str number;
+
+        select maxof(InvoiceId) from last;
+        number = int2Str(str2Int(subStr(last.InvoiceId, 4, 10)) + 1);
+        return "CI-" + strRep('0', 4 - strLen(number)) + number;
+    }
+
+    /** Puts all slips that have no invoice yet on one invoice. */
+    public InvoiceId invoice(TransDate _date)
+    {
+        OtiSlip slip;
+        OtiLine line;
+        CustInvoiceJour jour;
+        CustInvoiceTrans trans;
+        CustTable customer = CustTable::find(header.CustAccount);
+        PaymTerm term = PaymTerm::find(customer.PaymTermId);
+        OtiTotals totals = new OtiTotals(header.EndDiscPercent);
+        InvoiceId id = this.nextInvoice();
+        int number;
+
+        ttsbegin;
+        while select forupdate slip
+            order by SlipId, LineNum
+            where slip.SalesId == header.SalesId
+                && slip.InvoiceId == ''
+            join forupdate line
+            where line.SalesId == slip.SalesId
+                && line.LineNum == slip.LineNum
+        {
+            number++;
+            trans.clear();
+            trans.InvoiceId = id;
+            trans.InvoiceDate = _date;
+            trans.LineNum = number;
+            trans.SalesId = header.SalesId;
+            trans.ItemId = line.ItemId;
+            trans.Qty = slip.Qty;
+            trans.SalesPrice = line.Price;
+            trans.DiscPercent = line.DiscPercent;
+            trans.LineAmount = line.amountFor(slip.Qty);
+            trans.insert();
+            totals.add(line.TaxGroup, trans.LineAmount);
+            line.Invoiced += slip.Qty;
+            line.update();
+            slip.InvoiceId = id;
+            slip.update();
+        }
+        if (!number)
+        {
+            throw error(strFmt("There is nothing to invoice for %1", header.SalesId));
+        }
+        totals.calculate();
+        jour.InvoiceId = id;
+        jour.InvoiceDate = _date;
+        jour.DueDate = _date + term.NumOfDays;
+        jour.SalesId = header.SalesId;
+        jour.InvoiceAccount = header.CustAccount;
+        jour.OrderAccount = header.CustAccount;
+        jour.SalesBalance = totals.net();
+        jour.EndDisc = totals.endDisc();
+        jour.SumTax = totals.tax();
+        jour.InvoiceAmount = totals.toPay();
+        jour.InvoiceRoundOff = totals.toPay() - totals.exact();
+        jour.insert();
+        this.close();
+        ttscommit;
+        return id;
+    }
+
+    private void close()
+    {
+        OtiLine openLine;
+
+        select firstonly openLine
+            where openLine.SalesId == header.SalesId
+                && openLine.Invoiced < openLine.Qty;
+        this.lock();
+        header.Status = openLine ? OtiStatus::Delivered : OtiStatus::Invoiced;
+        header.update();
+    }
+}
+@file OtiJob
+class OtiJob
+{
+    static void line(SalesId _salesId, int _num, ItemId _item, SalesQty _qty, Price _price, DiscPct _disc)
+    {
+        OtiLine line;
+
+        line.SalesId = _salesId;
+        line.LineNum = _num;
+        line.ItemId = _item;
+        line.modifiedField(fieldNum(OtiLine, ItemId));
+        line.Qty = _qty;
+        line.Price = _price;
+        line.DiscPercent = _disc;
+        line.insert();
+    }
+
+    static Map quantities(container _pairs)
+    {
+        Map map = new Map(Types::Integer, Types::Real);
+        int i;
+
+        for (i = 1; i < conLen(_pairs); i += 2)
+        {
+            map.insert(conPeek(_pairs, i), any2Real(conPeek(_pairs, i + 1)));
+        }
+        return map;
+    }
+
+    static void show(InvoiceId _id)
+    {
+        CustInvoiceJour jour;
+
+        select firstonly jour
+            where jour.InvoiceId == _id;
+        info(strFmt("%1: net %2, discount %3, tax %4, round-off %5, to pay %6 until %7",
+            jour.InvoiceId, jour.SalesBalance, jour.EndDisc, jour.SumTax, jour.InvoiceRoundOff, jour.InvoiceAmount,
+            date2Str(jour.DueDate, 321, DateDay::Digits2, DateSeparator::Hyphen, DateMonth::Digits2, DateSeparator::Hyphen, DateYear::Digits4)));
+    }
+
+    public static void main(Args _args)
+    {
+        OtiOrder header;
+        OtiOrderService service;
+        CustInvoiceJour sum;
+
+        ttsbegin;
+        header.SalesId = "SO-2001";
+        header.CustAccount = "C0003";
+        header.OrderDate = 1\3\2026;
+        header.insert();
+        OtiJob::line("SO-2001", 1, "A200", 40, 45.50, 10);
+        OtiJob::line("SO-2001", 2, "A210", 30, 19.95, 0);
+        OtiJob::line("SO-2001", 3, "S200", 1, 9.50, 0);
+        ttscommit;
+
+        service = OtiOrderService::open("SO-2001");
+        service.confirm();
+        service.deliver("L-1", OtiJob::quantities([1, 25, 2, 30]));
+        OtiJob::show(service.invoice(5\3\2026));
+        try
+        {
+            service.deliver("L-2", OtiJob::quantities([3, 1, 1, 16]));
+        }
+        catch (Exception::Error)
+        {
+            service.deliver("L-2", OtiJob::quantities([3, 1, 1, 15]));
+        }
+        header = null;
+        select firstonly header;
+        info(strFmt("Status %1", header.Status));
+        OtiJob::show(service.invoice(9\3\2026));
+        header = null;
+        select firstonly header;
+        select sum(InvoiceAmount), count(RecId) from sum
+            where sum.SalesId == "SO-2001";
+        info(strFmt("Status %1, %2 invoices, %3", header.Status, sum.RecId, sum.InvoiceAmount));
+        try
+        {
+            service.invoice(10\3\2026);
+        }
+        catch (Exception::Error)
+        {
+            info("done");
+        }
+    }
+}
+@file OtiTest
+class OtiTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void discountAndTaxAreRoundedForEachGroup()
+    {
+        OtiTotals totals = new OtiTotals(5);
+
+        totals.add(OtiTaxGroup::Full, 600);
+        totals.add(OtiTaxGroup::Low, 9.5);
+        totals.add(OtiTaxGroup::Full, 14.25);
+        totals.calculate();
+        this.assertEquals(31.19, totals.endDisc());
+        this.assertEquals(111.50, totals.tax());
+        this.assertEquals(704.05, totals.toPay());
+    }
+
+    [SysTestMethod]
+    public void withoutLinesEverythingIsZero()
+    {
+        OtiTotals totals = new OtiTotals(5);
+
+        totals.calculate();
+        this.assertEquals(0.0, totals.toPay());
+    }
+}
+@run OtiJob
+=> SO-2001 has 2,246.00 before the discount of 5.00 %
+=> CI-0007: net 1,622.25, discount 81.11, tax 292.82, round-off -0.01, to pay 1,833.95 until 2026-04-04
+=> Line 1: only 15.00 of 40.00 are left
+=> Status Delivered
+=> CI-0008: net 623.75, discount 31.19, tax 111.50, round-off -0.01, to pay 704.05 until 2026-04-08
+=> Status Invoiced, 2 invoices, 2,538.00
+=> There is nothing to invoice for SO-2001
+=> done
+@run OtiTest
+=> discountAndTaxAreRoundedForEachGroup passed
+=> withoutLinesEverythingIsZero passed
+=> 2 of 2 tests passed

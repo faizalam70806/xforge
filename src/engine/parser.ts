@@ -1040,7 +1040,10 @@ class Parser {
         if (!this.is('join')) this.fail(`${this.describe()}, but join belongs after ${word}.`);
       }
       this.next();
-      query.sources.push(this.source(word === 'join' ? 'inner' : (word as JoinKind)));
+      // The reference allows the options of a select behind join too. Real code uses this one.
+      const forUpdate = this.is('forupdate') && !JOINS.has(this.peek().word) && this.peek().word !== 'where' && Boolean(this.next());
+      const source = this.source(word === 'join' ? 'inner' : (word as JoinKind));
+      query.sources.push(forUpdate ? { ...source, forUpdate } : source);
     }
     query.end = this.previousEnd;
     return query;

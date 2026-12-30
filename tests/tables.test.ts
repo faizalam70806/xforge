@@ -383,3 +383,15 @@ test('a project from before the business tables keeps its own tables and rows', 
   assert.equal(shown.total, 10);
   assert.ok(shown.rows.some((row) => row.includes('Payment')));
 });
+
+test('join forupdate reads only the joined table for update', () => {
+  // The grammar in the reference has the options of a select behind join too, and real code writes "join forupdate salesTable".
+  const code = (change: string): string => `CustGroup g; PaymTerm t;
+g.CustGroup = "J1"; g.PaymTermId = "J9"; g.insert(); t.PaymTermId = "J9"; t.insert();
+ttsbegin;
+while select g where g.CustGroup == "J1" join forupdate t where t.PaymTermId == g.PaymTermId { ${change} }
+ttscommit;
+t.clear(); select t where t.PaymTermId == "J9"; info(t.Description);`;
+  assert.deepEqual(run(code('t.Description = "changed"; t.update();')).log, ['changed']);
+  assert.match(run(code('g.Name = "x"; g.update();')).failure?.message ?? 'nothing', /forupdate|update/i);
+});

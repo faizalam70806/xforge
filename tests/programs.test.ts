@@ -8,6 +8,7 @@ import { practiceData } from '../src/engine/practice/rows.ts';
 import type { Answer } from '../src/engine/library/dialogs.ts';
 import type { Host } from '../src/engine/runtime.ts';
 import { run, type Run } from './helpers.ts';
+import { readProgram } from './programs/read.ts';
 
 const at = (iso: string): Partial<Host> => ({ now: () => Date.parse(iso) });
 
@@ -209,6 +210,11 @@ select forupdate g where g.CustGroup == "T1"; info(g.Name); g.delete();
 delete_from g where g.CustGroup == "T2";
 ttscommit;`, { GroupHandlers: handlers }),
   ['inserting T1', 'inserted TEST true', 'Not this name', 'false', 'Name', 'modified CustGroup', 'TEST', 'deleting', 'deleting']);
+  const before = 'class GroupH { [DataEventHandler(tableStr(CustGroup), DataEventType::ValidatingWrite)] public static void a(Common sender, DataEventArgs e) { ValidateEventArgs v = e as ValidateEventArgs; v.parmValidateResult(false); } }';
+  assert.match(problem('CustGroup g; g.CustGroup = "T1"; g.validateWrite();', { GroupH: before }), /parmValidateResult\(false\) in a handler for ValidatingWrite/);
+  // A table without any code, which has no class in its file.
+  const plain = readProgram('x', '# x\n@table Plain: Id int | Id\n@file H\nclass H { [DataEventHandler(tableStr(Plain), DataEventType::Inserted)] public static void a(Common sender, DataEventArgs e) { info("inserted"); } }\n@run H\n=> x');
+  assert.deepEqual(log('Plain p; p.Id = 1; p.insert();', plain.files), ['inserted']);
   assert.match(problem('info("x");\nGroupH::a(null, null);', { GroupH: 'class GroupH { [DataEventHandler(tableStr(Nothing), DataEventType::Inserted)] public static void a(Common sender, DataEventArgs e) { } }' }), /The table Nothing does not exist/);
 });
 

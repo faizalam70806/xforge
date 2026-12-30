@@ -81,6 +81,14 @@ The stages:
       18. Foreign currency: rates by date, revaluation at the end of a month and its reversal.
       19. Order desk: a form with a grid, buttons and event handlers.
       20. Report at the end of a month: aging, best customers, CSV, compared with SQLite.
+   - State of R3, in the middle (2026-12-30). Done:
+      - Language gaps, eight business tables (HcmWorker has no source, so it is left out), Ledger, SysDa, UserConnection, NumberSeq, SysExtensionAppClassFactory, FormJsonSerializer, SRSReportDataProviderBase.
+      - Chain of Command with formStr, formDataSourceStr and formControlStr, and the handlers for the events of a form that have a method of the same meaning.
+      - Programs 1 to 5 of the list, in `tests/programs` (the format is at the top of `read.ts`). They run with `npm test`. All ten answers came out as worked out by hand. On the way they showed: a DataEventHandler did not see a table without code, `join forupdate` was missing (both repaired), and `parmValidateResult(false)` in a Validating event did nothing without a word (now refused).
+      - Typical programs: 24 of 50 before FormJsonSerializer, Ledger and the report class. Not counted again since then.
+   - Go on here: programs 6 to 20, then count typical and complex programs again, add the 20 to `npm run cases`, look at the page in the browser, bring README up to date (credit for the CDM fields, the new classes, the counts), then R4.
+   - The target of 40 typical programs is out of reach with the rule "only from a source". What is missing needs Microsoft's own business code (SalesFormLetter, journals, dimensions, createLine), a server (batch, HttpClient, workflow) or a source that nobody has found (CommaTextIo in quotes, MenuFunction).
+   - Unverified since R3: a number of a continuous sequence after abort() comes first again; handlers of form events run after code behind super() in the form; the order of members in JSON is known from one payload that Microsoft's support team shows.
 - **R4, open: up to 5,000, and proof.**
    - Fill the remaining cases from the table in R2.
    - Reliability run: every example, exercise and complex program 20 times in random order, with the same result each time.

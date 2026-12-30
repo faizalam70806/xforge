@@ -81,7 +81,10 @@ export function writeHandlers(units: FileUnit[]): Generated | undefined {
   const events = new Map<string, Map<string, { before: Handler[]; after: Handler[] }>>();
   const all: Handler[] = [];
   const onForms: FormHandler[] = [];
-  const classes = new Map(units.flatMap((u) => u.ast.classes.map((c): [string, { decl: ClassDecl; unit: FileUnit }] => [(u.table ? u.name : c.name).toLowerCase(), { decl: c, unit: u }])));
+  type Owner = Pick<ClassDecl, 'name' | 'methods'>;
+  // The file of a table can be without any code.
+  const classesOf = (u: FileUnit): Owner[] => (u.table && !u.ast.classes.length ? [{ name: u.name, methods: [] }] : u.ast.classes);
+  const classes = new Map(units.flatMap((u) => classesOf(u).map((c): [string, { decl: Owner; unit: FileUnit }] => [(u.table ? u.name : c.name).toLowerCase(), { decl: c, unit: u }])));
 
   for (const { ast, bag } of units) {
     for (const cls of ast.classes) {
@@ -215,7 +218,7 @@ export function writeHandlers(units: FileUnit[]): Generated | undefined {
 }
 
 /** The method as it stands in the code, or one that every table has. */
-function signature(a: Around, decl: ClassDecl): { returns: string; parameters: { type: string; name: string }[] } | undefined {
+function signature(a: Around, decl: Pick<ClassDecl, 'methods'>): { returns: string; parameters: { type: string; name: string }[] } | undefined {
   const own: MethodDecl | undefined = decl.methods.find((m) => m.name.toLowerCase() === a.method.toLowerCase());
   const type = (t: MethodDecl['returns']): string => (t.length ? `${t.name} ${t.length}` : t.name);
   if (own && own.modifiers.includes('static') === a.isStatic && !own.params.some((p) => p.isArray)) {
@@ -228,7 +231,7 @@ function signature(a: Around, decl: ClassDecl): { returns: string; parameters: {
   return { returns: typeName(returns), parameters: params.map((p) => ({ type: typeName(p.type!), name: p.name })) };
 }
 
-function wrap(a: Around, decl: ClassDecl): string | undefined {
+function wrap(a: Around, decl: Pick<ClassDecl, 'methods'>): string | undefined {
   const found = signature(a, decl);
   if (!found) return undefined;
   const { returns, parameters } = found;
@@ -254,7 +257,9 @@ function raise(table: string, method: string, { before, after }: { before: Handl
   const passed = parameters ? ', _field' : '';
   const make = (name: string): string[] => [`${args} ${name} = new ${args}();`, ...(parameters ? [`${name}.parmFieldId(_field);`] : [])];
   const lines = [
-    ...(before.length ? [...make('playgroundBefore'), ...before.map((h) => `${h.call}(_record, playgroundBefore);`)] : []),
+    ...(before.length ? [...make('playgroundBefore'), ...(isCheck ? ['playgroundBefore.parmValidateResult(true);'] : []), ...before.map((h) => `${h.call}(_record, playgroundBefore);`)] : []),
+    // Public code sets the result here too, but no source tells whether the check that follows takes it.
+    ...(before.length && isCheck ? [`if (!playgroundBefore.parmValidateResult()) PlaygroundTools::refuse('parmValidateResult(false) in a handler for ${EVENTS[method].before}. Use ${EVENTS[method].after}');`] : []),
     isCheck ? `boolean playgroundResult = _record.playgroundRaw('${method}'${passed});` : `_record.playgroundRaw('${method}'${passed});`,
     ...(after.length
       ? [...make('playgroundAfter'), ...(isCheck ? ['playgroundAfter.parmValidateResult(playgroundResult);'] : []), ...after.map((h) => `${h.call}(_record, playgroundAfter);`),

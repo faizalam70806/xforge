@@ -40,7 +40,7 @@ export interface PlanField {
 }
 
 export interface QueryPlan {
-  sources: { join: JoinKind; /** The class of the variable, for a table of an inheritance. */ table?: number; /** The fields that the program reads. Missing for all. */ fields?: number[]; where?: Term }[];
+  sources: { join: JoinKind; /** The class of the variable, for a table of an inheritance. */ table?: number; /** The fields that the program reads. Missing for all. */ fields?: number[]; where?: Term; /** join forupdate */ forUpdate?: boolean }[];
   aggregates: (PlanField & { fn: Aggregate })[];
   group: PlanField[];
   order: (PlanField & { desc: boolean })[];
@@ -591,7 +591,7 @@ export function* openCursor(plan: QueryPlan, params: Value[], buffers: Rec[], co
   const cursor: Cursor = {
     rows: yield* search(plan, params, buffers, context), at: 0, buffers,
     fields: plan.aggregates.length || plan.group.length ? buffers.map(() => undefined) : plan.sources.map((s) => s.fields),
-    update: plan.forUpdate, pessimistic: plan.pessimistic,
+    update: plan.forUpdate, pessimistic: plan.pessimistic, ...(plan.sources.some((s) => s.forUpdate) ? { updates: plan.sources.map((s) => s.forUpdate ?? false) } : {}),
   };
   buffers[0].b.cursor = cursor;
   return cursor;
@@ -618,7 +618,7 @@ export function fetch(cursor: Cursor, context: Context): boolean {
       if (fields) for (const at of [RECID, TABLEID, DATAAREAID, RECVERSION, ...fields]) rec.f[at] = row[at];
       else rec.f = row.slice();
       rec.b.orig = rec.f.slice();
-      if (cursor.update || rec.b.forUpdate) {
+      if (cursor.update || cursor.updates?.[i] || rec.b.forUpdate) {
         rec.b.update = transactionOf(context, rec).transaction;
         if (cursor.pessimistic) rec.b.pessimistic = true;
         if (fields) rec.b.partial = true;

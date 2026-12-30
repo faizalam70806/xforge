@@ -92,6 +92,8 @@ export interface Cursor {
   /** The fields that each variable gets. Missing for all. */
   fields: (number[] | undefined)[];
   update: boolean;
+  /** join forupdate: the variables that are read for update alone. */
+  updates?: boolean[];
   pessimistic: boolean;
 }
 
