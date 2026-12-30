@@ -60,6 +60,27 @@ The stages:
    - Chain of Command and event handlers on the simple forms.
    - Do not copy or guess Microsoft's business logic.
    - Targets: 40 of 50 typical programs (now 16), all 10 complex ones (now 9), and 20 new programs of 150 to 400 lines with several classes, tables, transactions, events and unit tests, such as stock reservation, invoice matching and journal posting with rollback. Show the owner the list of the 20 before writing them.
+   - The list, approved on 2026-12-30. The rules in the programs are simple ones of our own, and each expected value is worked out before the engine runs the program:
+      1. Stock reservation by warehouse; too little stock takes the whole order back.
+      2. Invoice matching: order, receipt and invoice, with a tolerance.
+      3. Journal posting: debit equals credit, one wrong voucher takes everything back.
+      4. Customer settlement: oldest invoice first, part payments, and undo.
+      5. From the order to the invoice: several deliveries, discount, tax, rounding.
+      6. Vendor payment run: due invoices, totals for each vendor, a limit of the bank.
+      7. Stock value: FIFO and moving average, both with the same total quantity.
+      8. Material planning: bill of materials with levels, lead times.
+      9. Production order: states, material, scrap.
+      10. Warehouse picking: one pick list for several orders, the way through the locations, shortages.
+      11. Price engine: the discount class comes from an attribute, prices by date.
+      12. Number sequence: a rollback gives the number back, gaps are found.
+      13. Approval workflow: levels by amount, delegates, history.
+      14. Credit control: Chain of Command and events of a table stop an order.
+      15. Bank statement: read a CSV file, match it with transactions, list the wrong lines.
+      16. Fixed assets: purchase, years of depreciation, profit or loss when sold.
+      17. Batch job: pack and unpack, retry after a conflict, go on in the middle.
+      18. Foreign currency: rates by date, revaluation at the end of a month and its reversal.
+      19. Order desk: a form with a grid, buttons and event handlers.
+      20. Report at the end of a month: aging, best customers, CSV, compared with SQLite.
 - **R4, open: up to 5,000, and proof.**
    - Fill the remaining cases from the table in R2.
    - Reliability run: every example, exercise and complex program 20 times in random order, with the same result each time.
