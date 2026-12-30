@@ -21,6 +21,8 @@ const scope = globalThis as unknown as { postMessage(m: Reply): void; onmessage:
 /** How long a slice may take before the worker looks for messages such as Stop. */
 const SLICE_MS = 24;
 const INSTRUCTIONS = 20_000;
+/** How often a program that runs for long says so. */
+const ALIVE_MS = 1000;
 
 type RunRequest = Extract<Request, { t: 'run' }>;
 
@@ -75,7 +77,7 @@ scope.onmessage = ({ data }) => {
     case 'run':
       return run(data);
     case 'judge':
-      return scope.postMessage({ t: 'judged', id: data.id, verdict: judge(data.files, data.checks, practiceData, () => performance.now()) });
+      return scope.postMessage({ t: 'judged', id: data.id, verdict: judge(data.files, data.checks, practiceData, () => performance.now(), data.memory) });
     case 'go':
       if (current?.id === data.id) current.go?.(data.go);
       return;
@@ -86,6 +88,7 @@ scope.onmessage = ({ data }) => {
       return scope.postMessage({ t: 'inside', id: data.id, ref: data.ref, list: inside?.(data.ref) ?? [] });
     case 'stop':
       if (current?.id !== data.id) return;
+      scope.postMessage({ t: 'stopping', id: data.id });
       current.stopped = true;
       current.answer?.();
       current.go?.();
@@ -123,32 +126,35 @@ interface Debugger {
 
 /** A program or a script that runs in slices. */
 interface Job {
-  /** Works for a moment. */
-  run(): 'running' | 'waiting' | 'paused' | 'ended';
+  /** Works for a moment, up to a time of performance.now(). */
+  run(until: number): 'running' | 'waiting' | 'paused' | 'ended';
   readonly question?: Question;
   answer?(answer: Answer): void;
   readonly debug?: Debugger;
   readonly changes: StoredData | undefined;
+  /** Nobody runs it any further. */
+  end?(): void;
   outcome(ms: number): Outcome;
 }
 
-function program({ files, file, data, debug }: RunRequest, log: LogBuffer): Job | Outcome {
+function program({ files, file, data, debug, memory }: RunRequest, log: LogBuffer): Job | Outcome {
   const host: Host = {
     log: (level, text, at, path) => log.add({ level, text, at, path }),
     cutLog: (count) => log.cut(count),
   };
-  const started = start(compile(files), file, host, undefined, { data: withFiles(data, files), debug });
+  const started = start(compile(files), file, host, undefined, { data: withFiles(data, files), debug, memory });
   if (!started.ok) return 'reason' in started ? { kind: 'nothing', reason: started.reason, fixes: started.fixes } : { kind: 'errors', diagnostics: started.diagnostics };
   const { execution, note } = started;
   return {
-    run() {
-      const status = execution.run(INSTRUCTIONS);
+    run(until) {
+      const status = execution.run(INSTRUCTIONS, until);
       return status === 'running' || status === 'waiting' || status === 'paused' ? status : 'ended';
     },
     get question() {
       return execution.question;
     },
     answer: (given) => execution.answer(given),
+    end: () => execution.end(),
     debug: execution,
     get changes() {
       return execution.changes;
@@ -204,18 +210,24 @@ function run(request: RunRequest): void {
   inside = job.debug && ((ref) => job.debug!.inside(ref));
 
   let from = performance.now();
+  let said = from;
   // A message to ourselves goes to the end of the queue, behind a Stop that waits there.
   const turn = new MessageChannel();
   turn.port1.onmessage = () => {
     if (me.stopped) {
       turn.port1.close();
+      job.end?.();
       return finish({ kind: 'stopped', ms: performance.now() - from }, job.changes);
     }
     const until = performance.now() + SLICE_MS;
-    let status = job.run();
-    while (status === 'running' && performance.now() < until) status = job.run();
+    let status = job.run(until);
+    while (status === 'running' && performance.now() < until) status = job.run(until);
     if (status === 'running') {
       flush();
+      if (performance.now() - said > ALIVE_MS) {
+        said = performance.now();
+        scope.postMessage({ t: 'alive', id });
+      }
       turn.port2.postMessage(0);
       return;
     }

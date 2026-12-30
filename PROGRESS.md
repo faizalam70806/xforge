@@ -18,7 +18,7 @@ Read this first in a new session. "Continue" means: go on with the first open st
    - Done, more of X++: label files, text files, tables that extend a table, views, tables with validity periods, simple forms.
    - Not started, needs a decision: accounts and cloud storage. See "Accounts: what to decide".
 
-10. **In work: version 2**, in six stages, on the branch develop-v2. "next" means the next stage. One stage at a time, then show it to the owner. See "Step 10: the stages".
+10. **In work: version 2**, in stages, on the branch develop-v2. "next" means the next stage. One stage at a time, then show it to the owner. See "Step 10: the stages".
 
 ## Step 10: the stages
 
@@ -38,6 +38,34 @@ The stages:
    - `npm run learn` fetches the code examples of Microsoft's X++ reference (learn.microsoft.com, dynamics365/fin-ops-core/dev-itpro/dev-ref, pages listed in dev-itpro/toc.json) into node_modules/.cache, runs them and counts the reasons why the others stop. Microsoft's texts do not go into the repo.
    - Baseline: 438 examples with code, 119 run as pasted, 221 with the methods put into a class.
    - Done when at least 221 run and each other one has a reason. "Runs" is not "right": compare the output where the page names it.
+
+   Before stage 3 come R1 to R4. Their goal: from 743 to 5,000 checked cases, more complex programs that run, strong limits, and an engine that never crashes or gives a silent wrong result. A stage of these is done when `npm test`, `npm run conformance` (743 right, 0 wrong), `npm run compatibility -- check`, `npm run stress` and `npm run build` pass, no older test was removed or made weaker, and this file is up to date. Commit in small steps, then show before and after numbers in a short table.
+
+- **R1, done: strong engine.** See "State of R1".
+   - Repair the causes of the slow cases. Keep an index between selects and update it on insert, update, delete, rollback and change of company. Targets on the owner's laptop: 100,000 times `container +=` under 2 s, a Map with 200,000 text keys under 2 s, 20,000 selects by key in 20,000 rows under 2 s.
+   - One memory budget for everything a program holds: texts, containers, collections, objects, rows, Infolog. At the limit the program ends with a plain message that names the line and the likely cause. Smaller budget on phones.
+   - No slice over 100 ms. Stop works within 300 ms, also inside of a large select, sort or insertDatabase.
+   - Raise a limit only where a measurement shows that it is safe: open calls (5,000 before R1), rows per table (100,000).
+   - If the worker still dies: the code stays, the rows are those from before the run, the page says what happened, and the next Run works.
+   - `npm run stress` with fixed time and memory limits, also in CI.
+- **R2, open: test system, first 2,500 cases.** One case is one program or expression with an answer that does not come from this engine. Each case stores its source. Never write an expected value by copying what the engine prints.
+   - Sources and targets for all 5,000: real compiler 743 (cannot grow without F&O); .NET 1,000 (588 exist), only where X++ and .NET mean the same; X++ select, join, group and set-based changes against node:sqlite 1,000 (the idea is in `tests/sql-compare.ts`, its 2,000 T-SQL queries do not count here); numbers, texts, dates, containers and collections against a second, separate and simple calculation in the tests 1,000; complex programs with an answer known from mathematics or worked out by hand 400; the same program written in two ways, or run normally and step by step in the debugger 400; code that must be refused and limits that must hold, with a page as source 457.
+   - Generated cases use a fixed seed. Cases that differ only in their numbers count once. If a source gives fewer good cases, report the lower total. Never fill up with weak ones.
+   - A wrong result found on the way: repair the engine, keep the case. If no source decides who is right, list it under "Unverified".
+   - `npm run cases` prints the count for each source, and right, wrong and left out. Test files run in parallel. The laptop has 8 GB memory. The whole CI run takes less than 5 minutes.
+- **R3, open: complex programs.**
+   - Language gaps found in real F&O code: a boolean as value of NoYes, `? :` with an anytype and another type, sleep, breakpoint, pack and unpack of Query and QueryRun.
+   - Practice tables with fields and relations: InventSum, InventDim, CustTrans, VendTrans, CustInvoiceJour, CustInvoiceTrans, LedgerJournalTable, LedgerJournalTrans, HcmWorker. Fields from github.com/microsoft/CDM (CC BY 4.0, name it in the README), rows made up, load only when used.
+   - Classes, each only as far as a source describes it: NumberSeq, SysDa, MenuFunction, FormJsonSerializer, CommaTextIo, UserConnection, SysExtensionAppClassFactory.
+   - Chain of Command and event handlers on the simple forms.
+   - Do not copy or guess Microsoft's business logic.
+   - Targets: 40 of 50 typical programs (now 16), all 10 complex ones (now 9), and 20 new programs of 150 to 400 lines with several classes, tables, transactions, events and unit tests, such as stock reservation, invoice matching and journal posting with rollback. Show the owner the list of the 20 before writing them.
+- **R4, open: up to 5,000, and proof.**
+   - Fill the remaining cases from the table in R2.
+   - Reliability run: every example, exercise and complex program 20 times in random order, with the same result each time.
+   - In the browser: Run, Stop, reload during a run, two tabs, offline, a file saved with the live version, 1366x768 and 375 px.
+   - README and COMPATIBILITY.md show the count for each source. Write "743 checked against the real compiler", never "5,000 checked against the real compiler".
+
 3. **Open: learning path.**
    - Chapters in order, from the first info to tables, Chain of Command, events, unit tests and forms. A lesson has at most 8 short sentences, one example that runs, and one exercise that checks itself.
    - The 26 exercises get their place in it. New ones for enum, switch, group by, delete, ttsabort, Query, Chain of Command, event handler, SysTestCase, form.
@@ -76,6 +104,28 @@ Not in step 10: accounts, cloud storage, reports, batch jobs, data entities, any
 - Of the examples that run, the reference names the messages of 35. 29 are the same. The other 6 are in `DIFFERENT` with the reason. For the remaining 190 nobody knows if the result is right.
 - "Put it into a class" was tried on all 128 examples that offer it: each class compiles and gives the same messages as Run did. The script for it is not in the repo.
 - Looked at in the browser: 1366x768 and 375 px, light and dark, step by step in a pasted method, and a file that the live version had saved. Not tried: a real phone.
+
+### State of R1
+
+Measured on the owner's laptop with Node 24, before (c925990) and after:
+
+| Program | Before | After | Longest slice after |
+| --- | --- | --- | --- |
+| 100,000 times `container +=` | 29.6 s | 0.2 s | 14 ms |
+| Map with 200,000 text keys | 13.7 s | 0.3 s | 8 ms |
+| 20,000 selects by key in 20,000 rows | over 14 s | 0.5 s | 30 ms |
+| 5,000 selects by key in 5,000 rows | 9.8 s | 0.1 s | 22 ms |
+| 10 million loop steps | 0.9 s | 0.9 s | 3 ms |
+| Endless List, endless Map of Lists | no message, memory full | a plain message after 0.7 s and 1.2 s | 42 ms |
+
+- **Index.** `KNOWN` in `src/engine/data/store.ts` holds what is known about the rows of a table: unique keys, rows by value for each field that a search used, and if the RecIds are in order. Every change of a row goes through `exchange`, which updates it. An open transaction keeps only the rows that it changed (`Before`), not a copy of the table.
+- **Long steps in parts.** An operation on many rows or elements is a generator (`Steps`). The VM runs it with `advance`, and goes on with `state.work` in the next slice. `finish` runs one to its end. A new function that can take long needs `steps` instead of `run` (see `inParts` in `src/engine/library/builtin.ts`).
+- **Memory.** `src/engine/memory.ts`. The VM adds up what each instruction makes. When that reaches the budget, `countMemory` walks through everything that the program can still reach and counts it, in parts. The budget is 256 MB on a computer, 160 MB with 4 GB of memory, 96 MB on a phone. The count is an estimate, 0.8 to 1.3 times of what V8 uses; rows are counted up to 3 times too high.
+- **Limits.** Open calls went from 5,000 to 50,000: 84 ms, 24 MB. A List may have 5 million elements. Rows per table stay at 100,000: at 90,000 rows the page stands still for 120 to 136 ms while it takes them over, and twice as many would break the 300 ms for Stop.
+- **Stop.** The worker answers `stopping` at once, takes back a statement that is half done (`Execution.end`), and sends the rows. Without an answer after 250 ms the page throws the worker away and says that the rows are those from before the run. Measured in the browser: 11 to 24 ms in a loop or a sort of 90,000 rows, 83 to 230 ms in an update of 90,000 rows, 256 ms when the worker had to go.
+- **Dead worker.** A running program says `alive` each second. After 12 silent seconds, or an error of the worker, the page starts a new worker and says what happened (outcome `lost`). Tried in the browser with a worker that ended itself: the message came, the rows were the old ones, the next Run worked. A worker that V8 ends because of its memory was not seen, because the budget ends the program before.
+- **Repaired on the way.** After Stop, an error or `ttsabort` inside of a transaction the page said "Rows changed in ..." although nothing was stored. Now it says so only for committed changes.
+- **Tests.** `tests/strong.test.ts` (12 tests, one of them compares 960 random changes with a model made of plain lists) and `npm run stress` (`tests/stress.ts`, 32 programs, limits for time, slice, Stop and memory, about 35 s, also in CI). The programs of the owner gave the list of cases. They were written anew with answers from arithmetic, none was copied.
 
 ## State of step 9
 
@@ -145,6 +195,7 @@ Proposal: stay without accounts until students ask for it. If it is wanted, take
 - `npm run conformance`: counts and wrong results against the real compiler; add `-- open` for the gaps
 - `npm run compatibility`: runs all tests and writes COMPATIBILITY.md; add `-- check` to only compare, as CI does
 - `npm run learn`: runs the code examples of Microsoft's X++ reference and counts why the others stop; add `-- open` for each one
+- `npm run stress`: heavy and endless programs with fixed limits for time, the longest slice, Stop and memory; `npm run stress -- endless` runs only the cases with that word in their name
 - `node tests/examples.test.ts --write`: writes the expected output of the examples again, after a wanted change
 - `npm run build`: type check and the page in `dist`
 
@@ -203,7 +254,7 @@ Proposal: stay without accounts until students ask for it. If it is wanted, take
 - `runtime.ts` holds what a value is and how it becomes text. date and utcdatetime are plain numbers, and `Box` keeps their type inside of an anytype or a container.
 - `library`: one file per group of functions. The list drives the checker, the VM and the suggestions.
 - An enum file is JSON with one element per line, so that line 2 is the first element (`enums.ts`).
-- `src/worker`: the same worker runs twice, once to check code while typing and once to run programs. Stop asks the program to end, and after 0.7 s throws its worker away.
+- `src/worker`: the same worker runs twice, once to check code while typing and once to run programs. Stop asks the program to end. A worker that does not answer within 0.25 s is thrown away.
 - `src/store`: `workspace.ts` holds projects, folders and files and knows nothing of the browser. `db.ts` writes them to IndexedDB and tells other tabs.
 - `src/ui` and `app.ts`: the page, without a framework.
 
@@ -221,7 +272,7 @@ Proposal: stay without accounts until students ask for it. If it is wanted, take
 - The Object variable of X++ finds methods while the program runs (`SEND_LATE`).
 - A constructor that takes values is not inherited, and a constructor without super() is refused when the base class has one. The documentation does not say what the real compiler does.
 - curUserId gives Admin and sessionId gives 1. The company is dat, the snippets run in usmf as the real ones did.
-- Limits of the playground: 5,000 open calls, 16 million characters in one text, 10,000 messages in the Infolog.
+- Limits of the playground: 256 MB for everything that a program holds (less on phones and small computers), 50,000 open calls, 16 million characters in one text, 1 million elements in a container, 5 million in a List, 10,000 messages in the Infolog with 10 million characters together. 512 MB were too many: V8 then needs up to 0.4 s in one piece to tidy up, and meanwhile nobody hears Stop.
 - The name is XFORGE++. The logo is an anvil, and the ++ flies off it as sparks. An address cannot hold a +, so the repo is `xforge`. The folder on the computer, the storage in the browser (`NAME` in `db.ts`, `KEY` in `view-state.ts`) keep the old name `xpp-playground`, so that nobody loses files.
 - Fonts: Inter for the page and Atkinson Hyperlegible Mono for the code (both OFL). In the code font 0, O, 1, l and I look different, which helps somebody who learns to code.
 - `dompurify` is raised to 3.5.2 in package.json, because npm audit reports the version that Monaco asks for.
@@ -287,6 +338,8 @@ These stop with "Not supported yet" at run time, because the right result is unk
 
 ## Known gaps
 
+- Steps that cannot be cut into parts and take longer than 100 ms: `match` with a pattern that tries very many ways (`a*b` on 65,000 times "a" takes 3.2 s), the .NET sort of 1 million elements (0.3 s), .NET `Regex.Replace` and `Split` on texts of 8 million characters (0.2 to 0.4 s), and a single long T-SQL statement. Stop still works within 300 ms, but by throwing the worker away: the rows are then those from before the run, and messages of the last 24 ms are missing.
+- The time limits of `npm run stress` are 2.5 times as long in CI, because the machines there are slower. The first run in CI has not happened yet.
 - Not there yet: most types of .NET, CommaTextIo and CommaIo, number sequences, the correction flag of a real, systemDateSet, numeralsToTxt, real2Int, Set.toString, Query.toString, DateTimeUtil::toFormattedStr, Common.caption, xUserInfo.
 - datetime2Str has no text form, because the reference does not show one. strFmt and DateTimeUtil::toStr work.
 - Undo after a delete brings the files back, but not their open tabs. A reload ends the chance to undo.

@@ -209,11 +209,13 @@ export class Panel {
         break;
       case 'stopped':
         text = `Stopped after ${duration(outcome.ms)}`;
+        if (outcome.isLost) text += '. The rows are those from before the run';
         break;
       case 'failed':
         text = `Ended by an error after ${duration(outcome.ms)}`;
         break;
       case 'nothing':
+      case 'lost':
         text = outcome.reason;
         break;
       case 'errors': {

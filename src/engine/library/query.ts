@@ -7,7 +7,7 @@ import { enumInfo, kindOf, RunError, there, unsupported, type Box, type Con, typ
 import { RELATIONS } from '../practice/relations.ts';
 import { fieldId, RECID, type TableCode } from '../tables.ts';
 import { ANYTYPE, BOOLEAN, DATE, INT, INT64, STR, UTCDATETIME, type Type } from '../types.ts';
-import { params, type Builtin } from './builtin.ts';
+import { inParts, params, type Builtin } from './builtin.ts';
 import { classType, create, method, VOID } from './objects.ts';
 import { recordOf, theTable } from './records.ts';
 
@@ -237,10 +237,11 @@ const RUN: Builtin[] = [
     if (query === null) throw new RunError('QueryRun needs a query, but this one is null.');
     return [query, null, null];
   }),
-  method('QueryRun', 'next', [], BOOLEAN, 'Reads the next record.', (f, _, context) => {
+  inParts(method('QueryRun', 'next', [], BOOLEAN, 'Reads the next record.', () => null), function* ([self], context) {
+    const { f } = there(self);
     if (f[1] === null) {
       const { plan, params: moments, records } = build(f[0] as Obj, context);
-      f[1] = openCursor(plan, moments, records, context);
+      f[1] = yield* openCursor(plan, moments, records, context);
       f[2] = { items: records };
     }
     return fetch(f[1] as Cursor, context);
@@ -297,13 +298,10 @@ export const QUERIES: Builtin[] = [
       return range;
     },
   },
-  {
-    name: 'countTotal', cls: 'SysQuery', params: [{ name: '_queryRun', type: classType('QueryRun') }], returns: INT64, help: 'Counts the records that a query finds.',
-    run: ([run], context) => {
-      const { plan, params: moments, records } = build(there(run).f[0] as Obj, context);
-      return BigInt(openCursor(plan, moments, records, context).rows.length);
-    },
-  },
+  inParts({ name: 'countTotal', cls: 'SysQuery', params: [{ name: '_queryRun', type: classType('QueryRun') }], returns: INT64, help: 'Counts the records that a query finds.' }, function* ([run], context) {
+    const { plan, params: moments, records } = build(there(run).f[0] as Obj, context);
+    return BigInt((yield* openCursor(plan, moments, records, context)).rows.length);
+  }),
   { name: 'queryRange', global: true, params: params(['_from', ANYTYPE], ['_to', ANYTYPE]), returns: STR, help: 'Gives a range from one value to another: 1..2', run: ([a, b], context) => `${rangeValue(a, context)}..${rangeValue(b, context)}` },
   { name: 'queryNotValue', global: true, params: params(['_value', ANYTYPE]), returns: STR, help: 'Gives the range for all other values: !10', run: ([v], context) => `!${rangeValue(v, context)}` },
   {

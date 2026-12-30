@@ -77,6 +77,7 @@ npm run dev
 | `npm run conformance` | compares with the results of the real compiler |
 | `npm run compatibility` | runs all tests and writes COMPATIBILITY.md |
 | `npm run learn` | fetches the code examples of Microsoft's X++ reference, runs them and counts why the others stop |
+| `npm run stress` | runs heavy and endless programs with fixed limits for time and memory |
 | `npm run build` | builds the page into `dist` |
 
 ## How it is built

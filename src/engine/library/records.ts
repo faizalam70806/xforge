@@ -1,16 +1,16 @@
 // What every record can do, and the classes that work with records and tables.
 
 import {
-  copyRecord, clearRecord, deleteRecord, fieldName, insertRecord, insertRecords, isTemporary, newRecord, realTable, rowsOf, tableOf, temporaryKey, updateRecord,
+  copyRecord, clearRecord, deleteRecord, fieldName, insertRecord, insertRecords, isTemporary, newRecord, prepareRows, realTable, rowsOf, tableOf, temporaryKey, updateRecord,
 } from '../data/store.ts';
 import type { Program } from '../bytecode.ts';
 import { compareValues, fieldNumber, fieldType } from '../data/query.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import { FIRST_CLASS, FIRST_ENUM, FIRST_EXTENDED, systemClassOf } from '../ids.ts';
-import { className, fromAny, Invoke, isObj, isRec, RunError, say, toAny, truthOf, unsupported, type Con, type Context, type Rec, type Value } from '../runtime.ts';
+import { className, fromAny, Invoke, isObj, isRec, RunError, say, there, toAny, truthOf, unsupported, type Con, type Context, type Rec, type Value } from '../runtime.ts';
 import { fieldAt, RECID, SYSTEM_FIELDS, type TableCode } from '../tables.ts';
 import { ANYTYPE, BOOLEAN, CONTAINER, EXTENDED, INT, INT64, STR, type Type } from '../types.ts';
-import { params, type Builtin, type BuiltinParameter } from './builtin.ts';
+import { inParts, params, type Builtin, type BuiltinParameter } from './builtin.ts';
 import { create, method, VOID } from './objects.ts';
 
 const UPDATE_MODE: Type = { k: 'enum', name: 'ValidTimeStateUpdate' };
@@ -37,17 +37,26 @@ function call(rec: Rec, name: 'insert' | 'update', { program }: Context): never 
   return undefined;
 }
 
+/** The first change of a long table looks at all of its rows. */
+const changing = (b: Builtin): Builtin => ({
+  ...b,
+  * steps(args, context) {
+    yield* prepareRows(context, args[0] as Rec);
+    return b.run(args, context);
+  },
+});
+
 const RECORDS: Builtin[] = [
-  record('insert', [], VOID, 'Adds the record to its table.', nothing((rec, _, context) => insertRecord(context, rec))),
-  record('doInsert', [], VOID, 'Adds the record without the method insert of the table.', nothing((rec, _, context) => insertRecord(context, rec))),
-  record('update', [], VOID, 'Changes the record in its table. It needs select forupdate and a transaction.', nothing((rec, _, context) => updateRecord(context, rec))),
-  record('doUpdate', [], VOID, 'Changes the record without the method update of the table.', nothing((rec, _, context) => updateRecord(context, rec))),
-  record('delete', [], VOID, 'Deletes the record. It needs select forupdate and a transaction.', nothing((rec, _, context) => deleteRecord(context, rec))),
-  record('doDelete', [], VOID, 'Deletes the record without the method delete of the table.', nothing((rec, _, context) => deleteRecord(context, rec))),
-  record('write', [], VOID, 'Changes a record that is in the table, and adds one that is not.', nothing((rec, _, context) => {
+  changing(record('insert', [], VOID, 'Adds the record to its table.', nothing((rec, _, context) => insertRecord(context, rec)))),
+  changing(record('doInsert', [], VOID, 'Adds the record without the method insert of the table.', nothing((rec, _, context) => insertRecord(context, rec)))),
+  changing(record('update', [], VOID, 'Changes the record in its table. It needs select forupdate and a transaction.', nothing((rec, _, context) => updateRecord(context, rec)))),
+  changing(record('doUpdate', [], VOID, 'Changes the record without the method update of the table.', nothing((rec, _, context) => updateRecord(context, rec)))),
+  changing(record('delete', [], VOID, 'Deletes the record. It needs select forupdate and a transaction.', nothing((rec, _, context) => deleteRecord(context, rec)))),
+  changing(record('doDelete', [], VOID, 'Deletes the record without the method delete of the table.', nothing((rec, _, context) => deleteRecord(context, rec)))),
+  changing(record('write', [], VOID, 'Changes a record that is in the table, and adds one that is not.', nothing((rec, _, context) => {
     if (truthOf(rec)) call(rec, 'update', context) ?? updateRecord(context, rec);
     else call(rec, 'insert', context) ?? insertRecord(context, rec);
-  })),
+  }))),
   record('clear', [], VOID, 'Empties all fields.', nothing((rec, _, { program }) => clearRecord(program, rec))),
   record('data', [{ name: '_data', optional: true, type: COMMON }], own, 'Gives a copy of the record. With a record in ( ), it copies the values of that one.', (rec, [from], { program }) => {
     if (from === undefined) return copyRecord(rec);
@@ -150,13 +159,14 @@ const raw = (name: string): Builtin => RECORDS.find((b) => b.name.toLowerCase() 
 /** When handlers wait for an event of the table, the function that calls them runs in the place of the method. */
 function withEvents(b: Builtin): Builtin {
   const key = b.name.toLowerCase();
+  const raise = (args: Value[], context: Context): void => {
+    const target = context.isRaw ? undefined : context.program.classes[(args[0] as Rec).cls as number].events?.[key];
+    if (target !== undefined) throw new Invoke(target, args);
+  };
   return {
     ...b,
-    run: (args, context) => {
-      const target = context.isRaw ? undefined : context.program.classes[(args[0] as Rec).cls as number].events?.[key];
-      if (target !== undefined) throw new Invoke(target, args);
-      return b.run(args, context);
-    },
+    run: (args, context) => (raise(args, context), b.run(args, context)),
+    ...(b.steps ? { steps: (args: Value[], context: Context) => (raise(args, context), b.steps!(args, context)) } : {}),
   };
 }
 
@@ -371,11 +381,12 @@ const LISTS: Builtin[] = [
     list(f[1]).push(copyRecord(rec as Rec));
     return null;
   }),
-  method('RecordInsertList', 'insertDatabase', [], VOID, 'Adds the records of the list to the table.', (f, _, context) => {
+  inParts(method('RecordInsertList', 'insertDatabase', [], VOID, 'Adds the records of the list to the table.', () => null), function* ([self], context) {
+    const { f } = there(self);
     const target = recordOf(f[0], context);
     // The reference: with a method insert of the table, the kernel calls that one for each record.
     if (context.program.classes[target.cls as number].methods.insert !== undefined) unsupported('RecordInsertList for a table with its own method insert');
-    if (list(f[1]).length) insertRecords(context, target, list(f[1]).map((r) => r.f));
+    if (list(f[1]).length) yield* insertRecords(context, target, list(f[1]).map((r) => r.f));
     f[1] = { items: [] };
     return null;
   }),
@@ -394,7 +405,11 @@ const LISTS: Builtin[] = [
     if (!(f[2] as Con).items.length) unsupported('a RecordSortedList without sortOrder');
     const records = list(f[1]);
     let at = 0;
-    while (at < records.length && compareRecords(f, records[at], rec as Rec, context) < 0) at++;
+    for (let end = records.length; at < end; ) {
+      const middle = (at + end) >> 1;
+      if (compareRecords(f, records[middle], rec as Rec, context) < 0) at = middle + 1;
+      else end = middle;
+    }
     if (at < records.length && compareRecords(f, records[at], rec as Rec, context) === 0) unsupported('two records with the same values in the fields of sortOrder');
     records.splice(at, 0, copyRecord(rec as Rec));
     return null;

@@ -33,6 +33,8 @@ const CHECK = 'check';
 const MARK = '§check§';
 const LIMIT_MS = 3000;
 const INSTRUCTIONS = 20_000;
+/** No exercise says so much. */
+const MOST_LINES = 10_000;
 
 interface Ended {
   log: string[];
@@ -45,11 +47,13 @@ class Judge {
   private readonly data: () => StoredData;
   private readonly until: number;
   private readonly now: () => number;
+  private readonly memory?: number;
 
-  constructor(files: SourceFile[], data: () => StoredData, now: () => number) {
+  constructor(files: SourceFile[], data: () => StoredData, now: () => number, memory?: number) {
     this.files = files;
     this.data = data;
     this.now = now;
+    this.memory = memory;
     this.until = now() + LIMIT_MS;
   }
 
@@ -63,9 +67,9 @@ class Judge {
     const alone = program === undefined && pastedIn(compilation.symbols.units[0].ast)?.methods[0];
     if (alone) return { log, problem: `Nothing calls ${alone.name} yet. Write the call below it.` };
     const started = start(compilation, program === undefined ? answer.id : CHECK, {
-      log: (_, text) => void log.push(text),
-      cutLog: (count) => void (log.length = count),
-    }, undefined, { data: this.data() });
+      log: (_, text) => void (log.length < MOST_LINES && log.push(text)),
+      cutLog: (count) => void (log.length = Math.min(log.length, count)),
+    }, undefined, { data: this.data(), memory: this.memory });
     if (!started.ok) {
       if ('reason' in started) return { log, problem: started.reason };
       const own = started.diagnostics.find((d) => d.file === answer.id);
@@ -76,7 +80,7 @@ class Judge {
 
   private finish(execution: Execution): string | undefined {
     for (;;) {
-      const status = execution.run(INSTRUCTIONS);
+      const status = execution.run(INSTRUCTIONS, this.until);
       if (status === 'waiting') return 'The program asks a question, but this task needs none.';
       if (status === 'failed') {
         const { message, file, line } = execution.failure!;
@@ -127,7 +131,7 @@ class Judge {
 const bare = (code: string): string => code.replace(/\/\/.*|\/\*[\s\S]*?\*\/|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, (m) => (/^["']/.test(m) ? '""' : ' '));
 
 /** The first file is the answer, the others belong to the exercise. */
-export function judge(files: SourceFile[], checks: Checks, data: () => StoredData, now: () => number): Verdict {
+export function judge(files: SourceFile[], checks: Checks, data: () => StoredData, now: () => number, memory?: number): Verdict {
   const { symbols, diagnostics } = compile(files);
   const mistake = (line: number, message: string): Verdict => ({ passed: false, results: [{ ok: false, title: 'The code has no mistakes', detail: `Line ${line}: ${message}` }] });
   const [own] = diagnostics.filter((d) => d.file === files[0].id);
@@ -135,7 +139,7 @@ export function judge(files: SourceFile[], checks: Checks, data: () => StoredDat
   const [unit] = symbols.units;
   const outside = pastedIn(unit.ast)?.methods.find((m) => m.modifiers.length || m.attributes.length);
   if (outside) return mistake(positionAt(unit.bag.starts, outside.start).line, `${outside.name} is a method, but it stands outside of a class.`);
-  const judging = new Judge(files, data, now);
+  const judging = new Judge(files, data, now, memory);
   const code = bare(files[0].text);
   const results = [
     ...(checks.output ? [judging.output(checks.output)] : []),

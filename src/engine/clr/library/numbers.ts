@@ -256,14 +256,18 @@ function convertAny(v: Clr | null, to: string, context: Context): Data {
 }
 
 const toText = (v: Clr | null, context: Context, provider?: Clr | null): string => show(v, context, null, cultureOf(context, provider));
-const base64 = (list: number[]): string => btoa(list.map((b) => String.fromCharCode(b)).join(''));
+function base64(list: number[]): string {
+  let text = '';
+  for (let i = 0; i < list.length; i += 8192) text += String.fromCharCode(...list.slice(i, i + 8192));
+  return btoa(text);
+}
 const convertMembers: Members = {
   'static string ToBase64String(byte[] inArray)': ([a]) => (a === null ? missing('inArray') : base64(bytesOf(a))),
   'static byte[] FromBase64String(string s)': ([s]) => {
     if (s === null) missing('s');
     const plain = (s as string).replace(/[ \t\r\n]/g, '');
     if (plain.length % 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(plain)) fail('FormatException', plain.length % 4 ? 'Invalid length for a Base-64 char array or string.' : 'The input is not a valid Base-64 string as it contains a non-base 64 character, more than two padding characters, or an illegal character among the padding characters. ');
-    return bytes([...atob(plain)].map((c) => c.charCodeAt(0)));
+    return bytes(Array.from(atob(plain), (c) => c.charCodeAt(0)));
   },
   'static string ToString(string value)': ([v]) => v,
   'static string ToString(object value)': ([v], context) => toText(v, context),

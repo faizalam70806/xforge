@@ -2,8 +2,9 @@
 
 import type { Program } from '../bytecode.ts';
 import { decToText, type Dec } from '../decimal.ts';
-import { formatValue, isRec, toAny, type Context, type Value } from '../runtime.ts';
+import { finish, formatValue, isRec, toAny, type Context, type Value } from '../runtime.ts';
 import { DATAAREAID, RECID, SYSTEM_FIELDS } from '../tables.ts';
+import { newMemory } from '../memory.ts';
 import { viewRows } from './query.ts';
 import { isKind, loadData, type Row, type StoredData } from './store.ts';
 
@@ -25,8 +26,8 @@ export function showTable(program: Program, name: string, stored: StoredData, li
   if (!table) return undefined;
   const data = loadData(program, stored);
   // A search needs no more of a running program than its rows.
-  const context = { program, state: { data, company: '', tts: 0 } } as unknown as Context;
-  const rows = table.view ? viewRows(table, context) : [...(data.tables[table.root] ?? new Map<bigint, Row>()).values()].filter((row) => isKind(table, row));
+  const context = { program, state: { data, company: '', tts: 0, memory: newMemory() } } as unknown as Context;
+  const rows = table.view ? finish(viewRows(table, context)) : [...(data.tables[table.root] ?? new Map<bigint, Row>()).values()].filter((row) => isKind(table, row));
   const columns = [
     ...table.fields.map((f, i) => ({ name: f.name, label: f.label, type: f.type, at: SYSTEM_FIELDS.length + i })),
     ...(table.company ? [{ name: 'DataAreaId', label: 'Company', type: 'str', at: DATAAREAID }] : []),

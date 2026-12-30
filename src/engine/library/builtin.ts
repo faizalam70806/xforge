@@ -1,4 +1,4 @@
-import type { Context, Value } from '../runtime.ts';
+import { finish, type Context, type Steps, type Value } from '../runtime.ts';
 import type { Type } from '../types.ts';
 
 export interface BuiltinParameter {
@@ -27,9 +27,14 @@ export interface Builtin {
   returns: Type | ((given: Type[]) => Type);
   help: string;
   run(args: Value[], context: Context): Value;
+  /** The same in parts, for work that can take long. Then the program can be stopped in the middle of it. */
+  steps?(args: Value[], context: Context): Steps<Value>;
 }
 
 /** a, b? : parameters that all have a type. A ? marks an optional one. */
 export function params(...list: [string, Type][]): BuiltinParameter[] {
   return list.map(([name, type]) => (name.endsWith('?') ? { name: name.slice(0, -1), type, optional: true } : { name, type }));
 }
+
+/** A function whose work can take long. */
+export const inParts = (b: Omit<Builtin, 'run' | 'steps'>, steps: NonNullable<Builtin['steps']>): Builtin => ({ ...b, steps, run: (args, context) => finish(steps(args, context)) });

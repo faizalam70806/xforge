@@ -40,3 +40,10 @@ export function openSession(program: Program, data: Data, host: SqlHost, isOpen?
   }
   return session;
 }
+
+/** Roughly the bytes of the tables that SQL has made. */
+export function ownRowsSize(data: Data): number {
+  const catalog = sessions.get(data)?.catalog;
+  const tables = catalog ? [...catalog.own.values(), ...catalog.temporary.values()] : [];
+  return tables.reduce((sum, t) => sum + t.size * (50 + t.columns.length * 40), 0);
+}

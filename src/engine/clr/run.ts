@@ -1,15 +1,12 @@
 // What the VM does for a node { k: 'clr' } of the checker. The text says what to do and with which types (see check.ts).
 
-import { RunError, unsupported, type Context, type Thrown, type Value } from '../runtime.ts';
+import { MAX_ELEMENTS, RunError, unsupported, type Context, type Thrown, type Value } from '../runtime.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import { clrType, isException, isSubtype, memberAt, membersOf, zeroOf, type Clr, type Data } from './types.ts';
 import { aClr, asError, box, callMember, cast, clrCompare, clrEquals, clrTruth, fail, fromClr, makeException, present, targetOf, toClr, unbox } from './values.ts';
 import './library/index.ts';
 
 type Action = (values: Value[], context: Context) => Value;
-
-/** The longest .NET array, as for the arrays of X++. */
-const MAX_ELEMENTS = 1_000_000;
 
 const COMPARE: Record<string, (order: number) => boolean> = {
   '==': (n) => n === 0, '!=': (n) => n !== 0, '<': (n) => n < 0, '<=': (n) => n <= 0, '>': (n) => n > 0, '>=': (n) => n >= 0,

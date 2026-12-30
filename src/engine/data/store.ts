@@ -8,7 +8,7 @@ import { SYSTEM_ENUM } from '../enums.ts';
 import type { Disk } from './disk.ts';
 import { checkNewPeriods, checkRemovedPeriods, correctedRows, currentMoment, makesNewPeriod } from './periods.ts';
 import type { SqlStore } from '../sql/tables.ts';
-import { RunError, unsupported, type Context, type Rec, type Value } from '../runtime.ts';
+import { finish, RunError, unsupported, type Context, type Rec, type Steps, type Value } from '../runtime.ts';
 import {
   CREATEDBY, CREATEDDATETIME, DATAAREAID, MODIFIEDBY, MODIFIEDDATETIME, RECID, RECVERSION, SYSTEM_FIELDS, TABLEID, type TableCode,
 } from '../tables.ts';
@@ -24,16 +24,27 @@ export interface Data {
   /** The rows of temporary tables, by the key that their buffers have. */
   temporary: Record<string, Rows>;
   nextKey: number;
-  /** How a table was before the open transaction changed it. */
-  before: Record<string, Rows>;
+  /** The rows that the open transaction changed, by table, as they were before it. */
+  before: Record<string, Before>;
   /** The number of the transaction. */
   transaction: number;
   /** Did the open transaction change a temporary table? */
   touched: boolean;
   /** Tables with changes that are not stored in the browser yet. */
   changed: Record<string, true>;
+  /** Did the program change any table? A rollback gives back the rows, but not the RecIds. */
+  isUsed: boolean;
   sql?: SqlStore;
   disk: Disk;
+}
+
+export interface Before {
+  /** By RecId. null for a row that was not there. */
+  rows: Map<bigint, Row | null>;
+  /** The RecIds in their old order, for a table in which they do not grow from row to row. */
+  order?: bigint[];
+  /** The tables that have changed. Several can have their rows together. */
+  names: Set<string>;
 }
 
 /** The form in which rows leave the engine. Fields are found by their names, because a table can get new ones. */
@@ -61,7 +72,7 @@ const systemTypes = ['int64', 'int', 'str:4', 'int', 'utcdatetime', 'str:20', 'u
 
 export function loadData(program: Program, stored?: StoredData): Data {
   const data: Data = {
-    tables: {}, nextRecId: stored?.nextRecId ?? FIRST_RECID, temporary: {}, nextKey: 1, before: {}, transaction: 0, touched: false, changed: {}, sql: stored?.sql,
+    tables: {}, nextRecId: stored?.nextRecId ?? FIRST_RECID, temporary: {}, nextKey: 1, before: {}, transaction: 0, touched: false, changed: {}, isUsed: false, sql: stored?.sql,
     disk: Object.fromEntries(Object.entries(stored?.files ?? {}).map(([name, text]) => [name.toLowerCase(), { name, text: text ?? '' }])),
   };
   for (const [key, table] of Object.entries(stored?.tables ?? {})) {
@@ -94,7 +105,7 @@ const cut = (v: Value, type: string): Value => (typeof v === 'string' && type.st
 /** The rows of one table in the form for the browser. */
 export function storeTable(program: Program, data: Data, key: string): StoredTable {
   const table = program.classes.find((c) => c.table?.name.toLowerCase() === key)!.table!;
-  const rows = [...(data.before[table.root] ?? data.tables[table.root] ?? new Map<bigint, Row>()).values()];
+  const rows = committedRows(data, table.root);
   return {
     fields: [...SYSTEM_FIELDS.map((f) => f.name), ...table.fields.map((f) => f.name)],
     types: [...systemTypes, ...table.fields.map((f) => f.type)],
@@ -132,13 +143,13 @@ export function classOfTable(program: Program, id: number): number {
 export function newRecord(program: Program, cls: number): Rec {
   const { fields, arrays } = program.classes[cls];
   if (arrays.length) unsupported('a table with variables of its own');
-  return { cls, f: fields.slice(), b: {} };
+  return { cls, f: fields.slice(), seen: 0, b: {} };
 }
 
 /** A record with the same values that shares nothing with the first one. */
 export function copyRecord(rec: Rec): Rec {
   const { temp, declared, listed } = rec.b;
-  return { cls: rec.cls, f: rec.f.slice(), b: { ...(temp ? { temp } : {}), ...(declared === undefined ? {} : { declared, listed }) } };
+  return { cls: rec.cls, f: rec.f.slice(), seen: 0, b: { ...(temp ? { temp } : {}), ...(declared === undefined ? {} : { declared, listed }) } };
 }
 
 /** Empties a record. What the program told the variable, such as setTmp, stays. */
@@ -163,12 +174,28 @@ export function temporaryKey(data: Data, rec: Rec): string {
   return (rec.b.temp ??= `t${data.nextKey++}`);
 }
 
-// ---- unique indexes
+// ---- what is known about the rows of a table
 
 type Unique = Map<string, bigint>;
+
+/** This can always be made again from the rows, so it does not belong to the state. All changes of rows go through putRows and removeRows, which keep it right. */
+interface Known {
+  table: TableCode;
+  /** Which values the unique indexes hold. */
+  unique: Unique[];
+  /** For a field that searches ask for a value: the rows with each value, in the order of the table. */
+  byValue: Map<number, Map<Value, Row[]>>;
+  /** Do the RecIds grow from row to row? Nearly always. Without that, byValue stays empty. */
+  inOrder: boolean;
+  last: bigint;
+}
+const KNOWN = new WeakMap<Rows, Known>();
+
+/** So many rows before the page gets its turn. */
+export const PART = 512;
+
 const looksAt = ({ kinds }: TableCode['unique'][number], row: Row): boolean => !kinds || kinds.includes(row[TABLEID] as number);
-/** Which values the unique indexes hold. This can always be made again, so it does not belong to the state. */
-const UNIQUE = new WeakMap<Rows, Unique[]>();
+const idOf = (row: Row): bigint => row[RECID] as bigint;
 
 function keyOf(row: Row, fields: number[], company: boolean): string {
   const part = (v: Value): string => {
@@ -179,44 +206,194 @@ function keyOf(row: Row, fields: number[], company: boolean): string {
   return JSON.stringify([company ? row[DATAAREAID] : '', ...fields.map((at) => part(row[at]))]);
 }
 
-function uniqueKeys(table: TableCode, rows: Rows): Unique[] {
-  let keys = UNIQUE.get(rows);
-  if (!keys) {
-    keys = table.unique.map((index) => new Map([...rows].flatMap(([id, row]) => (looksAt(index, row) ? [[keyOf(row, index.fields, table.company), id]] : []))));
-    UNIQUE.set(rows, keys);
+function* knowledge(table: TableCode, rows: Rows): Steps<Known> {
+  let known = KNOWN.get(rows);
+  if (known) return known;
+  known = { table, unique: table.unique.map(() => new Map()), byValue: new Map(), inOrder: true, last: 0n };
+  let n = 0;
+  for (const [id, row] of rows) {
+    table.unique.forEach((index, i) => looksAt(index, row) && known!.unique[i].set(keyOf(row, index.fields, table.company), id));
+    if (id < known.last) known.inOrder = false;
+    else known.last = id;
+    if (++n % PART === 0) yield;
   }
-  return keys;
+  KNOWN.set(rows, known);
+  return known;
+}
+
+/** Roughly the bytes of what is known about the rows. */
+export function indexSize(rows: Rows): number {
+  const known = KNOWN.get(rows);
+  return known ? rows.size * (known.unique.length * 150 + known.byValue.size * 100) : 0;
+}
+
+/** What the first change of a long table needs. It comes before the change, so that the program can be stopped meanwhile. */
+export function* prepareRows({ program, state: { data } }: Context, rec: Rec): Steps<void> {
+  const table = tableOf(program, rec);
+  const rows = rec.b.temp === undefined ? data.tables[table.root] : data.temporary[rec.b.temp];
+  if (rows && !KNOWN.has(rows)) yield* knowledge(table, rows);
+}
+
+/** Texts that differ only in case are the same in a database. */
+export const sameValue = (v: Value): Value => (typeof v === 'string' ? v.toLowerCase() : v);
+
+/** The rows with a value in a field, or nothing when the table has no order for them. They can still have another company. */
+export function* rowsWith(table: TableCode, rows: Rows, at: number, value: Value): Steps<Row[] | undefined> {
+  if (at === RECID) {
+    const row = rows.get(value as bigint);
+    return row ? [row] : [];
+  }
+  const known = yield* knowledge(table, rows);
+  if (!known.inOrder) return undefined;
+  let index = known.byValue.get(at);
+  if (!index) {
+    index = new Map();
+    let n = 0;
+    for (const row of rows.values()) {
+      const key = sameValue(row[at]);
+      const list = index.get(key);
+      if (list) list.push(row);
+      else index.set(key, [row]);
+      if (++n % PART === 0) yield;
+    }
+    known.byValue.set(at, index);
+  }
+  return index.get(sameValue(value)) ?? [];
+}
+
+/** Where a row with this RecId stands in a list, or belongs. */
+function placeIn(list: Row[], id: bigint): number {
+  let low = 0;
+  let high = list.length;
+  if (!high || idOf(list[high - 1]) < id) return high;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (idOf(list[middle]) < id) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** Puts one row in the place of another one, adds it or takes it away. */
+function exchange(rows: Rows, known: Known, old: Row | undefined, row: Row | undefined): void {
+  const { table, unique, byValue } = known;
+  const id = idOf((row ?? old)!);
+  if (!row) rows.delete(id);
+  else {
+    rows.set(id, row);
+    if (!old) {
+      if (id < known.last) {
+        known.inOrder = false;
+        byValue.clear();
+      } else known.last = id;
+    }
+  }
+  unique.forEach((keys, i) => {
+    const index = table.unique[i];
+    const before = old && looksAt(index, old) ? keyOf(old, index.fields, table.company) : undefined;
+    const after = row && looksAt(index, row) ? keyOf(row, index.fields, table.company) : undefined;
+    if (before === after) return;
+    // Another row of the same statement can have the old value already.
+    if (before !== undefined && keys.get(before) === id) keys.delete(before);
+    if (after !== undefined) keys.set(after, id);
+  });
+  for (const [at, index] of byValue) {
+    const [before, after] = [old && sameValue(old[at]), row && sameValue(row[at])];
+    if (old) {
+      const list = index.get(before!)!;
+      const place = placeIn(list, id);
+      if (row && before === after) {
+        list[place] = row;
+        continue;
+      }
+      if (list.length > 1) list.splice(place, 1);
+      else index.delete(before!);
+    }
+    if (row) {
+      const list = index.get(after!);
+      if (!list) index.set(after!, [row]);
+      else if (idOf(list[list.length - 1]) < id) list.push(row);
+      else list.splice(placeIn(list, id), 0, row);
+    }
+  }
+}
+
+/** Changes rows, all or none: when the program is stopped in the middle, the rows go back. */
+function* exchangeAll(rows: Rows, known: Known, list: { old?: Row; row?: Row }[], before?: Before): Steps<void> {
+  if (before && !known.inOrder && !before.rows.size) before.order = [...rows.keys()];
+  // For so many rows it is quicker to make the lists again when somebody needs them.
+  if (list.length > PART && list.length > rows.size / 8) known.byValue.clear();
+  const order = known.inOrder ? undefined : [...rows.keys()];
+  let done = 0;
+  try {
+    for (const { old, row } of list) {
+      const id = idOf((row ?? old)!);
+      if (before && !before.rows.has(id)) before.rows.set(id, old ?? null);
+      exchange(rows, known, old, row);
+      if (++done % PART === 0 && done < list.length) yield;
+    }
+  } finally {
+    if (done < list.length) {
+      for (const { old, row } of list.slice(0, done).reverse()) exchange(rows, known, row, old);
+      putInOrder(rows, order);
+    }
+  }
+}
+
+/** Most of the rows are in order already. It is quicker to sort only the end. */
+function byId(rows: Row[]): Row[] {
+  let cut = 1;
+  while (cut < rows.length && idOf(rows[cut - 1]) < idOf(rows[cut])) cut++;
+  const end = rows.slice(cut).sort((a, b) => (idOf(a) < idOf(b) ? -1 : 1));
+  const result: Row[] = [];
+  let next = 0;
+  for (const row of rows.slice(0, cut)) {
+    while (next < end.length && idOf(end[next]) < idOf(row)) result.push(end[next++]);
+    result.push(row);
+  }
+  while (next < end.length) result.push(end[next++]);
+  return result;
+}
+
+/** Rows that came back stand at the end. This puts all of them where they were. */
+export function putInOrder(rows: Rows, order?: bigint[]): void {
+  putAll(rows, order ? order.flatMap((id) => (rows.has(id) ? [rows.get(id)!] : [])) : byId([...rows.values()]));
+}
+
+function putAll(rows: Rows, list: Row[]): void {
+  rows.clear();
+  for (const row of list) rows.set(idOf(row), row);
+  KNOWN.delete(rows);
 }
 
 /** Puts rows into a table, or none of them when one breaks a unique index. */
-export function putRows(table: TableCode, rows: Rows, list: Row[]): void {
-  const { unique, company } = table;
-  const keys = uniqueKeys(table, rows);
-  const ids = new Set(list.map((row) => row[RECID]));
-  if (rows.size + list.length > MAX_ROWS + ids.size) throw new RunError(`The table ${table.name} is longer than the playground allows (100,000 rows).`, 'limit');
-  unique.forEach((index, i) => {
+export function* putRows(table: TableCode, rows: Rows, list: Row[], before?: Before): Steps<void> {
+  const known = yield* knowledge(table, rows);
+  const ids = new Set(list.map(idOf));
+  let size = rows.size;
+  for (const id of ids) if (!rows.has(id)) size++;
+  if (size > MAX_ROWS && size > rows.size) throw new RunError(`The table ${table.name} is longer than the playground allows (${MAX_ROWS.toLocaleString('en')} rows).`, 'limit');
+  for (const [i, index] of table.unique.entries()) {
     const { fields, name } = index;
     const mine = new Set<string>();
+    let n = 0;
     for (const row of list) {
+      if (++n % PART === 0) yield;
       if (!looksAt(index, row)) continue;
-      const key = keyOf(row, fields, company);
-      const other = keys[i].get(key);
+      const key = keyOf(row, fields, table.company);
+      const other = known.unique[i].get(key);
       if (mine.has(key) || (other !== undefined && !ids.has(other))) {
         const values = fields.map((at) => fieldText(row[at])).join(', ');
         throw new RunError(`${table.name} has a record with ${fieldNames(table, fields)} ${values} already. The index ${name} is unique.`, 'error', SYSTEM_ENUM.Exception.DuplicateKeyException);
       }
       mine.add(key);
     }
-  });
-  forget(table, keys, list.map((row) => rows.get(row[RECID] as bigint)).filter((row) => row !== undefined));
-  for (const row of list) {
-    rows.set(row[RECID] as bigint, row);
-    unique.forEach((index, i) => looksAt(index, row) && keys[i].set(keyOf(row, index.fields, company), row[RECID] as bigint));
   }
+  yield* exchangeAll(rows, known, list.map((row) => ({ old: rows.get(idOf(row)), row })), before);
 }
 
-function forget(table: TableCode, keys: Unique[], list: Row[]): void {
-  for (const row of list) table.unique.forEach((index, i) => looksAt(index, row) && keys[i].delete(keyOf(row, index.fields, table.company)));
+export function* removeRows(table: TableCode, rows: Rows, list: Row[], before?: Before): Steps<void> {
+  yield* exchangeAll(rows, yield* knowledge(table, rows), list.map((old) => ({ old })), before);
 }
 
 const fieldNames = (table: TableCode, fields: number[]): string => fields.map((at) => fieldName(table, at)).join(', ');
@@ -229,22 +406,29 @@ function fieldText(v: Value): string {
 
 // ---- transactions
 
-/** Remembers how a table is before the open transaction changes it for the first time. */
-function change({ state }: Context, table: TableCode, rec: Rec, program: Program, rows?: Row[]): void {
+/** Notes that a table changes. Gives back where the old rows go. */
+function change({ state }: Context, table: TableCode, rec: Rec, program: Program, rows?: Row[]): Before | undefined {
   const { data } = state;
   if (isTemporary(program, rec)) {
     if (state.tts > 0) data.touched = true;
-    return;
+    return undefined;
   }
   if (table.view) throw new RunError(`${table.name} is a view. Its rows can only be read.`);
   // A statement for the base table can reach rows of the tables that extend it.
   const names = table.kinds && rows ? new Set(rows.map((row) => program.classes[classOfTable(program, row[TABLEID] as number)].name.toLowerCase())) : [table.name.toLowerCase()];
-  touch(data, table.root, state.tts > 0, names);
+  return touch(data, table.root, state.tts > 0, names);
 }
 
-export function touch(data: Data, key: string, isOpen: boolean, names: Iterable<string> = [key]): void {
-  for (const name of names) data.changed[name] = true;
-  if (isOpen && !(key in data.before)) data.before[key] = new Map(data.tables[key]);
+/** Where the old rows go, while a transaction is open. */
+export function touch(data: Data, key: string, isOpen: boolean, names: Iterable<string> = [key]): Before | undefined {
+  data.isUsed = true;
+  if (!isOpen) {
+    for (const name of names) data.changed[name] = true;
+    return undefined;
+  }
+  const before = (data.before[key] ??= { rows: new Map(), names: new Set() });
+  for (const name of names) before.names.add(name);
+  return before;
 }
 
 export function beginTransaction(data: Data): void {
@@ -257,6 +441,7 @@ export function beginTransaction(data: Data): void {
 export const transactionEnds = new WeakMap<Data, (isAborted: boolean) => void>();
 
 export function commitTransaction(data: Data): void {
+  for (const { names } of Object.values(data.before)) for (const name of names) data.changed[name] = true;
   data.before = {};
   transactionEnds.get(data)?.(false);
 }
@@ -264,12 +449,55 @@ export function commitTransaction(data: Data): void {
 /** Puts back every table that the transaction changed. The numbers it used are gone, as in a real database. */
 export function abortTransaction(data: Data): void {
   transactionEnds.get(data)?.(true);
-  Object.assign(data.tables, data.before);
+  for (const [key, before] of Object.entries(data.before)) if (before.rows.size) takeBack(data.tables[key], before);
   data.before = {};
 }
 
-// ---- insert, update, delete
+function takeBack(rows: Rows, { rows: before, order }: Before): void {
+  const back: Row[] = [];
+  for (const [id, old] of before) if (old && !rows.has(id)) back.push(old);
+  if (back.length && !order) {
+    // Deleted rows go between the others, so all of them are put in again.
+    const all: Row[] = [];
+    for (const [id, row] of rows) {
+      const old = before.get(id);
+      if (old !== null) all.push(old ?? row);
+    }
+    putAll(rows, byId([...all, ...back]));
+    return;
+  }
+  // For many rows, the next search or change finds out everything again.
+  const known = order || (before.size > PART && before.size > rows.size / 8) ? undefined : KNOWN.get(rows);
+  if (!known) KNOWN.delete(rows);
+  for (const [id, old] of before) {
+    const row = rows.get(id);
+    if (row === (old ?? undefined)) continue;
+    if (known) exchange(rows, known, row, old ?? undefined);
+    else if (old) rows.set(id, old);
+    else rows.delete(id);
+  }
+  if (order) putInOrder(rows, order);
+}
 
+/** The rows without what an open transaction did. */
+function committedRows(data: Data, key: string): Row[] {
+  const rows = data.tables[key];
+  const before = data.before[key];
+  if (!rows || !before?.rows.size) return [...(rows ?? new Map<bigint, Row>()).values()];
+  const copy: Rows = new Map(rows);
+  let isBack = false;
+  for (const [id, old] of before.rows) {
+    if (!old) copy.delete(id);
+    else {
+      if (!copy.has(id)) isBack = true;
+      copy.set(id, old);
+    }
+  }
+  if (isBack || before.order) putInOrder(copy, before.order);
+  return [...copy.values()];
+}
+
+// ---- insert, update, delete
 
 function stamp({ host }: Context, table: TableCode, row: Row, isNew: boolean): void {
   const now = secondsNow(host.now?.());
@@ -283,13 +511,14 @@ function stamp({ host }: Context, table: TableCode, row: Row, isNew: boolean): v
   }
 }
 
-export function insertRecords(context: Context, target: Rec, list: Row[]): Row[] {
+export function* insertRecords(context: Context, target: Rec, list: Row[]): Steps<Row[]> {
   const { program, state } = context;
   const table = realTable(program, target);
   const rows = rowsOf(context, target);
   if (target.b.declared !== undefined) unsupported(`insert of a record that a select has found through ${program.classes[target.b.declared].name}. Use a new variable of the table ${table.name}`);
   if (table.isAbstract) throw new RunError(`The table ${table.name} is abstract, so only the tables that extend it have rows.`);
-  const added = list.map((values) => {
+  const added: Row[] = [];
+  for (const values of list) {
     const row = values.slice();
     row[TABLEID] = table.id;
     if (table.relation !== undefined) row[table.relation] = BigInt(table.id);
@@ -297,18 +526,17 @@ export function insertRecords(context: Context, target: Rec, list: Row[]): Row[]
     row[DATAAREAID] = table.company ? state.company : '';
     row[RECVERSION] = 1;
     stamp(context, table, row, true);
-    return row;
-  });
+    if (added.push(row) % PART === 0) yield;
+  }
   if (table.periods) checkNewPeriods(table, table.periods, rows, added, periodKey(table));
-  change(context, table, target, program);
-  putRows(table, rows, added);
+  yield* putRows(table, rows, added, change(context, table, target, program));
   return added;
 }
 
 const periodKey = (table: TableCode) => (row: Row): string => keyOf(row, table.periods!.key, table.company);
 
 export function insertRecord(context: Context, rec: Rec): void {
-  const [row] = insertRecords(context, rec, [rec.f]);
+  const [row] = finish(insertRecords(context, rec, [rec.f]));
   rec.f = row.slice();
   rec.b = { ...rec.b, orig: row, update: undefined, inserted: true };
 }
@@ -351,8 +579,7 @@ export function updateRecord(context: Context, rec: Rec): void {
     r[RECVERSION] = (r[RECVERSION] as number) + 1;
     stamp(context, table, r, false);
   }
-  change(context, table, rec, context.program);
-  putRows(table, rows, changed);
+  finish(putRows(table, rows, changed, change(context, table, rec, context.program)));
   rec.f = row.slice();
   rec.b.orig = row;
 }
@@ -370,8 +597,7 @@ function keepPeriods(context: Context, table: TableCode, rows: Rows, rec: Rec, s
   row[RECID] = context.state.data.nextRecId++;
   row[RECVERSION] = 1;
   stamp(context, table, row, true);
-  change(context, table, rec, context.program);
-  putRows(table, rows, [old, row]);
+  finish(putRows(table, rows, [old, row], change(context, table, rec, context.program)));
   rec.f = row.slice();
   rec.b = { ...rec.b, orig: row, update: undefined, inserted: true };
   return undefined;
@@ -380,32 +606,26 @@ function keepPeriods(context: Context, table: TableCode, rows: Rows, rec: Rec, s
 export function deleteRecord(context: Context, rec: Rec): void {
   const { table, rows, stored } = writable(context, rec, 'delete');
   if (table.periods) checkRemovedPeriods(table, table.periods, rows, [stored], periodKey(table));
-  change(context, table, rec, context.program);
-  removeRows(table, rows, [stored]);
+  finish(removeRows(table, rows, [stored], change(context, table, rec, context.program)));
   rec.b.update = undefined;
 }
 
-export function removeRows(table: TableCode, rows: Rows, list: Row[]): void {
-  forget(table, uniqueKeys(table, rows), list);
-  for (const row of list) rows.delete(row[RECID] as bigint);
-}
-
 /** update_recordset and delete_from without a method of the table that has to run. */
-export function updateRows(context: Context, target: Rec, list: Row[]): void {
+export function* updateRows(context: Context, target: Rec, list: Row[]): Steps<void> {
   const table = realTable(context.program, target);
-  const changed = list.map((values) => {
+  const changed: Row[] = [];
+  for (const values of list) {
     const row = values.slice();
     row[RECVERSION] = (row[RECVERSION] as number) + 1;
     stamp(context, table, row, false);
-    return row;
-  });
-  change(context, table, target, context.program, list);
-  putRows(table, rowsOf(context, target), changed);
+    if (changed.push(row) % PART === 0) yield;
+  }
+  yield* putRows(table, rowsOf(context, target), changed, change(context, table, target, context.program, list));
 }
 
-export function deleteRows(context: Context, target: Rec, list: Row[]): void {
+export function* deleteRows(context: Context, target: Rec, list: Row[]): Steps<void> {
   const table = realTable(context.program, target);
-  if (table.periods) checkRemovedPeriods(table, table.periods, rowsOf(context, target), list, periodKey(table));
-  change(context, table, target, context.program, list);
-  removeRows(table, rowsOf(context, target), list);
+  const rows = rowsOf(context, target);
+  if (table.periods) checkRemovedPeriods(table, table.periods, rows, list, periodKey(table));
+  yield* removeRows(table, rows, list, change(context, table, target, context.program, list));
 }

@@ -24,6 +24,8 @@ export interface Con {
   items: Value[];
   /** The class whose method pack made it. Only create of this class can read it. */
   packed?: string;
+  /** Set while the elements still lie in the list of a longer container, see join. Reading items makes a list of its own. */
+  shares?: Value[];
 }
 
 export interface Arr {
@@ -40,6 +42,8 @@ export interface Obj {
   cls: number | string;
   /** The variables of the object. */
   f: Value[];
+  /** The last count of the memory that has met it, see memory.ts. */
+  seen?: number;
 }
 
 /** What a record knows besides its values. */
@@ -106,6 +110,20 @@ export interface Thrown {
  * Everything is plain data: the state of a program can be copied, stored and inspected.
  */
 export type Value = number | bigint | string | boolean | Dec | Box | Con | Arr | Obj | Cursor | Thrown | Clr | null;
+
+/**
+ * Work that can take long, in parts: after each one the caller can look at the clock. The next call of next() goes on.
+ * return() ends it early, and then it leaves nothing behind that is only half done.
+ */
+export type Steps<T> = Generator<undefined, T, undefined>;
+
+/** Does all of it at once. */
+export function finish<T>(steps: Steps<T>): T {
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value as T;
+  }
+}
 
 export type RunErrorKind =
   /** An error of the program, such as a division by zero. A catch can handle it. */
@@ -195,7 +213,9 @@ export interface Context {
 /** Writes a message and remembers it for infolog.text. */
 /** What setPrefix put in front of the messages, from the outside to the inside. */
 export function prefixes({ state }: Context): string[] {
-  return state.frames.flatMap((f) => (f.prefix ? [f.prefix] : []));
+  const list: string[] = [];
+  for (const { prefix } of state.frames) if (prefix) list.push(prefix);
+  return list;
 }
 
 const LEVELS: LogLevel[] = ['info', 'warning', 'error'];
@@ -228,6 +248,67 @@ export const MAX_TEXT = 16_000_000;
 export function checkLength(length: number): void {
   if (length > MAX_TEXT) throw new RunError('This text is longer than the playground allows (16 million characters).', 'limit');
 }
+
+/** The longest array and container. They keep a runaway loop from filling the memory. */
+export const MAX_ELEMENTS = 1_000_000;
+/** The same for a List, which grows without a copy. */
+const MAX_LIST = 5_000_000;
+
+export function checkList(length: number, name: string): void {
+  if (length > MAX_LIST) throw new RunError(`This ${name} is longer than the playground allows (5 million elements).${name === 'array' ? '' : ' Does a loop go on without an end?'}`, 'limit');
+}
+
+/** Like splice, but JavaScript cannot take a long list as the arguments of a call. */
+export function replaceIn<T>(list: T[], at: number, count: number, items: readonly T[]): void {
+  if (items.length < 10_000) list.splice(at, count, ...items);
+  else if (items.length === count) items.forEach((v, i) => (list[at + i] = v));
+  else {
+    const rest = list.slice(at + count);
+    list.length = at;
+    for (const v of items) list.push(v);
+    for (const v of rest) list.push(v);
+  }
+}
+
+// ---- containers
+
+/** From this length on, a container does not copy its elements when something comes behind them. */
+const SHARED_FROM = 64;
+/** Lists of elements that join has made. Only the container that has the whole list may add to it. */
+const GROWING = new WeakSet<Value[]>();
+
+/**
+ * Two containers behind each other. A container never changes, but c += x in a loop would copy all elements each time.
+ * So the result takes over the list of a long one and adds to it, and the old container copies its part only if somebody still needs it.
+ */
+export function join(a: Con, b: Con): Con {
+  const { items } = a;
+  const { length } = items;
+  const more = b.items;
+  if (length + more.length > MAX_ELEMENTS) throw new RunError('This container is longer than the playground allows (1 million elements).', 'limit');
+  if (length < SHARED_FROM || !GROWING.has(items) || more === items) {
+    const list = items.concat(more);
+    if (list.length >= SHARED_FROM) GROWING.add(list);
+    return { items: list };
+  }
+  const own = (value: Value[]): PropertyDescriptor => ({ value, writable: true, enumerable: true, configurable: true });
+  Object.defineProperties(a, {
+    items: {
+      get: () => {
+        const list = items.slice(0, length);
+        Object.defineProperties(a, { items: own(list), shares: { value: undefined, configurable: true } });
+        return list;
+      },
+      enumerable: true, configurable: true,
+    },
+    shares: { value: items, configurable: true },
+  });
+  for (const v of more) items.push(v);
+  return { items };
+}
+
+/** Is this list the one of several containers? */
+export const isShared = (items: Value[]): boolean => GROWING.has(items);
 
 // ---- what a value is
 

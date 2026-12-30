@@ -2,13 +2,14 @@
 // Pages: https://learn.microsoft.com/en-us/previous-versions/dotnet/api/dynamics.ax.application.statement and its neighbours,
 // and dev-itpro/dev-ref/query-with-parameters.
 
-import { RunError, unsupported, type Box, type Con, type Context, type Obj, type Value } from '../runtime.ts';
+import { RunError, unsupported, type Box, type Context, type Obj, type Value } from '../runtime.ts';
 import { openSession, sessions } from '../sql/run.ts';
 import type { SqlItem, SqlParameter, SqlResult } from '../sql/session.ts';
 import { BIGINT, convert, FIRST_DAY_1900, FLOAT, INT, isNumber, isText, isTime, isWhole, nvarchar, textOf, TICKS_DAY, toDec, typeText, type SqlType, type V } from '../sql/values.ts';
 import { BOOLEAN, DATE, GUID, INT as X_INT, INT64, REAL, STR, UTCDATETIME, type Type } from '../types.ts';
 import { params, type Builtin } from './builtin.ts';
 import { classType, create, method } from './objects.ts';
+import { elementsOf, valuesOf } from './sorted.ts';
 
 /** The place of a result in the variables of a ResultSet. It is data like everything else in there. */
 interface Rows {
@@ -41,7 +42,7 @@ function run(sql: string, parameters: SqlParameter[], { program, state, host }: 
 function parameters(map: Value): SqlParameter[] {
   if (map === null) return [];
   const { f } = map as Obj;
-  const [names, values] = [(f[2] as Con).items, (f[3] as Con).items];
+  const [names, values] = [elementsOf(f[2]), valuesOf(f[2])];
   return names.map((name, i) => ({ name: `@${String(name).replace(/^@/, '').toLowerCase()}`, ...sqlValue(values[i]) }));
 }
 

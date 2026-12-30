@@ -7,6 +7,7 @@ import { clrText } from './clr/values.ts';
 import { elements } from './clr/library/collections.ts';
 import { dateText, dateTimeText } from './dates.ts';
 import { decToText } from './decimal.ts';
+import { countOf, elementsOf, valuesOf } from './library/sorted.ts';
 import { EMPTY_GUID, enumInfo, isBox, isClr, isCon, isDec, isObj, isRec, kindOf, type Arr, type Con, type Context, type Obj, type Rec, type Value } from './runtime.ts';
 import { RECID, SYSTEM_FIELDS } from './tables.ts';
 import { typeName, type Type } from './types.ts';
@@ -183,14 +184,14 @@ export class Inspector {
     const object = value as Obj;
     if (typeof object.cls === 'string') {
       if (object.cls === 'Map') {
-        const [keys, values] = [object.f[2], object.f[3]] as Con[];
-        return keys.items.slice(0, MAX_INSIDE).map((key, i) => this.show(`[${this.text(key, ANY)}]`, values.items[i], ANY));
+        const values = valuesOf(object.f[2]);
+        return elementsOf(object.f[2]).slice(0, MAX_INSIDE).map((key, i) => this.show(`[${this.text(key, ANY)}]`, values[i], ANY));
       }
       if (object.cls === 'Struct') {
         const [names, , values] = object.f as Con[];
         return names.items.map((name, i) => this.show(String(name), values.items[i], ANY));
       }
-      return list((object.f[PARTS[object.cls]] as Con).items);
+      return list(elementsOf(object.f[PARTS[object.cls]]));
     }
     const { variables } = this.program.classes[object.cls];
     const all = variables.flatMap((v, i) => (isInternal(v) ? [] : [this.show(v.name, object.f[i], v.type)]));
@@ -219,7 +220,7 @@ export class Inspector {
 
   private systemCount(o: Obj): number {
     const at = o.cls === 'Map' ? 2 : o.cls === 'Struct' ? 0 : PARTS[o.cls as string];
-    return at === undefined ? -1 : ((o.f[at] as Con | undefined)?.items?.length ?? -1);
+    return at === undefined ? -1 : countOf(o.f[at]);
   }
 
   /** -1 for something that is no collection. */
