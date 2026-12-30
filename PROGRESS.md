@@ -53,7 +53,7 @@ The stages:
    - Generated cases use a fixed seed. Cases that differ only in their numbers count once. If a source gives fewer good cases, report the lower total. Never fill up with weak ones.
    - A wrong result found on the way: repair the engine, keep the case. If no source decides who is right, list it under "Unverified".
    - `npm run cases` prints the count for each source, and right, wrong and left out. Test files run in parallel. The laptop has 8 GB memory. The whole CI run takes less than 5 minutes.
-- **R3, open: complex programs.**
+- **R3, done: complex programs.**
    - Language gaps found in real F&O code: a boolean as value of NoYes, `? :` with an anytype and another type, sleep, breakpoint, pack and unpack of Query and QueryRun.
    - Practice tables with fields and relations: InventSum, InventDim, CustTrans, VendTrans, CustInvoiceJour, CustInvoiceTrans, LedgerJournalTable, LedgerJournalTrans, HcmWorker. Fields from github.com/microsoft/CDM (CC BY 4.0, name it in the README), rows made up, load only when used.
    - Classes, each only as far as a source describes it: NumberSeq, SysDa, MenuFunction, FormJsonSerializer, CommaTextIo, UserConnection, SysExtensionAppClassFactory.
@@ -81,14 +81,7 @@ The stages:
       18. Foreign currency: rates by date, revaluation at the end of a month and its reversal.
       19. Order desk: a form with a grid, buttons and event handlers.
       20. Report at the end of a month: aging, best customers, CSV, compared with SQLite.
-   - State of R3, in the middle (2026-12-30). Done:
-      - Language gaps, eight business tables (HcmWorker has no source, so it is left out), Ledger, SysDa, UserConnection, NumberSeq, SysExtensionAppClassFactory, FormJsonSerializer, SRSReportDataProviderBase.
-      - Chain of Command with formStr, formDataSourceStr and formControlStr, and the handlers for the events of a form that have a method of the same meaning.
-      - Programs 1 to 5 of the list, in `tests/programs` (the format is at the top of `read.ts`). They run with `npm test`. All ten answers came out as worked out by hand. On the way they showed: a DataEventHandler did not see a table without code, `join forupdate` was missing (both repaired), and `parmValidateResult(false)` in a Validating event did nothing without a word (now refused).
-      - Typical programs: 24 of 50 before FormJsonSerializer, Ledger and the report class. Not counted again since then.
-   - Go on here: programs 6 to 20, then count typical and complex programs again, add the 20 to `npm run cases`, look at the page in the browser, bring README up to date (credit for the CDM fields, the new classes, the counts), then R4.
-   - The target of 40 typical programs is out of reach with the rule "only from a source". What is missing needs Microsoft's own business code (SalesFormLetter, journals, dimensions, createLine), a server (batch, HttpClient, workflow) or a source that nobody has found (CommaTextIo in quotes, MenuFunction).
-   - Unverified since R3: a number of a continuous sequence after abort() comes first again; handlers of form events run after code behind super() in the form; the order of members in JSON is known from one payload that Microsoft's support team shows.
+   - Done on 2026-12-30, see "State of R3". The target of 40 typical programs was not reached: 27 of 50.
 - **R4, open: up to 5,000, and proof.**
    - Fill the remaining cases from the table in R2.
    - Reliability run: every example, exercise and complex program 20 times in random order, with the same result each time.
@@ -193,6 +186,22 @@ Repaired in R2, each with a case:
 - The number of DateSeparator::Dot is 2 (handbook of AX 2012).
 
 Gaps that the cases showed, for R3 or later: `retry` together with `finally`; `? :` with an anytype or a container and another type; `mod` on a field in a where; start values for arrays; `dimOf` for an array of objects; a class that inherits a constructor with values; `throw` with a str; toString of a Map; a container in a Set; a str in a collection of integers; strKeep with letters that differ in case; hex numbers over 32 bits; `<=3` and ranges of dates in a QueryBuildRange; time zones other than UTC; `Global::weekOfYear`, `guidFromString`, `utcDateTime2SystemDateTime`, `real2double`, `corrFlagGet`; `definitionString` of Struct and MapEnumerator; of .NET BitConverter, SortedList, SortedDictionary and some members of String and Math.
+
+### State of R3
+
+| | Before R3 | After R3 |
+| --- | --- | --- |
+| Typical F&O programs that run, of 50 | 16 | 27 |
+| Complex programs without tables, of 10 | 9 | 9 |
+| Business programs of the approved list, of 20 | 0 | 20 |
+| Checked cases, all sources | 3,723 | 3,743 |
+
+- **The 20 programs** are in `tests/programs`, 150 to 390 lines each, and run with `npm test` and `npm run cases`. The head of `read.ts` explains the format. The answers were worked out by hand and stand in the head of each file. For number 20, `tests/big-programs.test.ts` adds up the same numbers with SQLite. The rules in them are simple ones of our own, not Microsoft's posting logic, and nobody has compiled them in F&O.
+- **New in the engine:** eight business tables with rows, Ledger, SysDa, UserConnection, NumberSeq, SysExtensionAppClassFactory, FormJsonSerializer, SRSReportDataProviderBase, `join forupdate`, `parmExceptionExpected` of SysTestCase, Chain of Command and event handlers on forms.
+- **Wrong results that the programs showed, all repaired:** a DataEventHandler did not see a table without code. `parmValidateResult(false)` in a Validating event did nothing without a word, now it is refused. The events Written and Deleted of a form came although the row was not valid or somebody had said no.
+- **Mistakes in our own programs, where the engine was right:** the order of groups without `order by`, `orig()` after the update, a file that was read before it was closed, and the place of a new row in a grid.
+- **What the other 23 typical programs need:** Microsoft's own business code (SalesFormLetter, ledger journals, dimensions, createLine, the standard forms), a server (batch, HttpClient, workflow, files of the browser), or a source that nobody has found (CommaTextIo in quotes, MenuFunction). One of them is wrong X++: its attribute does not implement SysExtensionIAttribute.
+- **Unverified since R3:** a number of a continuous sequence after abort() comes first again. Handlers of form events run after the code behind super() in the form. The order of members in JSON is known from one payload that Microsoft's support team shows. A test with an expected message passes when the last error in the Infolog has this text.
 
 ## State of step 9
 

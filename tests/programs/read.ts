@@ -5,12 +5,14 @@
 // @table Name: Field type, Field type | Field Field     a table with a unique index over the fields behind the |
 // @enum Name: One, Two
 // @file Name                   the code of a class, or with Name.table the methods of a table
+// @form Name                   the design of a form in one line of JSON, and then its code
 // @run Name                    starts this file, and each line with => is a message
 // @answers {"button":"OK"}     what somebody does in a dialog or a form, one line for each answer
 
 import { readdirSync, readFileSync } from 'node:fs';
 import type { StoredData } from '../../src/engine/data/store.ts';
 import { writeEnumFile } from '../../src/engine/enums.ts';
+import { writeFormFile, type FormDesign } from '../../src/engine/forms.ts';
 import type { Answer } from '../../src/engine/library/dialogs.ts';
 import { writeTableFile, type TableDesign } from '../../src/engine/tables.ts';
 import { run, type Run } from '../helpers.ts';
@@ -52,6 +54,11 @@ export function readProgram(id: string, text: string): BigProgram {
       lines += body.trim().split('\n').length;
       const table = /^(\w+)\.table$/.exec(rest)?.[1];
       files[rest] = table ? writeTableFile(body, designs.get(table)!) : body;
+    } else if (kind === 'form') {
+      const first = body.indexOf('\n');
+      const xpp = body.slice(first + 1);
+      lines += xpp.trim().split('\n').length;
+      files[`${rest}.form`] = writeFormFile(xpp, JSON.parse(body.slice(0, first)) as FormDesign);
     } else if (kind === 'run') runs.push({ start: rest, expected: body.split('\n').filter((l) => l.startsWith('=>')).map((l) => l.slice(3)), answers: [] });
     else if (kind === 'answers') {
       const last = runs.at(-1)!;

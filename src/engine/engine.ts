@@ -474,6 +474,8 @@ export class Execution {
   /** Messages of all tests so far, and those of the tests that are done. */
   private shown = 0;
   private before = 0;
+  /** The errors that the test method has shown. */
+  private errors: string[] = [];
 
   constructor(symbols: ProjectSymbols, program: Program, host: Host, options?: StartOptions, tests?: { first: number; names: string[] }) {
     this.symbols = symbols;
@@ -485,7 +487,11 @@ export class Execution {
       this.tests = { ...tests, at: 0, passed: 0, steps: 0 };
       this.host = {
         ...host,
-        log: (...message) => (this.shown++, host.log(...message)),
+        log: (...message) => {
+          this.shown++;
+          if (message[0] === 'error') this.errors.push(message[1]);
+          host.log(...message);
+        },
         cutLog: (count) => host.cutLog?.((this.shown = this.before + count)),
       };
     }
@@ -546,11 +552,16 @@ export class Execution {
   private nextTest(tests: NonNullable<Execution['tests']>): VmState['status'] {
     const name = tests.names[tests.at];
     const { failure } = this;
-    if (failure) this.host.log('error', `${name} failed: ${failure.message}`, failure);
+    const said = this.errors.at(-1);
+    const { expects } = this.state;
+    const isExpected = expects && failure?.kind === 'error' && [said, failure.message, undefined].includes(expects.message || undefined);
+    if (expects && !failure) this.host.log('error', `${name} failed: it expected an exception, but there was none`);
+    else if (failure && !isExpected) this.host.log('error', `${name} failed: ${failure.message}${expects?.message && failure.kind === 'error' ? `, but it expected "${expects.message}"` : ''}`, failure);
     else {
       tests.passed++;
       this.host.log('info', `${name} passed`);
     }
+    this.errors = [];
     tests.at++;
     const { steps } = this.state;
     tests.steps += steps;

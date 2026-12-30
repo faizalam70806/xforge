@@ -550,6 +550,21 @@ final class FruitsForm_Extension
   assert.deepEqual(pressed.log[0], 'RaiseButton on Apple');
 });
 
+test('Written and Deleted only come when a row was written or deleted', () => {
+  const others = {
+    Handlers: `class Handlers
+{
+    [FormDataSourceEventHandler(formDataSourceStr(Fruits, Fruit), FormDataSourceEventType::Written)]
+    public static void onWritten(FormDataSource sender, FormDataSourceEventArgs e) { info("written"); }
+    [FormDataSourceEventHandler(formDataSourceStr(Fruits, Fruit), FormDataSourceEventType::Deleted)]
+    public static void onDeleted(FormDataSource sender, FormDataSourceEventArgs e) { info("deleted"); }
+}`,
+  };
+  const r = extended('', others, [act('edit', 'Price', '-1'), act('save'), act('edit', 'Price', '4'), act('save'), act('delete'), { button: 'No' }, act('delete'), { button: 'Yes' }, CLOSE]);
+  assert.deepEqual([r.errors, r.failure?.message], [[], undefined]);
+  assert.deepEqual(r.log, ['The price must not be negative.', 'written', 'deleted', 'closed false', 'PEA Pear 3.50 Yes']);
+});
+
 test('what an extension of a form cannot do', () => {
   const wrong = (others: string, message: RegExp, inside = ''): void => {
     const files: SourceFile[] = [

@@ -1,0 +1,293 @@
+# Numbers with and without gaps
+# Practice sequences: Sales is SO-####, next 1009, not continuous. CustInv is CI-####, next 7, continuous.
+# Orders: 3 pieces, 0 pieces (refused), 2 pieces -> SO-1009, SO-1010 is lost, SO-1011. So the gap is SO-1010.
+# Invoices: SO-1009 -> CI-0007. The next one stops at the credit limit, abort() gives CI-0008 back, and SO-1011 gets it. CI-0009 for the credit note.
+# Report: 2 orders from 1009 to 1011 with 1 gap, 3 invoices from 7 to 9 without one. The sequence Sales stands at 1012, CustInv at 10.
+@table NumOrder: SalesId SalesId, CustAccount CustAccount, Qty InventQty, InvoiceId InvoiceId | SalesId
+@table NumInvoice: InvoiceId InvoiceId, SalesId SalesId, Amount AmountCur | InvoiceId
+@file NumberGap
+/// <summary>
+/// A range of numbers that nobody uses.
+/// </summary>
+class NumberGap
+{
+    int first, last;
+
+    public void new(int _first, int _last)
+    {
+        first = _first;
+        last = _last;
+    }
+
+    public int count()
+    {
+        return last - first + 1;
+    }
+
+    public str toString()
+    {
+        return first == last ? int2Str(first) : strFmt("%1 to %2", first, last);
+    }
+}
+@file NumberGapFinder
+/// <summary>
+/// Goes through numbers in order and remembers what is missing between them.
+/// </summary>
+class NumberGapFinder
+{
+    List gaps = new List(Types::Class);
+    int previous, first, count;
+
+    /** Takes the digits at the end: 1009 of SO-1009. */
+    public static int numberOf(str _text)
+    {
+        int at = strLen(_text);
+
+        while (at > 0 && strFind("0123456789", subStr(_text, at, 1), 1, 10))
+        {
+            at--;
+        }
+        return str2Int(subStr(_text, at + 1, strLen(_text)));
+    }
+
+    public void add(str _text)
+    {
+        int number = NumberGapFinder::numberOf(_text);
+
+        if (count && number <= previous)
+        {
+            throw error(strFmt("%1 is not in order", _text));
+        }
+        if (count && number > previous + 1)
+        {
+            gaps.addEnd(new NumberGap(previous + 1, number - 1));
+        }
+        if (!count)
+        {
+            first = number;
+        }
+        previous = number;
+        count++;
+    }
+
+    public int gapCount()
+    {
+        ListEnumerator e = gaps.getEnumerator();
+        NumberGap gap;
+        int sum;
+
+        while (e.moveNext())
+        {
+            gap = e.current();
+            sum += gap.count();
+        }
+        return sum;
+    }
+
+    public str report()
+    {
+        ListEnumerator e = gaps.getEnumerator();
+        str text;
+
+        while (e.moveNext())
+        {
+            NumberGap gap = e.current();
+            text += (text ? ", " : "") + gap.toString();
+        }
+        return strFmt("%1 numbers from %2 to %3, missing: %4", count, first, previous, text ? text : "none");
+    }
+}
+@file NumOrderService
+class NumOrderService
+{
+    public SalesId create(CustAccount _account, InventQty _qty)
+    {
+        NumOrder numOrder;
+        NumberSeq numberSeq;
+
+        ttsbegin;
+        numberSeq = NumberSeq::newGetNum(SalesParameters::numRefSalesId());
+        numOrder.SalesId = numberSeq.num();
+        numOrder.CustAccount = _account;
+        numOrder.Qty = _qty;
+        numOrder.insert();
+        numberSeq.used();
+        if (_qty <= 0)
+        {
+            throw error(strFmt("Order %1 needs a quantity", numOrder.SalesId));
+        }
+        ttscommit;
+        return numOrder.SalesId;
+    }
+}
+@file NumInvoiceService
+class NumInvoiceService
+{
+    #define.SequenceCode("CustInv")
+    AmountCur creditLimit;
+
+    public void new(AmountCur _creditLimit)
+    {
+        creditLimit = _creditLimit;
+    }
+
+    public AmountCur parmCreditLimit(AmountCur _creditLimit = creditLimit)
+    {
+        creditLimit = _creditLimit;
+        return creditLimit;
+    }
+
+    /** Without the number an invoice cannot stay, and without the invoice the number cannot stay. */
+    public InvoiceId post(SalesId _salesId, AmountCur _amount)
+    {
+        NumOrder numOrder;
+        NumInvoice invoice;
+        NumInvoice sum;
+        NumberSeq numberSeq;
+
+        try
+        {
+            ttsbegin;
+            numberSeq = NumberSeq::newGetNumFromCode(#SequenceCode);
+            invoice.InvoiceId = numberSeq.num();
+            invoice.SalesId = _salesId;
+            invoice.Amount = _amount;
+            invoice.insert();
+            select sum(Amount) from sum;
+            if (sum.Amount > creditLimit)
+            {
+                throw error(strFmt("%1 of %2 is over the limit", invoice.InvoiceId, _salesId));
+            }
+            select firstonly forupdate numOrder
+                where numOrder.SalesId == _salesId;
+            numOrder.InvoiceId = invoice.InvoiceId;
+            numOrder.update();
+            ttscommit;
+        }
+        catch (Exception::Error)
+        {
+            if (numberSeq)
+            {
+                numberSeq.abort();
+            }
+            return "";
+        }
+        return invoice.InvoiceId;
+    }
+}
+@file NumJob
+class NumJob
+{
+    static str orDash(str _text)
+    {
+        return _text ? _text : "-";
+    }
+
+    static int next(NumberSequenceCode _code)
+    {
+        NumberSequenceTable sequence;
+
+        select firstonly sequence
+            where sequence.NumberSequence == _code;
+        return sequence.NextRec;
+    }
+
+    public static void main(Args _args)
+    {
+        NumOrderService orders = new NumOrderService();
+        NumInvoiceService invoices = new NumInvoiceService(1000);
+        NumberGapFinder orderGaps = new NumberGapFinder();
+        NumberGapFinder invoiceGaps = new NumberGapFinder();
+        NumOrder numOrder;
+        NumInvoice invoice;
+        container quantities = [3, 0, 2];
+        int i;
+
+        for (i = 1; i <= conLen(quantities); i++)
+        {
+            try
+            {
+                info("Order " + orders.create("C0001", conPeek(quantities, i)));
+            }
+            catch (Exception::Error)
+            {
+                continue;
+            }
+        }
+        info("Invoice " + NumJob::orDash(invoices.post("SO-1009", 900)));
+        info("Invoice " + NumJob::orDash(invoices.post("SO-1011", 500)));
+        invoices.parmCreditLimit(2000);
+        info("Invoice " + NumJob::orDash(invoices.post("SO-1011", 500)));
+        info("Invoice " + NumJob::orDash(invoices.post("SO-1009", -100)));
+
+        while select numOrder
+            order by SalesId
+        {
+            orderGaps.add(numOrder.SalesId);
+            info(strFmt("%1 %2", numOrder.SalesId, numOrder.InvoiceId));
+        }
+        while select invoice
+            order by InvoiceId
+        {
+            invoiceGaps.add(invoice.InvoiceId);
+        }
+        info("Orders: " + orderGaps.report());
+        info("Invoices: " + invoiceGaps.report());
+        info(strFmt("Next %1 and %2", NumJob::next("Sales"), NumJob::next("CustInv")));
+    }
+}
+@file NumTest
+[SysTestTarget(classStr(NumberGapFinder), UtilElementType::Class)]
+class NumTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void readsTheNumberAtTheEnd()
+    {
+        this.assertEquals(1009, NumberGapFinder::numberOf("SO-1009"));
+        this.assertEquals(7, NumberGapFinder::numberOf("A1-0007"));
+        this.assertEquals(0, NumberGapFinder::numberOf("none"));
+    }
+
+    [SysTestMethod]
+    public void findsAllGaps()
+    {
+        NumberGapFinder finder = new NumberGapFinder();
+
+        finder.add("X3");
+        finder.add("X4");
+        finder.add("X8");
+        finder.add("X10");
+        this.assertEquals(4, finder.gapCount());
+        this.assertEquals("4 numbers from 3 to 10, missing: 5 to 7, 9", finder.report());
+    }
+
+    [SysTestMethod]
+    public void refusesTheWrongOrder()
+    {
+        NumberGapFinder finder = new NumberGapFinder();
+
+        finder.add("X3");
+        this.parmExceptionExpected(true, "X3 is not in order");
+        finder.add("X3");
+    }
+}
+@run NumJob
+=> Order SO-1009
+=> Order SO-1010 needs a quantity
+=> Order SO-1011
+=> Invoice CI-0007
+=> CI-0008 of SO-1011 is over the limit
+=> Invoice -
+=> Invoice CI-0008
+=> Invoice CI-0009
+=> SO-1009 CI-0009
+=> SO-1011 CI-0008
+=> Orders: 2 numbers from 1009 to 1011, missing: 1010
+=> Invoices: 3 numbers from 7 to 9, missing: none
+=> Next 1012 and 10
+@run NumTest
+=> readsTheNumberAtTheEnd passed
+=> findsAllGaps passed
+=> X3 is not in order
+=> refusesTheWrongOrder passed
+=> 3 of 3 tests passed

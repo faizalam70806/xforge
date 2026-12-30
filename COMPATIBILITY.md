@@ -113,7 +113,7 @@ Checked against the docs only: `acos`, `any2Date`, `any2Enum`, `any2Guid`, `anyT
 | SysDictTable | `new`, `name`, `isSql` | `id`, `label`, `fieldCnt`, `fieldCnt2Id`, `fieldName2Id`, `fieldName`, `makeRecord` |
 | SysGlobalCache | `set`, `get`, `remove` | `isSet` |
 | SysQuery | `value`, `range`, `valueEmptyString` | `isPackedOk` |
-| SysTestCase | none | `assertEquals`, `assertNotEqual`, `assertTrue`, `assertFalse`, `assertNull`, `assertNotNull`, `fail`, `setUp`, `tearDown` |
+| SysTestCase | none | `assertEquals`, `assertNotEqual`, `assertTrue`, `assertFalse`, `assertNull`, `assertNotNull`, `fail`, `parmExceptionExpected`, `setUp`, `tearDown` |
 | TextBuffer | `new`, `setText`, `getText`, `size` | none |
 | TextIo | none | `new`, `write`, `writeExp`, `read`, `status`, `inFieldDelimiter`, `inRecordDelimiter`, `outFieldDelimiter`, `outRecordDelimiter`, `finalize` |
 | xSession | `currentRetryCount`, `new`, `userId` | none |

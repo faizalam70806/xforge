@@ -303,6 +303,8 @@ export const FORM_SOURCES: Record<string, string> = {
     int playgroundPosition;
     boolean playgroundIsNew;
     boolean playgroundHasMore;
+    /** How many rows were written or deleted, so that the events Written and Deleted only come when it happened. */
+    int playgroundDone;
     boolean playgroundCanEdit;
     boolean playgroundCanCreate;
     boolean playgroundCanDelete;
@@ -417,6 +419,7 @@ export const FORM_SOURCES: Record<string, string> = {
             playgroundCursor.update();
         }
         ttscommit;
+        playgroundDone++;
         playgroundIsNew = false;
         this.playgroundKeep();
     }
@@ -443,6 +446,7 @@ export const FORM_SOURCES: Record<string, string> = {
             PlaygroundTools::openRecord(playgroundCursor);
             playgroundCursor.delete();
             ttscommit;
+            playgroundDone++;
         }
         this.playgroundDrop();
     }
@@ -596,6 +600,11 @@ export const FORM_SOURCES: Record<string, string> = {
             PlaygroundTools::putValue(playgroundCursor, _fieldId, before);
             playgroundForm.playgroundIsRefused = true;
         }
+    }
+
+    public int playgroundChanges()
+    {
+        return playgroundDone;
     }
 
     boolean playgroundIsChanged()

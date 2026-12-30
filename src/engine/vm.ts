@@ -62,6 +62,8 @@ export interface Failure {
 }
 
 export interface VmState {
+  /** A test that waits for an exception, with the message that must come. An assertion that fails takes this away. */
+  expects?: { message: string };
   /** A program that waits goes on after answer(), one that is paused after goOn(). */
   status: 'running' | 'waiting' | 'paused' | 'done' | 'failed';
   frames: Frame[];

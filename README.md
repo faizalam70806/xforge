@@ -19,8 +19,9 @@ Running X++ normally needs a development environment for Dynamics 365 Finance & 
 - **Debugger** with the keys of Visual Studio. A click beside a line sets a breakpoint, F10 and F11 go through the program step by step, and the Variables view shows every value and marks what the last step has changed. After an error it shows what the variables held at that moment.
 - **Projects** with folders, classes, enums, tables, label files, SQL scripts and text files that a program can read and write. Everything saves itself in the browser.
 - **Folders on your computer.** In Chrome and Edge, a project can be a real folder: the page reads and writes its `.xpp` and `.sql` files, so that other editors and Git can use them too. Other browsers can import a folder. All of them can download and upload a project as a .zip file.
-- **Tables** with fields, indexes and methods, `select` with joins, groups and transactions, and a panel that shows the rows. A table can extend another one, and a view reads its rows from other tables. Small practice versions of CustTable, SalesLine and eight more tables are there from the start, with made-up rows.
-- **Simple forms.** A form file shows the rows of one table in a grid, with buttons. Its form class, data source and buttons have the methods that F&O developers know, such as `init`, `active`, `validateWrite` and `clicked`. A form of F&O can do far more and looks different.
+- **Tables** with fields, indexes and methods, `select` with joins, groups and transactions, and a panel that shows the rows. A table can extend another one, and a view reads its rows from other tables. Small practice versions of CustTable, SalesLine and 26 more tables, such as CustTrans, InventSum and LedgerJournalTrans, are there from the start, with made-up rows.
+- **Simple forms.** A form file shows the rows of one table in a grid, with buttons. Its form class, data source and buttons have the methods that F&O developers know, such as `init`, `active`, `validateWrite` and `clicked`. Chain of Command and event handlers work on them too. A form of F&O can do far more and looks different.
+- **System classes** that real code uses: SysDa, Query and QueryRun, NumberSeq, UserConnection, SysExtensionAppClassFactory, FormJsonSerializer, RunBase, RecordInsertList, Set, Map and more.
 - **T-SQL.** A `.sql` file runs SELECT, INSERT, UPDATE, DELETE, MERGE, CREATE TABLE, procedures and more on the same rows. X++ can send SQL too, with `Connection` and `Statement`.
 - **Working versions.** Each run without an error keeps that version of the file, the last 20 of them. You can open, compare and restore them.
 - **Unit tests.** A class that extends SysTestCase shows for each test method whether it passed.
@@ -58,7 +59,7 @@ No other source is as good as this one, and it cannot grow without an F&O enviro
 | .NET 8, for the .NET types | 759 | 26 |
 | SQLite, for select, join, group by and changes of many rows | 640 | 0 |
 | A second, simple calculation in the tests: numbers, texts, dates, collections | 576 | 4 |
-| Mathematics, or worked out by hand | 154 | 0 |
+| Mathematics, or worked out by hand | 174 | 0 |
 | The same work written in two ways, or done step by step in the debugger | 429 | 2 |
 | Pages that say what the compiler refuses, and limits | 185 | 5 |
 | Results that Microsoft has written on its pages | 236 | 12 |
@@ -66,6 +67,8 @@ No other source is as good as this one, and it cannot grow without an F&O enviro
 No case gives a different result. Left out means that the playground says "Not supported yet", or that the source is about another version. These cases show that the engine does what the source says. Only the first line shows what the real compiler does.
 
 The files from Visual Studio were compared with real ones: 89 tables with 112 indexes from [XppTools](https://github.com/TrudAX/XppTools) by Denis Trunin (MIT License). The test fetches them once, they are not part of this repo.
+
+Twenty of the cases are [business programs](tests/programs) of 150 to 390 lines: from a stock reservation to a month-end report, with several classes, tables, transactions, events and unit tests. What they must print was worked out by hand first. Their rules are simple ones of our own, not Microsoft's posting logic.
 
 Whatever these snippets do not cover follows [Microsoft's reference](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference). Of its 438 code examples, 225 run here as they are. Most of the others need tables or classes of F&O, or are only a part of a program. The reference names the messages of 35 of those that run: 29 are the same here, and [each of the other 6 has a reason](tests/learn.ts), such as the day of today. Points that no source answers are listed as [unverified](PROGRESS.md#unverified).
 
@@ -100,7 +103,7 @@ npm run dev
 
 TypeScript and Vite, without a framework. The engine in `src/engine` has no code for the page. It reads the text (lexer and parser), checks names and types, makes bytecode and runs it in a small virtual machine inside a Web Worker. Tables live in the memory of the worker, with joins and groups of its own. The T-SQL part has its own parser and works on the same rows. [PROGRESS.md](PROGRESS.md) has the details and the decisions.
 
-The editor is [Monaco](https://github.com/microsoft/monaco-editor) (MIT License). Monaco does not support phones, so they get a smaller editor that is part of this project. The fonts are [Inter](https://fontsource.org/fonts/inter) for the page and [Atkinson Hyperlegible Mono](https://fontsource.org/fonts/atkinson-hyperlegible-mono) for the code (both SIL Open Font License). The dark and the red theme use the colours of "Rimuru Tempest" and "Rias: Crimson" from [Doki Theme](https://github.com/doki-theme/doki-master-theme) by Alex Simons (MIT License); a few are lighter here, so that every text is easy to read. The white and the navy theme have colours of their own. The artwork of that project is not used.
+The editor is [Monaco](https://github.com/microsoft/monaco-editor) (MIT License). Monaco does not support phones, so they get a smaller editor that is part of this project. The fonts are [Inter](https://fontsource.org/fonts/inter) for the page and [Atkinson Hyperlegible Mono](https://fontsource.org/fonts/atkinson-hyperlegible-mono) for the code (both SIL Open Font License). The dark and the red theme use the colours of "Rimuru Tempest" and "Rias: Crimson" from [Doki Theme](https://github.com/doki-theme/doki-master-theme) by Alex Simons (MIT License); a few are lighter here, so that every text is easy to read. The white and the navy theme have colours of their own. The artwork of that project is not used. The names of the practice tables and their fields come from Microsoft's [Common Data Model](https://github.com/microsoft/CDM) (CC BY 4.0), the names and numbers of the enums from [VS2022FO_OData](https://github.com/NathanClouseAX/VS2022FO_OData).
 
 ## License
 

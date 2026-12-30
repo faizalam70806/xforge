@@ -205,6 +205,10 @@ export function writeHandlers(units: FileUnit[]): Generated | undefined {
       const { returns, parameter } = FORM_METHODS[method] ?? { returns: 'void' };
       const calls = (isAfter: boolean): string => list.filter((h) => h.method === method && h.isAfter === isAfter).map((h) => `        ${h.handler.call}(this, new ${h.args}());\n`).join('');
       const next = `next ${method}(${parameter?.[1] ?? ''});`;
+      if (method === 'write' || method === 'delete') {
+        // A row that is not valid is not written, and somebody can say no to the question before a row goes.
+        return `    public void ${method}()\n    {\n        int playgroundBefore = this.playgroundChanges();\n${calls(false)}        ${next}\n        if (this.playgroundChanges() == playgroundBefore)\n        {\n            return;\n        }\n${calls(true)}    }\n`;
+      }
       return `    public ${returns} ${method}(${parameter?.join(' ') ?? ''})\n    {\n${calls(false)}        ${returns === 'void' ? next : `${returns} playgroundResult = ${next}`}\n${calls(true)}${returns === 'void' ? '' : '        return playgroundResult;\n'}    }\n`;
     });
     parts.push(`[ExtensionOf(${list[0].target})]\nfinal class PlaygroundFormEvents${parts.length}_Extension\n{\n${methods.join('\n')}}\n`);

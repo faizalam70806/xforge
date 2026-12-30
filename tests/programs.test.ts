@@ -435,3 +435,17 @@ test('what is inside of a packed query stays closed', () => {
   }
   assert.match(run('container c = new Query().pack(); QueryRun q = new QueryRun(c);').failure!.message, /does not come from QueryRun.pack/);
 });
+
+test('a test can expect an exception', () => {
+  const methods = `[SysTestMethod] public void right() { this.parmExceptionExpected(true, "stop it"); throw error("stop it"); }
+[SysTestMethod] public void anyOne() { this.parmExceptionExpected(true); throw error("whatever"); }
+[SysTestMethod] public void none() { this.parmExceptionExpected(true); }
+[SysTestMethod] public void other() { this.parmExceptionExpected(true, "stop it"); throw error("go on"); }
+[SysTestMethod] public void assertion() { this.parmExceptionExpected(true); this.assertTrue(false); }
+[SysTestMethod] public void tookBack() { this.parmExceptionExpected(true); this.parmExceptionExpected(false); }`;
+  const { log: said } = go(`class T extends SysTestCase { ${methods} }`);
+  assert.deepEqual(said.filter((l) => /passed|failed/.test(l)), [
+    'right passed', 'anyOne passed', 'none failed: it expected an exception, but there was none', 'other failed: Exception::Error is thrown, and no catch takes it., but it expected "stop it"',
+    'assertion failed: expected true, but got false', 'tookBack passed', '3 of 6 tests passed',
+  ]);
+});

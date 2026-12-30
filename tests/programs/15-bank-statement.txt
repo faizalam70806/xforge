@@ -1,0 +1,328 @@
+# Bank statement from a CSV file
+# The file has 7 lines behind the head. Two are wrong: 75,25 has a comma, and 2026-02-30 does not exist.
+# 931.00 closes CI-0004. 800.00 of CI-0005 (809.50) leaves 9.50. -1916.00 closes SF-5521 (2916 less 1000). 123.45 fits to nothing. -38.00 closes QC-3009.
+# Booked: 931 + 800 - 1916 + 123.45 - 38 = -99.55. 1000.00 at the start gives 900.45, but the file says 985.70.
+# The difference is 85.25 = 75.25 + 10.00, the two wrong lines. The same file a second time is refused, and nothing changes.
+@table BankStatement: StatementId str 20, Opening AmountMST, Closing AmountMST, WrongLines int | StatementId
+@table BankLine: StatementId str 20, LineNum int, BookedOn TransDate, Amount AmountMST, Text str 60, Match BankMatch | StatementId LineNum
+@enum BankMatch: Suspense, Customer, Vendor
+@file BankFile
+/// <summary>
+/// Writes and reads the file. The first line has the number of the statement, the opening and the closing balance.
+/// </summary>
+class BankFile
+{
+    #define.Delimiter(';')
+
+    public static void write(str _fileName, List _lines)
+    {
+        TextIo file = new TextIo(_fileName, 'w');
+        ListEnumerator e = _lines.getEnumerator();
+
+        file.outFieldDelimiter(#Delimiter);
+        while (e.moveNext())
+        {
+            file.writeExp(e.current());
+        }
+        // The file is only complete when it is closed.
+        file.finalize();
+    }
+
+    public static List read(str _fileName)
+    {
+        TextIo file = new TextIo(_fileName, 'r');
+        List lines = new List(Types::Container);
+        container line;
+
+        if (!file)
+        {
+            throw error(strFmt("The file %1 cannot be read", _fileName));
+        }
+        file.inFieldDelimiter(#Delimiter);
+        line = file.read();
+        while (file.status() == IO_Status::Ok)
+        {
+            lines.addEnd(line);
+            line = file.read();
+        }
+        return lines;
+    }
+}
+@file BankLineParser
+/// <summary>
+/// Turns the texts of a line into values, and says what is wrong with them.
+/// </summary>
+class BankLineParser
+{
+    str problem;
+    TransDate bookedOn;
+    AmountMST amount;
+    str text;
+
+    public static AmountMST toAmount(str _text)
+    {
+        return str2Num(_text);
+    }
+
+    public static boolean isAmount(str _text)
+    {
+        str digits = strRem(_text, "-");
+
+        return digits != "" && strLen(_text) - strLen(digits) <= 1 && strLen(digits) - strLen(strRem(digits, ".")) <= 1 && strKeep(digits, "0123456789.") == digits;
+    }
+
+    public boolean parse(container _line)
+    {
+        problem = "";
+        if (conLen(_line) != 3)
+        {
+            problem = strFmt("%1 fields", conLen(_line));
+            return false;
+        }
+        bookedOn = str2Date(conPeek(_line, 1), 321);
+        if (bookedOn == dateNull())
+        {
+            problem = strFmt("%1 is no date", conPeek(_line, 1));
+            return false;
+        }
+        if (!BankLineParser::isAmount(conPeek(_line, 2)))
+        {
+            problem = strFmt("%1 is no amount", conPeek(_line, 2));
+            return false;
+        }
+        amount = BankLineParser::toAmount(conPeek(_line, 2));
+        text = conPeek(_line, 3);
+        return true;
+    }
+
+    public str problem()
+    {
+        return problem;
+    }
+
+    public void fill(BankLine _line)
+    {
+        _line.BookedOn = bookedOn;
+        _line.Amount = amount;
+        _line.Text = text;
+    }
+}
+@file BankMatcher
+/// <summary>
+/// The first word of the text is the number of the invoice.
+/// </summary>
+class BankMatcher
+{
+    private static str invoiceOf(BankLine _line)
+    {
+        int space = strFind(_line.Text, " ", 1, strLen(_line.Text));
+
+        return space ? subStr(_line.Text, 1, space - 1) : _line.Text;
+    }
+
+    public static BankMatch match(BankLine _line)
+    {
+        CustTrans custTrans;
+        VendTrans vendTrans;
+        InvoiceId invoice = BankMatcher::invoiceOf(_line);
+        AmountMST part;
+
+        if (_line.Amount > 0)
+        {
+            select firstonly forupdate custTrans
+                where custTrans.Invoice == invoice
+                    && custTrans.Closed == dateNull();
+            if (custTrans)
+            {
+                part = min(_line.Amount, custTrans.AmountMST - custTrans.SettleAmountMST);
+                custTrans.SettleAmountMST += part;
+                custTrans.SettleAmountCur += part;
+                custTrans.Closed = custTrans.SettleAmountMST == custTrans.AmountMST ? _line.BookedOn : dateNull();
+                custTrans.update();
+                return BankMatch::Customer;
+            }
+        }
+        else
+        {
+            select firstonly forupdate vendTrans
+                where vendTrans.Invoice == invoice
+                    && vendTrans.Closed == dateNull();
+            if (vendTrans)
+            {
+                part = max(_line.Amount, vendTrans.AmountMST - vendTrans.SettleAmountMST);
+                vendTrans.SettleAmountMST += part;
+                vendTrans.SettleAmountCur += part;
+                vendTrans.Closed = vendTrans.SettleAmountMST == vendTrans.AmountMST ? _line.BookedOn : dateNull();
+                vendTrans.update();
+                return BankMatch::Vendor;
+            }
+        }
+        return BankMatch::Suspense;
+    }
+}
+@file BankImport
+class BankImport
+{
+    BankStatement statement;
+
+    public void run(str _fileName)
+    {
+        ListEnumerator e = BankFile::read(_fileName).getEnumerator();
+        BankLineParser parser = new BankLineParser();
+        BankLine line;
+        int number;
+
+        ttsbegin;
+        e.moveNext();
+        this.head(e.current());
+        while (e.moveNext())
+        {
+            number++;
+            if (!parser.parse(e.current()))
+            {
+                warning(strFmt("Line %1: %2", number, parser.problem()));
+                statement.WrongLines++;
+                continue;
+            }
+            line.clear();
+            line.StatementId = statement.StatementId;
+            line.LineNum = number;
+            parser.fill(line);
+            line.Match = BankMatcher::match(line);
+            line.insert();
+        }
+        statement.insert();
+        ttscommit;
+        this.report();
+    }
+
+    private void head(container _line)
+    {
+        BankStatement old;
+
+        [statement.StatementId] = [conPeek(_line, 1)];
+        statement.Opening = BankLineParser::toAmount(conPeek(_line, 2));
+        statement.Closing = BankLineParser::toAmount(conPeek(_line, 3));
+        statement.WrongLines = 0;
+        select firstonly old
+            where old.StatementId == statement.StatementId;
+        if (old)
+        {
+            throw error(strFmt("Statement %1 is there already", statement.StatementId));
+        }
+    }
+
+    private void report()
+    {
+        BankLine line;
+        BankMatch match;
+        AmountMST booked;
+        int i;
+
+        // A database gives groups in any order, so each one is read by itself.
+        for (i = enum2int(BankMatch::Suspense); i <= enum2int(BankMatch::Vendor); i++)
+        {
+            match = i;
+            select sum(Amount), count(RecId) from line
+                where line.StatementId == statement.StatementId
+                    && line.Match == match;
+            info(strFmt("%1: %2 lines, %3", match, line.RecId, line.Amount));
+            booked += line.Amount;
+        }
+        info(strFmt("%1 + %2 = %3, the bank says %4", statement.Opening, booked, statement.Opening + booked, statement.Closing));
+        if (statement.Closing != statement.Opening + booked)
+        {
+            warning(strFmt("%1 are missing, %2 lines are wrong", statement.Closing - statement.Opening - booked, statement.WrongLines));
+        }
+    }
+}
+@file BankJob
+class BankJob
+{
+    public static List lines()
+    {
+        List lines = new List(Types::Container);
+
+        lines.addEnd(["ST-2026-03", "1000.00", "985.70"]);
+        lines.addEnd(["2026-03-02", "931.00", "CI-0004 Harbour Bikes"]);
+        lines.addEnd(["2026-03-02", "75,25", "CI-0006 Blue Door Books"]);
+        lines.addEnd(["2026-03-03", "800.00", "CI-0005 first part"]);
+        lines.addEnd(["2026-03-03", "-1916.00", "SF-5521 Summit Frames"]);
+        lines.addEnd(["2026-02-30", "10.00", "CI-0006"]);
+        lines.addEnd(["2026-03-04", "123.45", "Thank you"]);
+        lines.addEnd(["2026-03-04", "-38.00", "QC-3009"]);
+        return lines;
+    }
+
+    static str open(InvoiceId _invoice)
+    {
+        CustTrans custTrans;
+        VendTrans vendTrans;
+
+        select firstonly custTrans
+            where custTrans.Invoice == _invoice;
+        select firstonly vendTrans
+            where vendTrans.Invoice == _invoice;
+        return strFmt("%1 %2", _invoice, custTrans.AmountMST - custTrans.SettleAmountMST + vendTrans.AmountMST - vendTrans.SettleAmountMST);
+    }
+
+    public static void main(Args _args)
+    {
+        BankStatement statement;
+        str fileName = @"C:\Temp\bank.csv";
+
+        BankFile::write(fileName, BankJob::lines());
+        new BankImport().run(fileName);
+        info(strFmt("Open: %1, %2, %3, %4, %5", BankJob::open("CI-0004"), BankJob::open("CI-0005"), BankJob::open("CI-0006"), BankJob::open("SF-5521"), BankJob::open("QC-3009")));
+        try
+        {
+            new BankImport().run(fileName);
+        }
+        catch (Exception::Error)
+        {
+            select count(RecId) from statement;
+            info(strFmt("%1 statement, %2", statement.RecId, BankJob::open("CI-0005")));
+        }
+    }
+}
+@file BankTest
+[SysTestTarget(classStr(BankLineParser), UtilElementType::Class)]
+class BankTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void amounts()
+    {
+        this.assertTrue(BankLineParser::isAmount("12"));
+        this.assertTrue(BankLineParser::isAmount("-0.50"));
+        this.assertFalse(BankLineParser::isAmount(""));
+        this.assertFalse(BankLineParser::isAmount("1.2.3"));
+        this.assertFalse(BankLineParser::isAmount("--1"));
+        this.assertFalse(BankLineParser::isAmount("1 000"));
+    }
+
+    [SysTestMethod]
+    public void aLineNeedsThreeFields()
+    {
+        BankLineParser parser = new BankLineParser();
+
+        this.assertFalse(parser.parse(["2026-03-02", "1.00"]));
+        this.assertEquals("2 fields", parser.problem());
+        this.assertTrue(parser.parse(["2026-03-02", "1.00", ""]));
+        this.assertEquals("", parser.problem());
+    }
+}
+@run BankJob
+=> Line 2: 75,25 is no amount
+=> Line 5: 2026-02-30 is no date
+=> Suspense: 1 lines, 123.45
+=> Customer: 2 lines, 1,731.00
+=> Vendor: 2 lines, -1,954.00
+=> 1,000.00 + -99.55 = 900.45, the bank says 985.70
+=> 85.25 are missing, 2 lines are wrong
+=> Open: CI-0004 0.00, CI-0005 9.50, CI-0006 75.25, SF-5521 0.00, QC-3009 0.00
+=> Statement ST-2026-03 is there already
+=> 1 statement, CI-0005 9.50
+@run BankTest
+=> amounts passed
+=> aLineNeedsThreeFields passed
+=> 2 of 2 tests passed

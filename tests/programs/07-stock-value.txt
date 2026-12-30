@@ -1,0 +1,367 @@
+# Stock value: FIFO, LIFO and moving average for the same movements
+# In: 10 at 5.00, 20 at 6.50, out 12, in 10 at 8.00, out 15, out 20 (only 13 are there), out 5. In: 50 + 130 + 80 = 260.00. 40 - 32 = 8 pieces stay.
+# FIFO: 12 = 10x5 + 2x6.5 = 63.00. 15 = 15x6.5 = 97.50. 5 = 3x6.5 + 2x8 = 35.50. Left 8x8 = 64.00. Sum 260.
+# LIFO: 12x6.5 = 78.00. 15 = 10x8 + 5x6.5 = 112.50. 5 = 3x6.5 + 2x5 = 29.50. Left 8x5 = 40.00. Sum 260.
+# Average: 180/30 = 6 -> 72.00. (108 + 80)/28 x 15 = 100.714 -> 100.71. 87.29/13 x 5 = 33.573 -> 33.57. Left 53.72. Sum 260.
+# Three wrong attempts (each way refuses the 20). Second test: 3 pieces for 10.00 go out one by one: 3.33, 3.34 (6.67/2 = 3.335), 3.33.
+@table StockMove: ItemId ItemId, No int, Qty InventQty, Value AmountMST | ItemId No
+@file IStockValue
+/// <summary>
+/// A way to give a value to what leaves the stock.
+/// </summary>
+interface IStockValue
+{
+    public void receive(InventQty _qty, AmountMST _value)
+    {
+    }
+
+    public AmountMST issue(InventQty _qty)
+    {
+    }
+
+    public InventQty onHand()
+    {
+    }
+
+    public AmountMST value()
+    {
+    }
+
+    public str name()
+    {
+    }
+}
+@file StockLayer
+class StockLayer
+{
+    InventQty qty;
+    AmountMST value;
+
+    public void new(InventQty _qty, AmountMST _value)
+    {
+        qty = _qty;
+        value = _value;
+    }
+
+    public InventQty qty()
+    {
+        return qty;
+    }
+
+    public AmountMST value()
+    {
+        return value;
+    }
+
+    /** The last pieces of a layer take its whole rest, so no cent stays behind. */
+    public AmountMST take(InventQty _qty)
+    {
+        AmountMST cost = _qty == qty ? value : decRound(value / qty * _qty, 2);
+
+        qty -= _qty;
+        value -= cost;
+        return cost;
+    }
+}
+@file StockValueBase
+abstract class StockValueBase implements IStockValue
+{
+    public abstract void receive(InventQty _qty, AmountMST _value)
+    {
+    }
+
+    protected abstract AmountMST take(InventQty _qty)
+    {
+    }
+
+    public abstract InventQty onHand()
+    {
+    }
+
+    public abstract AmountMST value()
+    {
+    }
+
+    public abstract str name()
+    {
+    }
+
+    public final AmountMST issue(InventQty _qty)
+    {
+        if (_qty > this.onHand())
+        {
+            throw error(strFmt("%1: %2 pieces wanted, %3 are there", this.name(), _qty, this.onHand()));
+        }
+        return this.take(_qty);
+    }
+}
+@file StockValueLayers
+/// <summary>
+/// FIFO and LIFO keep each receipt. They differ only in the end that they take from.
+/// </summary>
+class StockValueLayers extends StockValueBase
+{
+    List layers;
+    boolean lastFirst;
+
+    public void new(boolean _lastFirst)
+    {
+        layers = new List(Types::Class);
+        lastFirst = _lastFirst;
+    }
+
+    public str name()
+    {
+        return lastFirst ? "LIFO" : "FIFO";
+    }
+
+    public void receive(InventQty _qty, AmountMST _value)
+    {
+        StockLayer layer = new StockLayer(_qty, _value);
+
+        if (lastFirst)
+        {
+            layers.addStart(layer);
+        }
+        else
+        {
+            layers.addEnd(layer);
+        }
+    }
+
+    protected AmountMST take(InventQty _qty)
+    {
+        ListIterator it = new ListIterator(layers);
+        StockLayer layer;
+        AmountMST cost;
+        InventQty left = _qty;
+        InventQty part;
+
+        while (left && it.more())
+        {
+            layer = it.value();
+            part = min(left, layer.qty());
+            cost += layer.take(part);
+            left -= part;
+            if (layer.qty())
+            {
+                it.next();
+            }
+            else
+            {
+                it.delete();
+            }
+        }
+        return cost;
+    }
+
+    public InventQty onHand()
+    {
+        ListEnumerator e = layers.getEnumerator();
+        StockLayer layer;
+        InventQty sum;
+
+        while (e.moveNext())
+        {
+            layer = e.current();
+            sum += layer.qty();
+        }
+        return sum;
+    }
+
+    public AmountMST value()
+    {
+        ListEnumerator e = layers.getEnumerator();
+        StockLayer layer;
+        AmountMST sum;
+
+        while (e.moveNext())
+        {
+            layer = e.current();
+            sum += layer.value();
+        }
+        return sum;
+    }
+}
+@file StockValueAverage
+class StockValueAverage extends StockValueBase
+{
+    StockLayer all;
+
+    public void new()
+    {
+        all = new StockLayer(0, 0);
+    }
+
+    public str name()
+    {
+        return "Average";
+    }
+
+    public void receive(InventQty _qty, AmountMST _value)
+    {
+        all = new StockLayer(all.qty() + _qty, all.value() + _value);
+    }
+
+    protected AmountMST take(InventQty _qty)
+    {
+        return all.take(_qty);
+    }
+
+    public InventQty onHand()
+    {
+        return all.qty();
+    }
+
+    public AmountMST value()
+    {
+        return all.value();
+    }
+}
+@file StockValueJob
+class StockValueJob
+{
+    static void moves(ItemId _itemId, container _moves)
+    {
+        StockMove move;
+        int i;
+
+        ttsbegin;
+        for (i = 1; i <= conLen(_moves); i++)
+        {
+            move.clear();
+            move.ItemId = _itemId;
+            move.No = i;
+            [move.Qty, move.Value] = conPeek(_moves, i);
+            move.insert();
+        }
+        ttscommit;
+    }
+
+    /** Goes through all movements, and leaves out an issue that is too large. */
+    static container play(ItemId _itemId, IStockValue _way)
+    {
+        StockMove move;
+        container costs;
+        AmountMST cost;
+
+        while select move
+            order by No
+            where move.ItemId == _itemId
+        {
+            if (move.Qty > 0)
+            {
+                _way.receive(move.Qty, move.Value);
+                continue;
+            }
+            try
+            {
+                cost = _way.issue(-move.Qty);
+                costs += cost;
+            }
+            catch (Exception::Error)
+            {
+                continue;
+            }
+        }
+        return costs;
+    }
+
+    static str show(container _costs)
+    {
+        str text;
+        int i;
+
+        for (i = 1; i <= conLen(_costs); i++)
+        {
+            text += strFmt(i > 1 ? " + %1" : "%1", conPeek(_costs, i));
+        }
+        return text;
+    }
+
+    static AmountMST sum(container _costs)
+    {
+        AmountMST sum;
+        int i;
+
+        for (i = 1; i <= conLen(_costs); i++)
+        {
+            sum += conPeek(_costs, i);
+        }
+        return sum;
+    }
+
+    public static void main(Args _args)
+    {
+        Array ways = new Array(Types::Class);
+        StockMove move;
+        IStockValue way;
+        container costs;
+        int i;
+
+        StockValueJob::moves("A100", [[10, 50], [20, 130], [-12, 0], [10, 80], [-15, 0], [-20, 0], [-5, 0]]);
+        ways.value(1, new StockValueLayers(false));
+        ways.value(2, new StockValueLayers(true));
+        ways.value(3, new StockValueAverage());
+        select sum(Value) from move
+            where move.ItemId == "A100"
+                && move.Qty > 0;
+        for (i = 1; i <= ways.lastIndex(); i++)
+        {
+            way = ways.value(i);
+            costs = StockValueJob::play("A100", way);
+            info(strFmt("%1: %2, left %3 for %4", way.name(), StockValueJob::show(costs), way.onHand(), way.value()));
+            info(strFmt("  all %1, difference %2", StockValueJob::sum(costs) + way.value(), move.Value - StockValueJob::sum(costs) - way.value()));
+        }
+    }
+}
+@file StockValueTest
+[SysTestTarget(classStr(StockValueAverage), UtilElementType::Class)]
+class StockValueTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void oneReceiptGivesTheSameEverywhere()
+    {
+        List ways = new List(Types::Class);
+        ListEnumerator e;
+        IStockValue way;
+
+        ways.addEnd(new StockValueLayers(false));
+        ways.addEnd(new StockValueLayers(true));
+        ways.addEnd(new StockValueAverage());
+        e = ways.getEnumerator();
+        while (e.moveNext())
+        {
+            way = e.current();
+            way.receive(8, 20);
+            this.assertEquals(7.5, way.issue(3), way.name());
+            this.assertEquals(12.5, way.value(), way.name());
+        }
+    }
+
+    [SysTestMethod]
+    public void noCentGetsLost()
+    {
+        StockValueAverage way = new StockValueAverage();
+
+        way.receive(3, 10);
+        this.assertEquals(3.33, way.issue(1));
+        this.assertEquals(3.34, way.issue(1));
+        this.assertEquals(3.33, way.issue(1));
+        this.assertEquals(0.0, way.value());
+    }
+}
+@run StockValueJob
+=> FIFO: 20.00 pieces wanted, 13.00 are there
+=> FIFO: 63.00 + 97.50 + 35.50, left 8.00 for 64.00
+=>   all 260.00, difference 0.00
+=> LIFO: 20.00 pieces wanted, 13.00 are there
+=> LIFO: 78.00 + 112.50 + 29.50, left 8.00 for 40.00
+=>   all 260.00, difference 0.00
+=> Average: 20.00 pieces wanted, 13.00 are there
+=> Average: 72.00 + 100.71 + 33.57, left 8.00 for 53.72
+=>   all 260.00, difference 0.00
+@run StockValueTest
+=> oneReceiptGivesTheSameEverywhere passed
+=> noCentGetsLost passed
+=> 2 of 2 tests passed

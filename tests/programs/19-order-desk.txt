@@ -1,0 +1,420 @@
+# Order desk: a form with a grid, buttons, Chain of Command and event handlers
+# Stock: 20 x A200 at 47.00, 5 x A210 at 25.00. Orders: D1 C0001 2 x A200 = 94.00, D2 C0002 4 x A210 = 100.00.
+# Confirm D1: 18 left. D2 gets 6 pieces, 150.00, but only 5 are there. With 5 pieces it is 125.00, confirmed, 0 left.
+# D3 starts with 1 piece. C0009 is on hold, so the row is not saved. C0003 is a large customer: 10 x 47 = 470.00 less 3 % = 455.90. Confirmed: 8 left.
+# D1 is canceled after a question: 10 left. Totals of confirmed orders: 125.00 + 455.90 = 580.90. D2 is confirmed and cannot be deleted.
+# A new row stands where the form was, so the rows are D1, D3, D2. The form writes three times: D2, D2, D3. Stock at the end: 20 - 10 = 10 and 5 - 5 = 0.
+@table DeskItem: ItemId ItemId, Price Price, Stock InventQty | ItemId
+@table DeskOrder: OrderId str 10, CustAccount CustAccount, ItemId ItemId, Qty InventQty, Price Price, Amount AmountCur, Status DeskStatus | OrderId
+@enum DeskStatus: Open, Confirmed, Canceled
+@file DeskItem.table
+public class DeskItem extends common
+{
+    public static DeskItem find(ItemId _itemId, boolean _forUpdate = false)
+    {
+        DeskItem item;
+
+        item.selectForUpdate(_forUpdate);
+        select firstonly item
+            where item.ItemId == _itemId;
+        return item;
+    }
+
+    /** Gives what is left. */
+    public static InventQty move(ItemId _itemId, InventQty _qty)
+    {
+        DeskItem item = DeskItem::find(_itemId, true);
+
+        if (item.Stock + _qty < 0)
+        {
+            throw error(strFmt("Only %1 of %2 are there", any2Int(item.Stock), _itemId));
+        }
+        item.Stock += _qty;
+        item.update();
+        return item.Stock;
+    }
+}
+@file DeskOrder.table
+public class DeskOrder extends common
+{
+    public static DeskOrder find(str _orderId, boolean _forUpdate = false)
+    {
+        DeskOrder deskOrder;
+
+        deskOrder.selectForUpdate(_forUpdate);
+        select firstonly deskOrder
+            where deskOrder.OrderId == _orderId;
+        return deskOrder;
+    }
+
+    public void initValue()
+    {
+        DeskOrder other;
+
+        super();
+        select count(RecId) from other;
+        this.OrderId = strFmt("D%1", other.RecId + 1);
+        this.Qty = 1;
+    }
+
+    public void modifiedField(FieldId _fieldId)
+    {
+        super(_fieldId);
+        switch (_fieldId)
+        {
+            case fieldNum(DeskOrder, ItemId):
+                this.Price = DeskItem::find(this.ItemId).Price;
+                this.calcAmount();
+                break;
+            case fieldNum(DeskOrder, Qty), fieldNum(DeskOrder, CustAccount):
+                this.calcAmount();
+                break;
+        }
+    }
+
+    public void calcAmount()
+    {
+        this.Amount = this.Qty * this.Price;
+    }
+
+    public boolean validateWrite()
+    {
+        boolean ret = super();
+
+        if (ret && this.Qty <= 0)
+        {
+            ret = checkFailed("The quantity has to be more than 0");
+        }
+        if (ret && !DeskItem::find(this.ItemId))
+        {
+            ret = checkFailed(strFmt("The item %1 does not exist", this.ItemId));
+        }
+        return ret;
+    }
+
+    public boolean validateDelete()
+    {
+        boolean ret = super();
+
+        if (this.Status == DeskStatus::Confirmed)
+        {
+            ret = checkFailed(strFmt("%1 is confirmed", this.OrderId));
+        }
+        return ret;
+    }
+}
+@file DeskOrderCustomer_Extension
+/// <summary>
+/// What the sales team added to the table: customers on hold and a discount for large ones.
+/// </summary>
+[ExtensionOf(tableStr(DeskOrder))]
+final class DeskOrderCustomer_Extension
+{
+    public void calcAmount()
+    {
+        next calcAmount();
+        if (this.Qty >= 10 && CustTable::find(this.CustAccount).CustGroup == "20")
+        {
+            this.Amount -= decRound(this.Amount * 0.03, 2);
+        }
+    }
+
+    public boolean validateWrite()
+    {
+        boolean ret = next validateWrite();
+
+        if (ret && CustTable::find(this.CustAccount).Blocked == CustVendorBlocked::All)
+        {
+            ret = checkFailed(strFmt("%1 is on hold", this.CustAccount));
+        }
+        return ret;
+    }
+}
+@file DeskService
+class DeskService
+{
+    public static void confirm(str _orderId)
+    {
+        DeskOrder deskOrder;
+        InventQty left;
+
+        ttsbegin;
+        deskOrder = DeskOrder::find(_orderId, true);
+        if (deskOrder.Status != DeskStatus::Open)
+        {
+            throw error(strFmt("%1 is %2", _orderId, deskOrder.Status));
+        }
+        left = DeskItem::move(deskOrder.ItemId, -deskOrder.Qty);
+        deskOrder.Status = DeskStatus::Confirmed;
+        deskOrder.update();
+        ttscommit;
+        info(strFmt("%1 confirmed, %2 left", _orderId, any2Int(left)));
+    }
+
+    public static void cancel(str _orderId)
+    {
+        DeskOrder deskOrder;
+
+        ttsbegin;
+        deskOrder = DeskOrder::find(_orderId, true);
+        if (deskOrder.Status == DeskStatus::Confirmed)
+        {
+            DeskItem::move(deskOrder.ItemId, deskOrder.Qty);
+        }
+        deskOrder.Status = DeskStatus::Canceled;
+        deskOrder.update();
+        ttscommit;
+        info(strFmt("%1 canceled", _orderId));
+    }
+
+    public static AmountCur total(DeskStatus _status)
+    {
+        DeskOrder deskOrder;
+
+        select sum(Amount) from deskOrder
+            where deskOrder.Status == _status;
+        return deskOrder.Amount;
+    }
+}
+@form DeskOrders
+{"caption":"Order desk","table":"DeskOrder","edit":true,"create":true,"delete":true,"fields":[{"name":"OrderId","label":"","edit":false},{"name":"CustAccount","label":"","edit":true},{"name":"ItemId","label":"","edit":true},{"name":"Qty","label":"","edit":true},{"name":"Price","label":"","edit":false},{"name":"Amount","label":"","edit":false},{"name":"Status","label":"","edit":false}],"buttons":[{"name":"ConfirmButton","text":"Confirm"},{"name":"CancelButton","text":"Cancel order"},{"name":"TotalButton","text":"Totals"}]}
+[Form]
+public class DeskOrders extends FormRun
+{
+    /** Only what is open can be confirmed, and what is canceled stays so. */
+    public void showButtons()
+    {
+        ConfirmButton.enabled(DeskOrder.Status == DeskStatus::Open && DeskOrder.RecId != 0);
+        CancelButton.enabled(DeskOrder.Status != DeskStatus::Canceled && DeskOrder.RecId != 0);
+    }
+
+    public void readAgain()
+    {
+        DeskOrder_ds.reread();
+        DeskOrder_ds.refresh();
+        this.showButtons();
+    }
+
+    [DataSource]
+    class DeskOrder
+    {
+        public int active()
+        {
+            int ret = super();
+
+            element.showButtons();
+            return ret;
+        }
+
+        public void write()
+        {
+            super();
+            element.showButtons();
+        }
+    }
+
+    [Control("Button")]
+    class ConfirmButton
+    {
+        public void clicked()
+        {
+            super();
+            try
+            {
+                DeskService::confirm(DeskOrder.OrderId);
+            }
+            catch (Exception::Error)
+            {
+                warning(strFmt("%1 stays %2", DeskOrder.OrderId, DeskOrder.Status));
+            }
+            element.readAgain();
+        }
+    }
+
+    [Control("Button")]
+    class CancelButton
+    {
+        public void clicked()
+        {
+            super();
+            if (Box::yesNo(strFmt("Cancel %1?", DeskOrder.OrderId), DialogButton::No) == DialogButton::Yes)
+            {
+                DeskService::cancel(DeskOrder.OrderId);
+                element.readAgain();
+            }
+        }
+    }
+}
+@file DeskOrdersForm_Extension
+[ExtensionOf(formStr(DeskOrders))]
+final class DeskOrdersForm_Extension
+{
+    int written;
+
+    public void countWrite()
+    {
+        written++;
+    }
+
+    public void close()
+    {
+        next close();
+        info(strFmt("The form has written %1 times", written));
+    }
+}
+@file DeskHandlers
+class DeskHandlers
+{
+    [FormDataSourceEventHandler(formDataSourceStr(DeskOrders, DeskOrder), FormDataSourceEventType::Written)]
+    public static void DeskOrder_OnWritten(FormDataSource sender, FormDataSourceEventArgs e)
+    {
+        DeskOrder deskOrder = sender.cursor();
+        DeskOrders form = sender.formRun() as DeskOrders;
+
+        info(strFmt("%1 saved: %2", deskOrder.OrderId, deskOrder.Amount));
+        form.countWrite();
+    }
+
+    [FormControlEventHandler(formControlStr(DeskOrders, TotalButton), FormControlEventType::Clicked)]
+    public static void TotalButton_OnClicked(FormControl sender, FormControlEventArgs e)
+    {
+        info(strFmt("Confirmed: %1", DeskService::total(DeskStatus::Confirmed)));
+    }
+}
+@file DeskJob
+class DeskJob
+{
+    static void item(ItemId _itemId, Price _price, InventQty _stock)
+    {
+        DeskItem item;
+
+        item.ItemId = _itemId;
+        item.Price = _price;
+        item.Stock = _stock;
+        item.insert();
+    }
+
+    static void order(CustAccount _account, ItemId _itemId, InventQty _qty)
+    {
+        DeskOrder deskOrder;
+
+        deskOrder.initValue();
+        deskOrder.CustAccount = _account;
+        deskOrder.ItemId = _itemId;
+        deskOrder.Qty = _qty;
+        deskOrder.modifiedField(fieldNum(DeskOrder, ItemId));
+        deskOrder.insert();
+    }
+
+    public static void build()
+    {
+        ttsbegin;
+        DeskJob::item("A200", 47, 20);
+        DeskJob::item("A210", 25, 5);
+        DeskJob::order("C0001", "A200", 2);
+        DeskJob::order("C0002", "A210", 4);
+        ttscommit;
+    }
+
+    public static void main(Args _args)
+    {
+        Args args = new Args();
+        FormRun form;
+        DeskOrder deskOrder;
+        DeskItem item;
+
+        DeskJob::build();
+        args.name(formStr(DeskOrders));
+        form = classFactory.formRunClass(args);
+        form.init();
+        form.run();
+        form.wait();
+        while select deskOrder
+            order by OrderId
+        {
+            info(strFmt("%1 %2 %3 x %4 = %5 %6", deskOrder.OrderId, deskOrder.CustAccount, any2Int(deskOrder.Qty), deskOrder.ItemId, deskOrder.Amount, deskOrder.Status));
+        }
+        while select item
+            order by ItemId
+        {
+            info(strFmt("%1: %2", item.ItemId, any2Int(item.Stock)));
+        }
+    }
+}
+@file DeskTest
+class DeskTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void theDiscountNeedsTenPieces()
+    {
+        DeskOrder deskOrder;
+
+        DeskJob::build();
+        deskOrder.CustAccount = "C0003";
+        deskOrder.ItemId = "A210";
+        deskOrder.Qty = 9;
+        deskOrder.modifiedField(fieldNum(DeskOrder, ItemId));
+        this.assertEquals(225.0, deskOrder.Amount);
+        deskOrder.Qty = 10;
+        deskOrder.modifiedField(fieldNum(DeskOrder, Qty));
+        this.assertEquals(242.5, deskOrder.Amount);
+    }
+
+    [SysTestMethod]
+    public void anOrderIsConfirmedOnce()
+    {
+        DeskJob::build();
+        DeskService::confirm("D1");
+        this.parmExceptionExpected(true, "D1 is Confirmed");
+        DeskService::confirm("D1");
+    }
+}
+@run DeskJob
+@answers {"button":"click","values":["ConfirmButton"]}
+{"button":"row","values":["1"]}
+{"button":"edit","values":["Qty","6"]}
+{"button":"save"}
+{"button":"click","values":["ConfirmButton"]}
+{"button":"edit","values":["Qty","5"]}
+{"button":"save"}
+{"button":"click","values":["ConfirmButton"]}
+{"button":"new"}
+{"button":"edit","values":["CustAccount","C0009"]}
+{"button":"edit","values":["ItemId","A200"]}
+{"button":"save"}
+{"button":"edit","values":["CustAccount","C0003"]}
+{"button":"edit","values":["Qty","10"]}
+{"button":"save"}
+{"button":"click","values":["ConfirmButton"]}
+{"button":"row","values":["0"]}
+{"button":"click","values":["CancelButton"]}
+{"button":"Yes"}
+{"button":"click","values":["TotalButton"]}
+{"button":"row","values":["2"]}
+{"button":"delete"}
+{"button":"Yes"}
+{"button":"close"}
+=> D1 confirmed, 18 left
+=> D2 saved: 150.00
+=> Only 5 of A210 are there
+=> D2 stays Open
+=> D2 saved: 125.00
+=> D2 confirmed, 0 left
+=> C0009 is on hold
+=> D3 saved: 455.90
+=> D3 confirmed, 8 left
+=> D1 canceled
+=> Confirmed: 580.90
+=> D2 is confirmed
+=> The form has written 3 times
+=> D1 C0001 2 x A200 = 94.00 Canceled
+=> D2 C0002 5 x A210 = 125.00 Confirmed
+=> D3 C0003 10 x A200 = 455.90 Confirmed
+=> A200: 10
+=> A210: 0
+@run DeskTest
+=> theDiscountNeedsTenPieces passed
+=> D1 confirmed, 18 left
+=> D1 is Confirmed
+=> anOrderIsConfirmedOnce passed
+=> 2 of 2 tests passed
