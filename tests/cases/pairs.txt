@@ -1,0 +1,324 @@
+Programs that do the same work in two ways. The second half of the messages must be the same as the first half. See twice.ts.
+
+### power | b^n is b * b * ..., and also (b^(n/2))^2
+int64 slow(int b, int n) { int64 r = 1; for (int i = 1; i <= n; i++) r *= b; return r; }
+int64 fast(int64 b, int n) { if (n == 0) return 1; int64 h = fast(b, n div 2); return n mod 2 ? h * h * b : h * h; }
+for (int n = 0; n < 20; n++) info(int642Str(slow(7, n)));
+for (int n = 0; n < 20; n++) info(int642Str(fast(7, n)));
+=> both
+
+### gcd | Euclid: with remainders, and with differences
+int byRest(int a, int b) { while (b) { int t = a mod b; a = b; b = t; } return a; }
+int byMinus(int a, int b) { while (a != b) { if (a > b) a -= b; else b -= a; } return a; }
+for (int a = 12; a < 100; a += 13) for (int b = 6; b < 60; b += 9) info(strFmt("%1 %2 %3", a, b, byRest(a, b)));
+for (int a = 12; a < 100; a += 13) for (int b = 6; b < 60; b += 9) info(strFmt("%1 %2 %3", a, b, byMinus(a, b)));
+=> both
+
+### digits | The sum of the digits: with mod, and from the text
+int byRest(int n) { int s = 0; while (n) { s += n mod 10; n = n div 10; } return s; }
+int byText(int n) { str t = int2Str(n); int s = 0; for (int i = 1; i <= strLen(t); i++) s += str2Int(subStr(t, i, 1)); return s; }
+for (int n = 1; n < 2000000; n = n * 3 + 7) info(int2Str(byRest(n)));
+for (int n = 1; n < 2000000; n = n * 3 + 7) info(int2Str(byText(n)));
+=> both
+
+### binary | Bits: with div, and with shifts and a mask
+str byRest(int n) { str s = ""; while (n) { s = int2Str(n mod 2) + s; n = n div 2; } return s; }
+str byShift(int n) { str s = ""; boolean on = false; for (int i = 30; i >= 0; i--) { int bit = (n >> i) & 1; on = on || bit; if (on) s += int2Str(bit); } return s; }
+for (int n = 1; n < 100000; n = n * 2 + n div 3 + 1) info(byRest(n));
+for (int n = 1; n < 100000; n = n * 2 + n div 3 + 1) info(byShift(n));
+=> both
+
+### sort | Sorted numbers: insertion sort in an array, a Set, and quick sort with containers
+container numbers() { container c; int n = 17; for (int i = 1; i <= 25; i++) { n = (n * 31 + 11) mod 97; if (!conFind(c, n)) c += n; } return c; }
+container insertion(container c)
+{
+    int a[];
+    int count = conLen(c);
+    for (int i = 1; i <= count; i++)
+    {
+        int v = conPeek(c, i);
+        int j = i - 1;
+        while (j >= 1 && a[j] > v) { a[j + 1] = a[j]; j--; }
+        a[j + 1] = v;
+    }
+    container r;
+    for (int i = 1; i <= count; i++) r += a[i];
+    return r;
+}
+container quick(container c)
+{
+    if (conLen(c) < 2) return c;
+    int p = conPeek(c, 1);
+    container low, high;
+    for (int i = 2; i <= conLen(c); i++) { int v = conPeek(c, i); if (v < p) low += v; else high += v; }
+    return quick(low) + [p] + quick(high);
+}
+info(con2Str(insertion(numbers())));
+info(int2Str(conLen(numbers())));
+info(con2Str(quick(numbers())));
+info(int2Str(conLen(numbers())));
+=> both
+
+### sort-set | A Set gives its values in order, like a sorted array
+container words = str2con("pear fig apple plum cherry kiwi banana grape", " ");
+Set set = new Set(Types::String);
+for (int i = 1; i <= conLen(words); i++) set.add(conPeek(words, i));
+SetEnumerator e = set.getEnumerator();
+while (e.moveNext()) info(e.current());
+str a[];
+for (int i = 1; i <= conLen(words); i++) a[i] = conPeek(words, i);
+for (int i = 1; i < conLen(words); i++) for (int j = 1; j <= conLen(words) - i; j++) if (strCmp(a[j], a[j + 1]) > 0) { str t = a[j]; a[j] = a[j + 1]; a[j + 1] = t; }
+for (int i = 1; i <= conLen(words); i++) info(a[i]);
+=> both
+
+### reverse | A text backwards: by a loop, by recursion, and by a stack
+str byLoop(str s) { str r = ""; for (int i = strLen(s); i > 0; i--) r += subStr(s, i, 1); return r; }
+str byCall(str s) { return strLen(s) < 2 ? s : byCall(subStr(s, 2, strLen(s))) + subStr(s, 1, 1); }
+str byStack(str s) { List l = new List(Types::String); for (int i = 1; i <= strLen(s); i++) l.addStart(subStr(s, i, 1)); str r = ""; ListEnumerator e = l.getEnumerator(); while (e.moveNext()) r += e.current(); return r; }
+str s = "A man, a plan, a canal";
+info(byLoop(s)); info(byCall("xforge")); info(byStack("")+ "."); info(byLoop("ab"));
+info(byStack(s)); info(byLoop("xforge")); info(byCall("") + "."); info(byStack("ab"));
+=> both
+
+### count-words | Words: with strScan, with str2con, and letter by letter
+str text = "it was the best of times it was the worst of times";
+int byScan(str t, str w) { int n = 0; int at = 1; t = " " + t + " "; while (true) { at = strScan(t, " " + w + " ", at, strLen(t)); if (!at) return n; n++; at++; } return n; }
+int byParts(str t, str w) { container c = str2con(t, " "); int n = 0; for (int i = 1; i <= conLen(c); i++) if (conPeek(c, i) == w) n++; return n; }
+info(int2Str(byScan(text, "it"))); info(int2Str(byScan(text, "times"))); info(int2Str(byScan(text, "best"))); info(int2Str(byScan(text, "x")));
+info(int2Str(byParts(text, "it"))); info(int2Str(byParts(text, "times"))); info(int2Str(byParts(text, "best"))); info(int2Str(byParts(text, "x")));
+=> both
+
+### pascal | n over k: from the row before, and as a product
+int64 byRow(int n, int k) { return k == 0 || k == n ? 1 : byRow(n - 1, k - 1) + byRow(n - 1, k); }
+int64 byProduct(int n, int k) { int64 r = 1; for (int i = 1; i <= k; i++) r = r * (n - k + i) div i; return r; }
+for (int n = 1; n <= 10; n += 3) for (int k = 0; k <= n; k++) info(int642Str(byRow(n, k)));
+for (int n = 1; n <= 10; n += 3) for (int k = 0; k <= n; k++) info(int642Str(byProduct(n, k)));
+=> both
+
+### sums | Sum of 1 to n, of squares and of cubes: loops, and the formulas
+void byLoop(int n) { int a = 0, b = 0, c = 0; for (int i = 1; i <= n; i++) { a += i; b += i * i; c += i * i * i; } info(strFmt("%1 %2 %3", a, b, c)); }
+void byFormula(int n) { info(strFmt("%1 %2 %3", n * (n + 1) div 2, n * (n + 1) * (2 * n + 1) div 6, (n * (n + 1) div 2) * (n * (n + 1) div 2))); }
+for (int n = 1; n < 60; n += 9) byLoop(n);
+for (int n = 1; n < 60; n += 9) byFormula(n);
+=> both
+
+### days-between | Days between two dates: subtraction, and step by step
+int byMinus(date a, date b) { return b - a; }
+int bySteps(date a, date b) { int n = 0; while (a < b) { a++; n++; } return n; }
+info(int2Str(byMinus(1\1\2024, 1\3\2024))); info(int2Str(byMinus(28\2\2023, 1\3\2023))); info(int2Str(byMinus(31\12\2023, 1\1\2025)));
+info(int2Str(bySteps(1\1\2024, 1\3\2024))); info(int2Str(bySteps(28\2\2023, 1\3\2023))); info(int2Str(bySteps(31\12\2023, 1\1\2025)));
+=> both
+
+### month-end | The last day of a month: endMth, and the day before the next first day
+date a = 15\1\2023;
+for (int i = 0; i < 26; i++) { date d = dateMthFwd(a, i); info(strFmt("%1-%2", mthOfYr(endMth(d)), dayOfMth(endMth(d)))); }
+for (int i = 0; i < 26; i++) { date d = dateMthFwd(a, i); int m = mthOfYr(d) + 1; int y = year(d); if (m > 12) { m = 1; y++; } date e = mkDate(1, m, y) - 1; info(strFmt("%1-%2", mthOfYr(e), dayOfMth(e))); }
+=> both
+
+### weekday | The day of the week: dayOfWk, and the formula of Zeller
+int zeller(date d) { int q = dayOfMth(d); int m = mthOfYr(d); int y = year(d); if (m < 3) { m += 12; y--; } int h = (q + 13 * (m + 1) div 5 + y mod 100 + (y mod 100) div 4 + (y div 100) div 4 + 5 * (y div 100)) mod 7; return (h + 5) mod 7 + 1; }
+for (date d = 27\2\2024; d < 27\4\2026; d += 41) info(int2Str(dayOfWk(d)));
+for (date d = 27\2\2024; d < 27\4\2026; d += 41) info(int2Str(zeller(d)));
+=> both
+
+### leap-year | Leap years: the rule, and the length of February
+for (int y = 1896; y <= 2104; y += 4) info(strFmt("%1 %2", y, (y mod 4 == 0 && y mod 100 != 0) || y mod 400 == 0 ? "leap" : "no"));
+for (int y = 1900 - 4; y <= 2104; y += 4) info(strFmt("%1 %2", y, y >= 1900 ? (mkDate(1, 3, y) - mkDate(28, 2, y) == 2 ? "leap" : "no") : "leap"));
+=> both
+
+### rounding | A half goes away from zero: decRound, and with trunc
+real own(real x, int digits) { real f = power(10, digits); return trunc(x * f + (x < 0 ? -0.5 : 0.5)) / f; }
+for (real x = -2.5; x < 2.6; x += 0.125) info(num2Str(decRound(x, 1), 0, 2, 1, 0));
+for (real x = -2.5; x < 2.6; x += 0.125) info(num2Str(own(x, 1), 0, 2, 1, 0));
+=> both
+
+### square-root | The root of whole numbers: Newton, and by trying
+int newton(int n) { int x = n; int y = (x + 1) div 2; while (y < x) { x = y; y = (x + n div x) div 2; } return x; }
+int trying(int n) { int r = 0; while ((r + 1) * (r + 1) <= n) r++; return r; }
+for (int n = 1; n < 50000; n = n * 2 + 3) info(int2Str(newton(n)));
+for (int n = 1; n < 50000; n = n * 2 + 3) info(int2Str(trying(n)));
+=> both
+
+### union | Set::union, intersection and difference, and the same with contains
+Set make(int a, int b, int c) { Set s = new Set(Types::Integer); s.add(a); s.add(b); s.add(c); s.add(a + c); return s; }
+Set a = make(1, 5, 7), b = make(5, 8, 2);
+void show(Set s) { str t = ""; SetEnumerator e = s.getEnumerator(); while (e.moveNext()) t += int2Str(e.current()) + " "; info(t); }
+show(Set::union(a, b)); show(Set::intersection(a, b)); show(Set::difference(a, b));
+Set u = new Set(Types::Integer), i = new Set(Types::Integer), d = new Set(Types::Integer);
+for (int n = 0; n < 20; n++) { if (a.in(n) || b.in(n)) u.add(n); if (a.in(n) && b.in(n)) i.add(n); if (a.in(n) && !b.in(n)) d.add(n); }
+show(u); show(i); show(d);
+=> both
+
+### tree | A tree walked by recursion, and with a list of open nodes
+class Node { public int v; public Node left, right; public void add(int _v) { if (_v < v) { if (left) left.add(_v); else { left = new Node(); left.v = _v; } } else { if (right) right.add(_v); else { right = new Node(); right.v = _v; } } } }
+class Walk
+{
+    public static void deep(Node n) { if (n == null) return; Walk::deep(n.left); info(int2Str(n.v)); Walk::deep(n.right); }
+    public static void open(Node n)
+    {
+        List stack = new List(Types::Class);
+        while (n || stack.elements())
+        {
+            while (n) { stack.addStart(n); n = n.left; }
+            ListIterator top = new ListIterator(stack);
+            n = top.value();
+            top.delete();
+            info(int2Str(n.v));
+            n = n.right;
+        }
+    }
+    public static void main(Args _args)
+    {
+        Node root = new Node();
+        root.v = 50;
+        container c = [30, 70, 20, 40, 60, 80, 35, 45, 65];
+        for (int i = 1; i <= conLen(c); i++) root.add(conPeek(c, i));
+        Walk::deep(root);
+        Walk::open(root);
+    }
+}
+=> both
+
+### hanoi | Moves of the towers of Hanoi: counted by recursion, and 2^n - 1
+int moves(int n, str a, str b, str c) { return n == 0 ? 0 : moves(n - 1, a, c, b) + 1 + moves(n - 1, c, b, a); }
+for (int n = 1; n <= 9; n++) info(int2Str(moves(n, "A", "B", "C")));
+for (int n = 1; n <= 9; n++) info(int2Str((1 << n) - 1));
+=> both
+
+### fibonacci | Recursion, a loop, and Binet's formula
+int slow(int n) { return n < 2 ? n : slow(n - 1) + slow(n - 2); }
+int fast(int n) { int a = 0, b = 1; for (; n > 0; n--) { int t = a + b; a = b; b = t; } return a; }
+for (int n = 0; n <= 16; n++) info(int2Str(slow(n)));
+for (int n = 0; n <= 16; n++) info(int2Str(fast(n)));
+=> both
+
+### finally | A finally, and the same line written at both ends
+void a(boolean fails) { try { if (fails) throw error("bad"); info("good"); } catch { info("caught"); } finally { info("end"); } }
+void b(boolean fails) { try { if (fails) throw error("bad"); info("good"); info("end"); } catch { info("caught"); info("end"); } }
+a(true); a(false);
+b(true); b(false);
+=> both
+
+### events | A delegate, and a list of objects with a method
+interface Listener { void heard(str s) { } }
+class Loud implements Listener { public void heard(str s) { info(strUpr(s)); } }
+class Quiet implements Listener { public void heard(str s) { info(strLwr(s)); } }
+class Radio
+{
+    delegate void said(str s) { }
+    public void say(str s) { this.said(s); }
+    public static void main(Args _args)
+    {
+        Loud loud = new Loud();
+        Quiet quiet = new Quiet();
+        Radio radio = new Radio();
+        radio.said += eventhandler(loud.heard);
+        radio.said += eventhandler(quiet.heard);
+        radio.say("Hello"); radio.say("Bye");
+        List list = new List(Types::Class);
+        list.addEnd(loud); list.addEnd(quiet);
+        container words = ["Hello", "Bye"];
+        for (int i = 1; i <= conLen(words); i++) { ListEnumerator e = list.getEnumerator(); while (e.moveNext()) { Listener l = e.current(); l.heard(conPeek(words, i)); } }
+    }
+}
+=> both
+
+### map-order | A Map gives its keys in order, like a sorted Set of them
+Map m = new Map(Types::Integer, Types::String);
+for (int i = 1; i <= 12; i++) m.insert((i * 29) mod 41, strFmt("v%1", i));
+MapEnumerator e = m.getEnumerator();
+while (e.moveNext()) info(strFmt("%1 %2", e.currentKey(), e.currentValue()));
+SetEnumerator k = m.keySet().getEnumerator();
+while (k.moveNext()) info(strFmt("%1 %2", k.current(), m.lookup(k.current())));
+=> both
+
+### matrix | A product of matrices: with lines in arrays, and with a Map of cells
+int a[9], b[9];
+for (int i = 1; i <= 9; i++) { a[i] = i * i mod 7; b[i] = i * 3 mod 5; }
+for (int r = 0; r < 3; r++) { str line = ""; for (int c = 1; c <= 3; c++) { int sum = 0; for (int k = 1; k <= 3; k++) sum += a[r * 3 + k] * b[(k - 1) * 3 + c]; line += int2Str(sum) + " "; } info(line); }
+Map cells = new Map(Types::Container, Types::Integer);
+for (int i = 0; i < 9; i++) for (int c = 1; c <= 3; c++) { int r = i div 3 + 1; int k = i mod 3 + 1; container at = [r, c]; int old = 0; if (cells.exists(at)) old = cells.lookup(at); cells.insert(at, old + a[i + 1] * b[(k - 1) * 3 + c]); }
+for (int r = 1; r <= 3; r++) { str line = ""; for (int c = 1; c <= 3; c++) line += int2Str(cells.lookup([r, c])) + " "; info(line); }
+=> both
+
+### permutations | All orders of four letters: by swapping, and by choosing from what is left
+class Orders
+{
+    str a[4];
+    Set found;
+    void swap(int i, int j) { str t = a[i]; a[i] = a[j]; a[j] = t; }
+    void go(int at) { if (at == 4) { found.add(a[1] + a[2] + a[3] + a[4]); return; } for (int i = at; i <= 4; i++) { this.swap(at, i); this.go(at + 1); this.swap(at, i); } }
+    static void choose(str done, str left) { if (!left) { info(done); return; } for (int i = 1; i <= strLen(left); i++) Orders::choose(done + subStr(left, i, 1), strDel(left, i, 1)); }
+    public static void main(Args _args)
+    {
+        Orders o = new Orders();
+        o.found = new Set(Types::String);
+        o.a[1] = "a"; o.a[2] = "b"; o.a[3] = "c"; o.a[4] = "d";
+        o.go(1);
+        SetEnumerator e = o.found.getEnumerator();
+        while (e.moveNext()) info(e.current());
+        Orders::choose("", "abcd");
+    }
+}
+=> both
+
+### trim | Spaces at both ends: strLTrim and strRTrim, and a loop
+str own(str s) { while (subStr(s, 1, 1) == " ") s = strDel(s, 1, 1); while (strLen(s) && subStr(s, strLen(s), 1) == " ") s = subStr(s, 1, strLen(s) - 1); return s; }
+container c = ["  a b  ", "x", "  ", "", "end  ", "  start"];
+for (int i = 1; i <= conLen(c); i++) info("[" + strLTrim(strRTrim(conPeek(c, i))) + "]");
+for (int i = 1; i <= conLen(c); i++) info("[" + own(conPeek(c, i)) + "]");
+=> both
+
+### pad | Zeros in front: strRep, num2Str0 written by hand, and strFmt of a sequence
+str byRep(int n) { str s = int2Str(n); return strRep("0", 6 - strLen(s)) + s; }
+str byLoop(int n) { str s = int2Str(n); while (strLen(s) < 6) s = "0" + s; return s; }
+for (int n = 0; n < 200000; n = n * 4 + 5) info(byRep(n));
+for (int n = 0; n < 200000; n = n * 4 + 5) info(byLoop(n));
+=> both
+
+### roman | Numbers in Roman letters and back
+str toRoman(int n) { container v = [1000, "M", 900, "CM", 500, "D", 400, "CD", 100, "C", 90, "XC", 50, "L", 40, "XL", 10, "X", 9, "IX", 5, "V", 4, "IV", 1, "I"]; str s = ""; for (int i = 1; i <= conLen(v); i += 2) while (n >= conPeek(v, i)) { s += conPeek(v, i + 1); n -= conPeek(v, i); } return s; }
+int fromRoman(str s) { int total = 0; int last = 0; for (int i = strLen(s); i > 0; i--) { int v = conPeek([1, 5, 10, 50, 100, 500, 1000], strScan("IVXLCDM", subStr(s, i, 1), 1, 7)); if (v < last) total -= v; else total += v; last = v; } return total; }
+for (int n = 1; n < 4000; n = n * 2 + 5) info(int2Str(n));
+for (int n = 1; n < 4000; n = n * 2 + 5) info(int2Str(fromRoman(toRoman(n))));
+=> both
+
+### base64 | A text to Base64 and back
+container words = ["", "a", "ab", "abc", "X++ is fun", "1234567"];
+for (int i = 1; i <= conLen(words); i++) info("[" + conPeek(words, i) + "]");
+for (int i = 1; i <= conLen(words); i++) { str w = conPeek(words, i); str b = System.Convert::ToBase64String(System.Text.Encoding::get_UTF8().GetBytes(w)); info("[" + System.Text.Encoding::get_UTF8().GetString(System.Convert::FromBase64String(b)) + "]"); }
+=> both
+
+### exceptions-as-results | An error that travels up, and a result that is checked at each step
+int half(int n) { if (n mod 2) throw Exception::Error; return n div 2; }
+str byThrow(int n) { try { return int2Str(half(half(half(n)))); } catch (Exception::Error) { return "odd"; } return ""; }
+str byCheck(int n) { for (int i = 1; i <= 3; i++) { if (n mod 2) return "odd"; n = n div 2; } return int2Str(n); }
+for (int n = 4; n <= 40; n += 4) info(byThrow(n));
+for (int n = 4; n <= 40; n += 4) info(byCheck(n));
+=> both
+
+### macros | A macro, and what it stands for
+#define.Rate(7)
+#localmacro.Twice
+(%1 + %1)
+#endmacro
+for (int i = 1; i < 6; i++) { info(int2Str(#Twice(i) * #Rate)); }
+for (int i = 1; i < 6; i++) { info(int2Str((i + i) * 7)); }
+=> both
+
+### running-total | A total in an object with a static new, and in a container that is passed along
+class Total { real sum; int n; public static Total start() { return new Total(); } public Total add(real x) { sum += x; n++; return this; } public str show() { return strFmt("%1 of %2", sum, n); } }
+container add(container t, real x) { return [conPeek(t, 1) + x, conPeek(t, 2) + 1]; }
+Total t = Total::start();
+for (real x = 0.25; x < 3; x += 0.75) { t.add(x).add(x * 2); info(t.show()); }
+container c = [0.0, 0];
+for (real x = 0.25; x < 3; x += 0.75) { c = add(add(c, x), x * 2); real sum = conPeek(c, 1); int n = conPeek(c, 2); info(strFmt("%1 of %2", sum, n)); }
+=> both
+
+### palindrome | From both ends, and against the text backwards
+boolean ends(str s) { int i = 1; int j = strLen(s); while (i < j) { if (subStr(s, i, 1) != subStr(s, j, 1)) return false; i++; j--; } return true; }
+boolean back(str s) { str r = ""; for (int i = 1; i <= strLen(s); i++) r = subStr(s, i, 1) + r; return r == s; }
+container c = ["level", "abba", "abca", "x", "", "racecar", "ab"];
+for (int i = 1; i <= conLen(c); i++) info(ends(conPeek(c, i)) ? "yes" : "no");
+for (int i = 1; i <= conLen(c); i++) info(back(conPeek(c, i)) ? "yes" : "no");
+=> both

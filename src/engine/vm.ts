@@ -17,7 +17,7 @@ import { countMemory, newMemory, weigh, weighJoin, type Memory } from './memory.
 import { decAdd, decCompare, decDiv, decFromInt, DecimalOverflow, decMul, decNeg, decSub, decTruncate, type Dec } from './decimal.ts';
 import { SYSTEM_ENUM } from './enums.ts';
 import {
-  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, element, EMPTY_GUID, enumNumber, fitRecord, fromAny, Invoke, isInstance, isLike, isRec, join, MAX_ELEMENTS, numberToEnum, RunError, there, sameContainer, toAny, truthOf, UNKNOWN_EXCEPTION, UNNAMED_EXCEPTION,
+  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, element, EMPTY_GUID, enumNumber, fitRecord, fromAny, Invoke, isInstance, isLike, isRec, join, MAX_ELEMENTS, numberToEnum, RunError, there, sameContainer, stored, toAny, truthOf, UNKNOWN_EXCEPTION, UNNAMED_EXCEPTION,
   unsupported, type Arr, type Box, type Con, type Context, type Cursor, type Host, type Obj, type Rec, type RunErrorKind, type Steps, type Thrown, type Value,
 } from './runtime.ts';
 import { SYSTEM_FIELDS } from './tables.ts';
@@ -580,7 +580,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         case 80 /* CONTAINER */: {
           const count = code[ip++];
           sp -= count;
-          stack[sp] = { items: stack.slice(sp, sp + count).map(element) };
+          stack[sp] = { items: stack.slice(sp, sp + count).map(stored) };
           made = 80 + count * 12;
           sp++;
           break;
@@ -762,7 +762,8 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         }
         case 100 /* IS_A */: {
           const o = stack[sp - 1] as Obj | null;
-          stack[sp - 1] = o !== null && isInstance(o, nameOf(fn.constants[code[ip++]] as string).toLowerCase(), program);
+          const name = nameOf(fn.constants[code[ip++]] as string).toLowerCase();
+          stack[sp - 1] = o !== null && isInstance(o, name, program);
           break;
         }
         case 101 /* AS_A */: {

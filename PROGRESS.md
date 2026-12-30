@@ -48,7 +48,7 @@ The stages:
    - Raise a limit only where a measurement shows that it is safe: open calls (5,000 before R1), rows per table (100,000).
    - If the worker still dies: the code stays, the rows are those from before the run, the page says what happened, and the next Run works.
    - `npm run stress` with fixed time and memory limits, also in CI.
-- **R2, open: test system, first 2,500 cases.** One case is one program or expression with an answer that does not come from this engine. Each case stores its source. Never write an expected value by copying what the engine prints.
+- **R2, done: test system, first 2,500 cases.** See "State of R2". One case is one program or expression with an answer that does not come from this engine. Each case stores its source. Never write an expected value by copying what the engine prints.
    - Sources and targets for all 5,000: real compiler 743 (cannot grow without F&O); .NET 1,000 (588 exist), only where X++ and .NET mean the same; X++ select, join, group and set-based changes against node:sqlite 1,000 (the idea is in `tests/sql-compare.ts`, its 2,000 T-SQL queries do not count here); numbers, texts, dates, containers and collections against a second, separate and simple calculation in the tests 1,000; complex programs with an answer known from mathematics or worked out by hand 400; the same program written in two ways, or run normally and step by step in the debugger 400; code that must be refused and limits that must hold, with a page as source 457.
    - Generated cases use a fixed seed. Cases that differ only in their numbers count once. If a source gives fewer good cases, report the lower total. Never fill up with weak ones.
    - A wrong result found on the way: repair the engine, keep the case. If no source decides who is right, list it under "Unverified".
@@ -125,7 +125,45 @@ Measured on the owner's laptop with Node 24, before (c925990) and after:
 - **Stop.** The worker answers `stopping` at once, takes back a statement that is half done (`Execution.end`), and sends the rows. Without an answer after 250 ms the page throws the worker away and says that the rows are those from before the run. Measured in the browser: 11 to 24 ms in a loop or a sort of 90,000 rows, 83 to 230 ms in an update of 90,000 rows, 256 ms when the worker had to go.
 - **Dead worker.** A running program says `alive` each second. After 12 silent seconds, or an error of the worker, the page starts a new worker and says what happened (outcome `lost`). Tried in the browser with a worker that ended itself: the message came, the rows were the old ones, the next Run worked. A worker that V8 ends because of its memory was not seen, because the budget ends the program before.
 - **Repaired on the way.** After Stop, an error or `ttsabort` inside of a transaction the page said "Rows changed in ..." although nothing was stored. Now it says so only for committed changes.
-- **Tests.** `tests/strong.test.ts` (12 tests, one of them compares 960 random changes with a model made of plain lists) and `npm run stress` (`tests/stress.ts`, 32 programs, limits for time, slice, Stop and memory, about 35 s, also in CI). The programs of the owner gave the list of cases. They were written anew with answers from arithmetic, none was copied.
+- **Tests.** `tests/strong.test.ts` (12 tests, one of them compares 960 random changes with a model made of plain lists) and `npm run stress` (`tests/stress.ts`, 32 programs, limits for time, slice, Stop and memory, about 35 s, also in CI). The programs of the owner gave the list of cases. They were written anew with answers from arithmetic, none was copied. In CI all 32 were within their limits on 2026-12-30 (longest slices 145 and 102 ms, the limit there is 250 ms).
+
+### State of R2
+
+`npm run cases` on 2026-12-30, 13 s on the owner's laptop:
+
+| Where the answer comes from | File in `tests/cases` | Before | Right | Wrong | Left out | Goal |
+| --- | --- | --: | --: | --: | --: | --: |
+| the real X++ compiler | `compiler.ts` | 743 | 743 | 0 | 74 | 743 |
+| .NET 8 | `dotnet.ts` | 588 pieces of code | 759 | 0 | 26 | 1,000 |
+| SQLite | `sqlite.ts` | 0 | 640 | 0 | 0 | 1,000 |
+| a second calculation | `second*.ts` | 0 | 576 | 0 | 4 | 1,000 |
+| mathematics or by hand | `known.txt`, `business.txt` | 0 | 154 | 0 | 0 | 400 |
+| two ways, or step by step | `twice.ts`, `pairs.txt` | 0 | 429 | 0 | 2 | 400 |
+| must be refused, limits | `refused.txt` | 0 | 185 | 0 | 5 | 457 |
+| written on Microsoft's pages | `documented.txt` | 0 | 236 | 0 | 12 | none |
+| All | | | 3,722 | 0 | 123 | 5,000 |
+
+- **What counts.** `case.ts` says what a case is, `run.ts` counts. A case counts once for programs that differ only in their numbers (81 more do). In a kind with a generator, other names and texts do not count either. A kind runs in a process of its own, four at a time.
+- **To look closer:** `npm run cases -- sqlite` for one kind, `-- sqlite:join` for the cases with "join" in their name together with code and source, `-- left` for the reasons why cases are left out.
+- **Generators** (`Dice` in `case.ts`) have a fixed seed. For .NET the code is in `tests/dotnet/cases.txt`; `node tests/dotnet/cases.ts --write` asks the .NET SDK again.
+- **Left out** means that the engine says "Not supported yet", or that .NET 8 and the .NET Framework of F&O differ. It never means a wrong result.
+- **Do the cases notice a mistake?** Tried in a copy of the engine with six mistakes, one at a time: `<=` turned into `<` in a where (33 cases wrong), `addEnd` at the wrong end (34), notexists turned round (77), decRound with one place more (17), `is` with null (1), `#if.X()` (1).
+- **Microsoft's pages.** `documented.txt` holds small expressions and programs in own words, each with its page: five pages of functions, the pages about operators, syntax and types, 32 pages of the handbook of AX 2012, five pages about collections. The handbook is about an older compiler, so the real compiler and the reference stand above it. The pages of single methods of the collections were not read, because the site refused so many requests.
+- **Public code on GitHub.** The unit tests that were found there (`SysTestCase`) test classes of their own project or need tables of F&O, so none became a case.
+- `tests/empty.test.ts` uses empty objects, records and values in 320 places. None may crash the engine.
+
+Repaired in R2, each with a case:
+
+- `is` with an object that is null read the program from the wrong place. The result was an empty text, and sometimes a crash.
+- `Dictionary.TryGetValue(key, byref value)` with a number crashed the engine.
+- Accepted before and refused now, as Microsoft's pages say: a readonly field that is changed outside of its constructor, `new` of a static class, a default value for a parameter of a delegate, an X++ object in a container (also while the program runs, when it comes out of an anytype).
+- `@class`, a keyword as a name, was not read.
+- `null` for a number or a text, an object for a number, and date + date are mistakes now. Before, the message was "Not supported yet".
+- `#if.X()` asks only whether X is there (handbook of AX 2012).
+- `DateTimeUtil::newDateTime` takes a time zone, and an unknown zone says that the playground has only UTC.
+- The number of DateSeparator::Dot is 2 (handbook of AX 2012).
+
+Gaps that the cases showed, for R3 or later: `retry` together with `finally`; `? :` with an anytype or a container and another type; `mod` on a field in a where; start values for arrays; `dimOf` for an array of objects; a class that inherits a constructor with values; `throw` with a str; toString of a Map; a container in a Set; a str in a collection of integers; strKeep with letters that differ in case; hex numbers over 32 bits; `<=3` and ranges of dates in a QueryBuildRange; time zones other than UTC; `Global::weekOfYear`, `guidFromString`, `utcDateTime2SystemDateTime`, `real2double`, `corrFlagGet`; `definitionString` of Struct and MapEnumerator; of .NET BitConverter, SortedList, SortedDictionary and some members of String and Math.
 
 ## State of step 9
 
@@ -193,6 +231,7 @@ Proposal: stay without accounts until students ask for it. If it is wanted, take
 - `npm run dev`: the page at http://localhost:5173/xforge/
 - `npm test`: all tests, in Node without a build
 - `npm run conformance`: counts and wrong results against the real compiler; add `-- open` for the gaps
+- `npm run cases`: every case with an answer that does not come from this engine, counted for each source
 - `npm run compatibility`: runs all tests and writes COMPATIBILITY.md; add `-- check` to only compare, as CI does
 - `npm run learn`: runs the code examples of Microsoft's X++ reference and counts why the others stop; add `-- open` for each one
 - `npm run stress`: heavy and endless programs with fixed limits for time, the longest slice, Stop and memory; `npm run stress -- endless` runs only the cases with that word in their name
@@ -293,6 +332,11 @@ Proposal: stay without accounts until students ask for it. If it is wanted, take
 
 No source answers these. The behaviour here is an assumption:
 
+- A blank after the comma in `#Macro(a, b)`, when the macro puts the value into a text. The handbook of AX 2012 keeps the blank. Whether the compiler of F&O does the same is not known, so it stops here.
+- `#if.X()` with nothing between the brackets, and the number of DateSeparator::Dot: only the handbook of AX 2012 tells them.
+- Array element 0, and which catch gets the error for an element that is not there. The handbook of AX 2012 says Exception::Error. Here both stop.
+- A class that leaves an abstract method of its base class open is refused here at once. Microsoft's page speaks of an error when an object is created.
+- `>=` between two System.Int32 compares the numbers here. The handbook of AX 2012 shows that it did not there; F&O compiles to .NET, so this was not taken over.
 - A variable declared inside a loop starts again with its empty value in every round.
 - A method that ends without return gives the empty value of its type, without a compile error.
 - strFmt rounds a half away from zero (the documentation only says "rounded"). A value that contains %2 is not replaced again.
@@ -339,7 +383,7 @@ These stop with "Not supported yet" at run time, because the right result is unk
 ## Known gaps
 
 - Steps that cannot be cut into parts and take longer than 100 ms: `match` with a pattern that tries very many ways (`a*b` on 65,000 times "a" takes 3.2 s), the .NET sort of 1 million elements (0.3 s), .NET `Regex.Replace` and `Split` on texts of 8 million characters (0.2 to 0.4 s), and a single long T-SQL statement. Stop still works within 300 ms, but by throwing the worker away: the rows are then those from before the run, and messages of the last 24 ms are missing.
-- The time limits of `npm run stress` are 2.5 times as long in CI, because the machines there are slower. The first run in CI has not happened yet.
+- The time limits of `npm run stress` are 2.5 times as long in CI, because the machines there are slower. The first run in CI, on 2026-12-30, was within all of them.
 - Not there yet: most types of .NET, CommaTextIo and CommaIo, number sequences, the correction flag of a real, systemDateSet, numeralsToTxt, real2Int, Set.toString, Query.toString, DateTimeUtil::toFormattedStr, Common.caption, xUserInfo.
 - datetime2Str has no text form, because the reference does not show one. strFmt and DateTimeUtil::toStr work.
 - Undo after a delete brings the files back, but not their open tabs. A reload ends the chance to undo.

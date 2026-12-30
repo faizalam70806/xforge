@@ -50,11 +50,26 @@ I have no F&O environment. The most important source is therefore a file with 81
 | Left out, each with a [written reason](COMPATIBILITY.md#snippets-that-are-left-out-and-why) | 74 |
 | Different result | 0 |
 
+No other source is as good as this one, and it cannot grow without an F&O environment. So the rest is checked against other sources that do not come from this project's engine. `npm run cases` counts them, one case for each program or expression:
+
+| Where the right answer comes from | Same result | Left out |
+| --- | --: | --: |
+| The real X++ compiler, see above | 743 | 74 |
+| .NET 8, for the .NET types | 759 | 26 |
+| SQLite, for select, join, group by and changes of many rows | 640 | 0 |
+| A second, simple calculation in the tests: numbers, texts, dates, collections | 576 | 4 |
+| Mathematics, or worked out by hand | 154 | 0 |
+| The same work written in two ways, or done step by step in the debugger | 429 | 2 |
+| Pages that say what the compiler refuses, and limits | 185 | 5 |
+| Results that Microsoft has written on its pages | 236 | 12 |
+
+No case gives a different result. Left out means that the playground says "Not supported yet", or that the source is about another version. These cases show that the engine does what the source says. Only the first line shows what the real compiler does.
+
 The files from Visual Studio were compared with real ones: 89 tables with 112 indexes from [XppTools](https://github.com/TrudAX/XppTools) by Denis Trunin (MIT License). The test fetches them once, they are not part of this repo.
 
 Whatever these snippets do not cover follows [Microsoft's reference](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference). Of its 438 code examples, 225 run here as they are. Most of the others need tables or classes of F&O, or are only a part of a program. The reference names the messages of 35 of those that run: 29 are the same here, and [each of the other 6 has a reason](tests/learn.ts), such as the day of today. Points that no source answers are listed as [unverified](PROGRESS.md#unverified).
 
-The .NET types were also compared with .NET 8, in [588 small pieces of code](tests/dotnet/cases.txt). F&O runs on the older .NET Framework 4. Where the two differ, the playground follows the documentation of the older one, and [the test](tests/dotnet.test.ts) lists these points.
+The .NET types were compared with .NET 8, in [829 small pieces of code](tests/dotnet/cases.txt). F&O runs on the older .NET Framework 4. Where the two differ, the playground follows the documentation of the older one, and [a list](tests/dotnet/differences.ts) names these points.
 
 The T-SQL part was not compared with a real SQL Server. It follows [Microsoft's T-SQL reference](https://learn.microsoft.com/en-us/sql/t-sql/language-reference), and each test run compares random queries with SQLite.
 
@@ -75,6 +90,7 @@ npm run dev
 | --- | --- |
 | `npm test` | runs all tests |
 | `npm run conformance` | compares with the results of the real compiler |
+| `npm run cases` | runs every case with an answer from outside of the engine, and counts them for each source |
 | `npm run compatibility` | runs all tests and writes COMPATIBILITY.md |
 | `npm run learn` | fetches the code examples of Microsoft's X++ reference, runs them and counts why the others stop |
 | `npm run stress` | runs heavy and endless programs with fixed limits for time and memory |

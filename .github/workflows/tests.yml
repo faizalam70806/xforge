@@ -27,6 +27,7 @@ jobs:
         env:
           VENDOR_PROJECT: ${{ github.workspace }}/vendor-project
       - run: npm run conformance
+      - run: npm run cases
       - run: npm run compatibility -- check
       - run: npm run stress
       - run: npm run build

@@ -48,7 +48,7 @@ const ACTIONS: Record<string, (...words: string[]) => Action> = {
         values.push({ c: arrayType, v: { items, sizes: [items.length] } });
       }
       const { result, given } = callMember(m, values, context, 'get');
-      return outs.length ? { items: [result, ...outs.map((i) => box(m.params[i].type, given[offset + i]))] } : result;
+      return outs.length ? { items: [result, ...outs.map((i) => (m.params[i].isOpen ? (given[offset + i] as Clr | null) : box(m.params[i].type, given[offset + i])))] } : result;
     };
   },
   set(key) {

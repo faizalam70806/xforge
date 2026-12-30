@@ -286,7 +286,7 @@ const ALL: Builtin[] = [
   {
     name: 'newDateTime',
     cls: 'DateTimeUtil',
-    params: params(['_date', DATE], ['_time', INT]),
+    params: params(['_date', DATE], ['_time', INT], ['_timezone?', enumType('Timezone')]),
     returns: UTCDATETIME,
     help: 'Puts a date and the seconds since midnight together.',
     run: ([d, t]) => (int(t) < 0 || int(t) >= DAY_SECONDS ? unsupported(`DateTimeUtil::newDateTime with the time ${int(t)}`) : int(d) * DAY_SECONDS + int(t)),

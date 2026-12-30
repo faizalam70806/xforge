@@ -3,7 +3,7 @@
 import { decToFixed } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import {
-  aKind, anyToInt, anyToInt64, anyToReal, anyToText, checkLength, element, EMPTY_CON, EMPTY_GUID, enumInfo, enumLabel, enumNumber, isBox, isClr, join, kindOf, MAX_ELEMENTS, newGuid, parseGuid, RunError, sameElement,
+  aKind, anyToInt, anyToInt64, anyToReal, anyToText, checkLength, element, EMPTY_CON, EMPTY_GUID, enumInfo, enumLabel, enumNumber, isBox, isClr, join, kindOf, MAX_ELEMENTS, newGuid, parseGuid, RunError, sameElement, stored,
   textToReal, toInt32, unsupported, type Arr, type Box, type Con, type Context, type Kind, type Value,
 } from '../runtime.ts';
 import { ANYTYPE, CONTAINER, DATE, GUID, INT, INT64, REAL, STR, type Type } from '../types.ts';
@@ -253,7 +253,7 @@ export const VALUES: Builtin[] = [
     help: 'Puts elements into a container at a position.',
     run: ([c, start, ...elements]) => {
       const at = insideOf(c, start, 'conIns', 1) - 1;
-      const added: Con = { items: elements.map(element) };
+      const added: Con = { items: elements.map(stored) };
       return at === items(c).length ? join(c as Con, added) : join({ items: items(c).slice(0, at).concat(added.items) }, { items: items(c).slice(at) });
     },
   },
@@ -267,7 +267,7 @@ export const VALUES: Builtin[] = [
     run: ([c, start, ...elements]) => {
       const at = insideOf(c, start, 'conPoke', 1 - elements.length) - 1;
       const list = items(c).slice();
-      elements.forEach((v, i) => (list[at + i] = element(v)));
+      elements.forEach((v, i) => (list[at + i] = stored(v)));
       return { items: list };
     },
   },

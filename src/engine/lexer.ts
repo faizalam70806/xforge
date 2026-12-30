@@ -97,8 +97,9 @@ class Lexer {
 
     const push = (kind: TokenKind, start: number, value?: Token['value'], content?: string): void => {
       const raw = content ?? text.slice(start, at);
+      // int @class = 2: with an @ in front, a word of the language is a name. The @ is no part of it (reference, X++ syntax).
       const word = kind === 'id' ? raw.toLowerCase() : kind === 'op' ? raw : '';
-      this.tokens.push({ kind, text: raw, word, value, start: site?.start ?? start, end: site?.end ?? at });
+      this.tokens.push({ kind, text: kind === 'id' && raw[0] === '@' ? raw.slice(1) : raw, word, value, start: site?.start ?? start, end: site?.end ?? at });
       if (kind === 'op') this.brace(word);
       else if (this.braces === 0 && (word === 'class' || word === 'interface')) this.inClass = true;
     };
@@ -159,7 +160,7 @@ class Lexer {
         continue;
       }
 
-      const word = match(/[A-Za-z_]\w*/y);
+      const word = match(/@?[A-Za-z_]\w*/y);
       if (word) {
         at += word[0].length;
         push('id', start);
@@ -373,7 +374,9 @@ class Lexer {
               report('syntax', 'This value has no closing ).', at, at + 1);
               return text.length;
             }
-            holds &&= macro!.body.toLowerCase() === text.slice(at + 1, close).trim().toLowerCase();
+            // The handbook of AX 2012: #if.X() asks only whether X is there.
+            const value = text.slice(at + 1, close).trim().toLowerCase();
+            holds &&= !value || macro!.body.toLowerCase() === value;
             at = close + 1;
           }
           if (directive === 'ifnot') holds = !holds;

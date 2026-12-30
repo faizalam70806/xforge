@@ -28,6 +28,8 @@ export const XPP_GRAMMAR: Grammar = {
       [/"([^"\\]|\\.)*"/, 'string'],
       [/'([^'\\]|\\.)*'/, 'string'],
       [/["'].*$/, 'string.open'],
+      // @class is a name.
+      [/@[a-z_]\w*/, 'identifier'],
       [/[a-z_]\w*(?=\s*::)/, { cases: { '@types': 'type', '@default': 'type.class' } }],
       [/[a-z_]\w*(?=\s*\()/, { cases: { '@keywords': 'keyword', '@types': 'type', '@default': 'function' } }],
       [/[a-z_]\w*/, { cases: { '@aggregates': 'identifier', '@keywords': 'keyword', '@types': 'type', '@default': 'identifier' } }],

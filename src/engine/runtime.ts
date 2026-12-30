@@ -642,6 +642,12 @@ export function className(o: Obj, program: Program): string {
   return typeof o.cls === 'string' ? o.cls : program.classes[o.cls].name;
 }
 
+/** A value that a program puts into a container. An object of X++ in an anytype is refused only here (reference, containers). */
+export function stored(v: Value): Value {
+  if (isObj(v)) throw new RunError('An object cannot be added to a container. If its class has pack, add object.pack().');
+  return element(v);
+}
+
 /** A container keeps a copy of a record (conformance pM88). */
 export const element = (v: Value): Value => (isRec(v) ? copyRecord(v) : v);
 
