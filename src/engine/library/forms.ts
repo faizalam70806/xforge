@@ -9,6 +9,7 @@ import { ANYTYPE, BOOLEAN, CONTAINER, INT, STR, type Type } from '../types.ts';
 import type { Builtin } from './builtin.ts';
 import { fromInput, inputOf, type QuestionField } from './dialogs.ts';
 import { classType, VOID } from './objects.ts';
+import { elementsOf, valuesOf } from './sorted.ts';
 import { clearRecord, isKind, newRecord, realTable, rowsOf } from '../data/store.ts';
 import { cell } from '../data/show.ts';
 
@@ -128,9 +129,8 @@ function view(form: Obj, context: Context): FormView {
 
 /** The value of a Map with whole numbers as keys. */
 function mapValue(map: Obj, key: number): Obj | undefined {
-  const [, , keys, values] = map.f as Con[];
-  const at = keys.items.indexOf(key);
-  return at < 0 ? undefined : (values.items[at] as Obj);
+  const at = elementsOf(map.f[2]).indexOf(key);
+  return at < 0 ? undefined : (valuesOf(map.f[2])[at] as Obj);
 }
 
 /** The value of a text that somebody typed. A wrong one is an error that leaves the form open. */

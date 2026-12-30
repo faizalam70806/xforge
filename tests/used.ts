@@ -14,16 +14,37 @@ export const nameOf = ({ cls, name }: { cls?: string; name: string }): string =>
 export function trackUse(): Set<string> {
   const used = new Set<string>();
   for (const b of BUILTINS) {
-    const original = b.run;
+    const { run, steps } = b;
+    // A window, a failed test and a method of the project also leave the function with an error. All other errors show nothing about the result.
+    const left = (e: unknown): never => {
+      if (e instanceof Ask || e instanceof Invoke || e instanceof TestFailure) used.add(nameOf(b));
+      throw e;
+    };
     b.run = (args, context) => {
       try {
-        const value = original(args, context);
+        const value = run(args, context);
         used.add(nameOf(b));
         return value;
       } catch (e) {
-        // A window, a failed test and a method of the project also leave the function this way. All other errors show nothing about the result.
-        if (e instanceof Ask || e instanceof Invoke || e instanceof TestFailure) used.add(nameOf(b));
-        throw e;
+        return left(e);
+      }
+    };
+    if (!steps) continue;
+    const follow = function* (work: ReturnType<typeof steps>): ReturnType<typeof steps> {
+      try {
+        const value = yield* work;
+        used.add(nameOf(b));
+        return value;
+      } catch (e) {
+        return left(e);
+      }
+    };
+    // The VM starts a function before its first part, and this start can call a method of the project.
+    b.steps = (args, context) => {
+      try {
+        return follow(steps(args, context));
+      } catch (e) {
+        return left(e);
       }
     };
   }

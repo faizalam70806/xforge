@@ -1,12 +1,12 @@
 // Array, List, Map, Set, Struct and what walks through them. An object keeps its elements as plain data in f.
 
-import { decCompare, type Dec } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import {
-  aKind, compareText, element as ownRecord, isObj, kindOf, RunError, there, unsupported, type Box, type Con, type Kind, type Obj, type Value,
+  aKind, checkLength, checkList, compareText, element as ownRecord, kindOf, MAX_ELEMENTS, RunError, there, unsupported, type Box, type Con, type Kind, type Obj, type Steps, type Value,
 } from '../runtime.ts';
 import { ANYTYPE, BOOLEAN, CONTAINER, INT, STR, type Type } from '../types.ts';
-import type { Builtin, BuiltinParameter } from './builtin.ts';
+import { inParts, type Builtin, type BuiltinParameter } from './builtin.ts';
+import { countOf, elementsOf, find, insertAt, isSorted, keyAt, newSorted, placeAt, positionOf, removeAt, replaceAt, copyOf, valueAt, valuesOf, type Sorted } from './sorted.ts';
 
 const { Types } = SYSTEM_ENUM;
 const TYPES: Type = { k: 'enum', name: 'Types' };
@@ -36,53 +36,17 @@ function element(type: number, v: Value, isKey = false): Value {
   return unsupported(`${aKind(v)} in a collection of Types::${typesName(type)}`);
 }
 
-/** The usual order of the type (SetIterator in the reference). Objects have none, so they stay in the order they came in. */
-function compare(a: Value, b: Value): number {
-  const kind = kindOf(a);
-  if (kind !== kindOf(b)) return unsupported(`${aKind(a)} and ${aKind(b)} as elements of the same Set or keys of the same Map`);
-  switch (kind) {
-    case 'int':
-    case 'int64':
-      return (a as number) < (b as number) ? -1 : a === b ? 0 : 1;
-    case 'real':
-      return decCompare(a as Dec, b as Dec);
-    case 'str': {
-      const order = compareText(a as string, b as string);
-      return order === 0 && a !== b ? unsupported(`the texts ${a} and ${b}, which differ only in case, in the same Set or Map`) : order;
-    }
-    case 'boolean':
-      return Number(a) - Number(b);
-    case 'date':
-    case 'utcdatetime':
-    case 'enum':
-      return ((a as Box).v as number) - ((b as Box).v as number);
-    case 'guid':
-      return (a as Box).v === (b as Box).v ? 0 : unsupported('the order of guids in a Set or Map');
-    default:
-      return unsupported(`${aKind(a)} as an element of a Set or a key of a Map`);
-  }
-}
-
 const list = (o: Obj, at: number): Value[] => (o.f[at] as Con).items;
+/** The elements of a List that gets one more. */
+function room(o: Obj, more = 1): Value[] {
+  const items = list(o, 1);
+  checkList(items.length + more, 'List');
+  return items;
+}
 const newList = (items: Value[] = []): Con => ({ items });
 
-/** The position of a key, or where it belongs, as -1 - position. */
-function search(keys: Value[], key: Value): number {
-  if (isObj(key)) {
-    const at = keys.indexOf(key);
-    return at < 0 ? -1 - keys.length : at;
-  }
-  let low = 0;
-  let high = keys.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    const order = compare(keys[middle], key);
-    if (order === 0) return middle;
-    if (order < 0) low = middle + 1;
-    else high = middle;
-  }
-  return -1 - low;
-}
+/** The elements of a Set or the pairs of a Map. */
+const sorted = (o: Obj): Sorted => o.f[o.f.length - 2] as unknown as Sorted;
 
 function quoted(v: Value, title: string): string {
   if (typeof v === 'string') return `"${v}"`;
@@ -96,6 +60,12 @@ const method = (
   name, cls: owner, instance: !isStatic, params, returns, help, elements: true,
   run: isStatic ? (args) => run(null!, args) : ([self, ...args]) => ownRecord(run(there(self), args)),
 });
+/** A method whose work grows with the collections. It gives the page its turn in between. */
+const long = (
+  owner: string, name: string, params: BuiltinParameter[], returns: Type, help: string, steps: (self: Obj, args: Value[]) => Steps<Value>, isStatic = false,
+): Builtin => inParts({ name, cls: owner, instance: !isStatic, params, returns, help, elements: true }, (args) => (isStatic ? steps(null!, args) : steps(there(args[0]), args.slice(1))));
+/** So many elements before the page gets its turn. */
+const PART = 1024;
 const create = (owner: string, params: BuiltinParameter[], help: string, run: (args: Value[]) => Value[]): Builtin =>
   ({ name: 'new', cls: owner, params, returns: cls(owner), help, elements: true, run: (args) => ({ cls: owner, f: run(args) }) });
 
@@ -107,23 +77,26 @@ const NAME: BuiltinParameter = { name: '_name', type: STR };
 const other = (name: string, type: string): BuiltinParameter => ({ name, type: cls(type) });
 
 /** The container of pack has no form that a source describes. Only create can read it. */
-function packing(owner: string, copy: (o: Obj) => Value[]): Builtin[] {
+function packing(owner: string): Builtin[] {
   return [
     method(owner, 'pack', [], CONTAINER, 'Puts all elements into a container that create can read.', (o) => {
-      const parts = copy(o);
       const holds = (v: Value): boolean => (kindOf(v) === 'container' ? (v as Con).items.some(holds) : kindOf(v) === 'object' || kindOf(v) === 'record');
-      if (parts.some(holds)) unsupported(`pack of ${/^[AEIOU]/.test(owner) ? 'an' : 'a'} ${owner} with objects`);
-      return { items: [{ cls: owner, f: parts }], packed: owner };
+      if (o.f.some((v) => typeof v === 'object' && v !== null && partsOf(v).some((part) => part.some(holds)))) unsupported(`pack of ${/^[AEIOU]/.test(owner) ? 'an' : 'a'} ${owner} with objects`);
+      return { items: [{ cls: owner, f: o.f.map(copyPart) }], packed: owner };
     }),
     method(owner, 'create', [{ name: '_packed', type: CONTAINER }], cls(owner), 'Reads a container that pack has made.', (_, [c]) => {
       const { packed, items } = c as Con;
       if (packed !== owner) unsupported(`${owner}::create with a container that does not come from ${owner}.pack`);
-      return { cls: owner, f: copy(items[0] as Obj) };
+      return { cls: owner, f: (items[0] as Obj).f.map(copyPart) };
     }, true),
   ];
 }
 
-const copyList = (at: number) => (o: Obj): Value[] => o.f.map((v, i) => (i >= at && typeof v === 'object' && v !== null && 'items' in v ? newList([...v.items]) : v));
+const partsOf = (part: Value): Value[][] => (isSorted(part) ? [...part.keys, ...(part.values ?? [])] : [elementsOf(part)]);
+function copyPart(v: Value): Value {
+  if (isSorted(v)) return copyOf(v) as unknown as Value;
+  return typeof v === 'object' && v !== null && 'items' in v ? newList(v.items.slice()) : v;
+}
 
 // ---- enumerators and iterators
 
@@ -133,13 +106,20 @@ const changed = (o: Obj): void => {
   o.f[o.f.length - 1] = changes(o) + 1;
 };
 
-function current(e: Obj, at: number): Value {
+/** What an enumerator gives: a key of a Set or Map or an element of a List, or the value behind the key. */
+type Side = 'key' | 'value';
+type Shown = [name: string, side: Side, help: string];
+
+const count = (o: Obj): number => countOf(o.f[o.f.length - 2]);
+
+function current(e: Obj, side: Side): Value {
   const source = e.f[0] as Obj;
-  const items = list(source, at);
   const position = e.f[1] as number;
   unchanged(e);
-  if (position < 0 || position >= items.length) throw new RunError(`This ${e.cls} does not stand on an element. Check ${/Iterator$/.test(String(e.cls)) ? 'more' : 'moveNext'}() first.`);
-  return items[position];
+  if (position < 0 || position >= count(source)) throw new RunError(`This ${e.cls} does not stand on an element. Check ${/Iterator$/.test(String(e.cls)) ? 'more' : 'moveNext'}() first.`);
+  if (source.cls === 'List') return list(source, 1)[position];
+  const place = placeAt(sorted(source), position);
+  return side === 'key' ? keyAt(sorted(source), place) : valueAt(sorted(source), place);
 }
 
 function unchanged(e: Obj): void {
@@ -150,7 +130,7 @@ function unchanged(e: Obj): void {
   unsupported(`a change of the ${source.cls} while ${/^[AEIOU]/.test(String(e.cls)) ? 'an' : 'a'} ${e.cls} runs`);
 }
 
-function enumerator(owner: string, values: [name: string, at: number, help: string][]): Builtin[] {
+function enumerator(owner: string, values: Shown[]): Builtin[] {
   const name = `${owner}Enumerator`;
   const make = (o: Value): Value[] => [o, -1, changes(o as Obj)];
   return [
@@ -158,35 +138,35 @@ function enumerator(owner: string, values: [name: string, at: number, help: stri
     method(owner, 'getEnumerator', [], cls(name), 'Gives an object that goes through the elements.', (o) => ({ cls: name, f: make(o) })),
     method(name, 'moveNext', [], BOOLEAN, 'Goes to the next element. It is false behind the last one.', (e) => {
       unchanged(e);
-      const count = list(e.f[0] as Obj, values[0][1]).length;
-      e.f[1] = Math.min((e.f[1] as number) + 1, count);
-      return (e.f[1] as number) < count;
+      const size = count(e.f[0] as Obj);
+      e.f[1] = Math.min((e.f[1] as number) + 1, size);
+      return (e.f[1] as number) < size;
     }),
     method(name, 'reset', [], VOID, 'Goes back to the start, in front of the first element.', (e) => ((e.f[1] = -1), null)),
-    ...values.map(([title, at, help]) => method(name, title, [], ANYTYPE, help, (e) => current(e, at))),
+    ...values.map(([title, side, help]) => method(name, title, [], ANYTYPE, help, (e) => current(e, side))),
   ];
 }
 
-function iterator(owner: string, values: [name: string, at: number, help: string][], remove: (o: Obj, at: number) => void): Builtin[] {
+function iterator(owner: string, values: Shown[], remove: (o: Obj, position: number) => void): Builtin[] {
   const name = `${owner}Iterator`;
-  const count = (e: Obj): number => list(e.f[0] as Obj, values[0][1]).length;
+  const size = (e: Obj): number => count(e.f[0] as Obj);
   return [
     create(name, [other(`_${owner.toLowerCase()}`, owner)], `Goes through the elements of a ${owner} and starts at the first one.`, ([o]) => [there(o), 0, changes(o as Obj)]),
-    method(name, 'more', [], BOOLEAN, 'Tells whether the iterator stands on an element.', (e) => (unchanged(e), (e.f[1] as number) < count(e))),
+    method(name, 'more', [], BOOLEAN, 'Tells whether the iterator stands on an element.', (e) => (unchanged(e), (e.f[1] as number) < size(e))),
     method(name, 'next', [], BOOLEAN, 'Goes to the next element.', (e) => {
       unchanged(e);
-      e.f[1] = Math.min((e.f[1] as number) + 1, count(e));
-      return (e.f[1] as number) < count(e);
+      e.f[1] = Math.min((e.f[1] as number) + 1, size(e));
+      return (e.f[1] as number) < size(e);
     }),
-    method(name, 'begin', [], BOOLEAN, 'Goes to the first element.', (e) => (unchanged(e), (e.f[1] = 0), count(e) > 0)),
-    method(name, 'end', [], VOID, 'Goes behind the last element.', (e) => (unchanged(e), (e.f[1] = count(e)), null)),
+    method(name, 'begin', [], BOOLEAN, 'Goes to the first element.', (e) => (unchanged(e), (e.f[1] = 0), size(e) > 0)),
+    method(name, 'end', [], VOID, 'Goes behind the last element.', (e) => (unchanged(e), (e.f[1] = size(e)), null)),
     method(name, 'delete', [], VOID, 'Removes the element. The iterator then stands on the next one.', (e) => {
-      current(e, values[0][1]);
+      current(e, 'key');
       remove(e.f[0] as Obj, e.f[1] as number);
       e.f[2] = changes(e.f[0] as Obj);
       return null;
     }),
-    ...values.map(([title, at, help]) => method(name, title, [], ANYTYPE, help, (e) => current(e, at))),
+    ...values.map(([title, side, help]) => method(name, title, [], ANYTYPE, help, (e) => current(e, side))),
   ];
 }
 
@@ -194,133 +174,148 @@ function iterator(owner: string, values: [name: string, at: number, help: string
 
 const LIST: Builtin[] = [
   create('List', [TYPE], 'Makes a list for values of one type.', ([type]) => [type, newList(), 0]),
-  method('List', 'addEnd', [VALUE], BOOLEAN, 'Adds a value at the end.', (o, [v]) => (list(o, 1).push(element(o.f[0] as number, v)), changed(o), true)),
-  method('List', 'addStart', [VALUE], BOOLEAN, 'Adds a value at the start.', (o, [v]) => (list(o, 1).unshift(element(o.f[0] as number, v)), changed(o), true)),
+  method('List', 'addEnd', [VALUE], BOOLEAN, 'Adds a value at the end.', (o, [v]) => (room(o).push(element(o.f[0] as number, v)), changed(o), true)),
+  method('List', 'addStart', [VALUE], BOOLEAN, 'Adds a value at the start.', (o, [v]) => (room(o).unshift(element(o.f[0] as number, v)), changed(o), true)),
   method('List', 'elements', [], INT, 'Counts the elements.', (o) => list(o, 1).length),
   method('List', 'empty', [], BOOLEAN, 'Tells whether there are no elements.', (o) => list(o, 1).length === 0),
   method('List', 'typeId', [], TYPES, 'Gives the type of the elements.', (o) => o.f[0]),
-  method('List', 'toString', [], STR, 'Shows all elements in a text.', (o) => `<${list(o, 1).map((v) => quoted(v, 'List.toString')).join(', ')}>`),
-  method('List', 'appendList', [other('_list', 'List')], VOID, 'Adds all elements of another list at the end.', (o, [b]) => {
-    list(o, 1).push(...list(there(b), 1).map((v) => element(o.f[0] as number, v)));
+  long('List', 'toString', [], STR, 'Shows all elements in a text.', function* (o) {
+    const texts: string[] = [];
+    let length = 2;
+    for (const v of list(o, 1)) {
+      const part = quoted(v, 'List.toString');
+      checkLength((length += part.length + 2));
+      if (texts.push(part) % PART === 0) yield;
+    }
+    return `<${texts.join(', ')}>`;
+  }),
+  long('List', 'appendList', [other('_list', 'List')], VOID, 'Adds all elements of another list at the end.', function* (o, [b]) {
+    const more = list(there(b), 1);
+    const { length } = more;
+    const items = room(o, length);
+    const added: Value[] = [];
+    for (let i = 0; i < length; i++) {
+      added.push(element(o.f[0] as number, more[i]));
+      if (i % PART === PART - 1) yield;
+    }
+    for (const v of added) items.push(v);
     changed(o);
     return null;
   }),
   method('List', 'merge', [other('_list1', 'List'), other('_list2', 'List')], cls('List'), 'Makes a new list from two lists of the same type.', (_, [a, b]) => {
     const [x, y] = [there(a), there(b)];
     if (x.f[0] !== y.f[0]) throw new RunError('List::merge needs two lists of the same type.');
-    return { cls: 'List', f: [x.f[0], newList([...list(x, 1), ...list(y, 1)]), 0] };
+    return { cls: 'List', f: [x.f[0], newList(list(x, 1).concat(list(y, 1))), 0] };
   }, true),
-  ...packing('List', copyList(1)),
-  ...enumerator('List', [['current', 1, 'Gives the element.']]),
-  ...iterator('List', [['value', 1, 'Gives the element.']], (o, at) => (list(o, 1).splice(at, 1), changed(o))),
+  ...packing('List'),
+  ...enumerator('List', [['current', 'key', 'Gives the element.']]),
+  ...iterator('List', [['value', 'key', 'Gives the element.']], (o, at) => (list(o, 1).splice(at, 1), changed(o))),
 ];
 
 // ---- Set: type, elements in order, changes
 
-function inSet(o: Obj, v: Value): number {
-  return search(list(o, 1), element(o.f[0] as number, v, true));
-}
+const inside = (o: Obj, v: Value): number => find(sorted(o), element(o.f[0] as number, v, true));
 
 function addTo(o: Obj, v: Value): boolean {
-  const at = inSet(o, v);
-  if (at >= 0) return false;
-  list(o, 1).splice(-1 - at, 0, v);
+  const place = inside(o, v);
+  if (place >= 0) return false;
+  insertAt(sorted(o), -1 - place, v);
   changed(o);
   return true;
 }
 
-function setOf(type: Value, values: Value[]): Obj {
-  const set: Obj = { cls: 'Set', f: [type, newList(), 0] };
-  for (const v of values) addTo(set, v);
+function removeFrom(o: Obj, v: Value): boolean {
+  const place = inside(o, v);
+  if (place < 0) return false;
+  removeAt(sorted(o), place);
+  changed(o);
+  return true;
+}
+
+function removePosition(o: Obj, position: number): void {
+  removeAt(sorted(o), placeAt(sorted(o), position));
+  changed(o);
+}
+
+const newSet = (type: Value): Value[] => [type, newSorted(false) as unknown as Value, 0];
+
+function* setOf(type: Value, values: Value[], takes: (v: Value) => boolean = () => true): Steps<Obj> {
+  const set: Obj = { cls: 'Set', f: newSet(type) };
+  for (let i = 0; i < values.length; i++) {
+    if (takes(values[i])) addTo(set, values[i]);
+    if (i % PART === PART - 1) yield;
+  }
   return set;
 }
 
-function combine(name: string, help: string, pick: (a: Obj, b: Obj) => Value[]): Builtin {
-  return method('Set', name, [other('_set1', 'Set'), other('_set2', 'Set')], cls('Set'), help, (_, [a, b]) => setOf(there(a).f[0], pick(there(a), there(b))), true);
-}
+const both = (name: string, help: string, steps: (a: Obj, b: Obj) => Steps<Value>): Builtin =>
+  long('Set', name, [other('_set1', 'Set'), other('_set2', 'Set')], cls('Set'), help, (_, [a, b]) => steps(there(a), there(b)), true);
+const all = (set: Obj): Value[] => elementsOf(sorted(set));
 
 const SET: Builtin[] = [
-  create('Set', [TYPE], 'Makes a set, which holds each value once.', ([type]) => [type, newList(), 0]),
+  create('Set', [TYPE], 'Makes a set, which holds each value once.', ([type]) => newSet(type)),
   method('Set', 'add', [VALUE], BOOLEAN, 'Adds a value that is not there yet.', (o, [v]) => addTo(o, v)),
-  method('Set', 'in', [VALUE], BOOLEAN, 'Tells whether the value is in the set.', (o, [v]) => inSet(o, v) >= 0),
-  method('Set', 'remove', [VALUE], BOOLEAN, 'Removes a value.', (o, [v]) => {
-    const at = inSet(o, v);
-    if (at < 0) return false;
-    list(o, 1).splice(at, 1);
-    changed(o);
-    return true;
-  }),
-  method('Set', 'elements', [], INT, 'Counts the elements.', (o) => list(o, 1).length),
-  method('Set', 'empty', [], BOOLEAN, 'Tells whether there are no elements.', (o) => list(o, 1).length === 0),
+  method('Set', 'in', [VALUE], BOOLEAN, 'Tells whether the value is in the set.', (o, [v]) => inside(o, v) >= 0),
+  method('Set', 'remove', [VALUE], BOOLEAN, 'Removes a value.', (o, [v]) => removeFrom(o, v)),
+  method('Set', 'elements', [], INT, 'Counts the elements.', (o) => count(o)),
+  method('Set', 'empty', [], BOOLEAN, 'Tells whether there are no elements.', (o) => count(o) === 0),
   method('Set', 'typeId', [], TYPES, 'Gives the type of the elements.', (o) => o.f[0]),
-  combine('union', 'Gives the values that are in one of the two sets.', (a, b) => [...list(a, 1), ...list(b, 1)]),
-  combine('intersection', 'Gives the values that are in both sets.', (a, b) => list(a, 1).filter((v) => inSet(b, v) >= 0)),
-  combine('difference', 'Gives the values of the first set that are not in the second one.', (a, b) => list(a, 1).filter((v) => inSet(b, v) < 0)),
-  ...packing('Set', copyList(1)),
-  ...enumerator('Set', [['current', 1, 'Gives the element.']]),
-  ...iterator('Set', [['value', 1, 'Gives the element.']], (o, at) => (list(o, 1).splice(at, 1), changed(o))),
+  both('union', 'Gives the values that are in one of the two sets.', (a, b) => setOf(a.f[0], [...all(a), ...all(b)])),
+  both('intersection', 'Gives the values that are in both sets.', (a, b) => setOf(a.f[0], all(a), (v) => inside(b, v) >= 0)),
+  both('difference', 'Gives the values of the first set that are not in the second one.', (a, b) => setOf(a.f[0], all(a), (v) => inside(b, v) < 0)),
+  ...packing('Set'),
+  ...enumerator('Set', [['current', 'key', 'Gives the element.']]),
+  ...iterator('Set', [['value', 'key', 'Gives the element.']], removePosition),
 ];
 
-// ---- Map: types of keys and values, keys in order, values, changes
+// ---- Map: types of keys and values, pairs in the order of the keys, changes
 
-const inMap = (o: Obj, key: Value): number => search(list(o, 2), element(o.f[0] as number, key, true));
 const KEY: BuiltinParameter = { name: '_key' };
 const SHORT: Partial<Record<number, string>> = { [Types.String]: 'str', [Types.Integer]: 'int' };
 
 const MAP: Builtin[] = [
-  create('Map', [{ name: '_keyType', type: TYPES }, { name: '_valueType', type: TYPES }], 'Makes a map, which finds a value by its key.', ([key, value]) => [key, value, newList(), newList(), 0]),
+  create('Map', [{ name: '_keyType', type: TYPES }, { name: '_valueType', type: TYPES }], 'Makes a map, which finds a value by its key.', ([key, value]) => [key, value, newSorted(true) as unknown as Value, 0]),
   ...['insert', 'add'].map((name) => method('Map', name, [KEY, VALUE], BOOLEAN, 'Puts a value behind a key. It replaces the value that was there.', (o, [key, v]) => {
-    const at = inMap(o, key);
+    const place = inside(o, key);
     const value = element(o.f[1] as number, v);
-    if (at >= 0) list(o, 3)[at] = value;
+    if (place >= 0) replaceAt(sorted(o), place, value);
     else {
-      list(o, 2).splice(-1 - at, 0, key);
-      list(o, 3).splice(-1 - at, 0, value);
+      insertAt(sorted(o), -1 - place, key, value);
       changed(o);
     }
-    return at < 0;
+    return place < 0;
   })),
   method('Map', 'lookup', [KEY], ANYTYPE, 'Gives the value behind a key. Check exists first: a missing key is an error.', (o, [key]) => {
-    const at = inMap(o, key);
-    if (at < 0) throw new RunError(`The map has no key ${typeof key === 'string' || typeof key === 'number' ? key : 'of this value'}. Check exists first.`);
-    return list(o, 3)[at];
+    const place = inside(o, key);
+    if (place < 0) throw new RunError(`The map has no key ${typeof key === 'string' || typeof key === 'number' ? key : 'of this value'}. Check exists first.`);
+    return valueAt(sorted(o), place);
   }),
-  method('Map', 'exists', [KEY], BOOLEAN, 'Tells whether there is a value behind this key.', (o, [key]) => inMap(o, key) >= 0),
-  method('Map', 'remove', [KEY], BOOLEAN, 'Removes a key and its value.', (o, [key]) => {
-    const at = inMap(o, key);
-    if (at < 0) return false;
-    removeKey(o, at);
-    return true;
-  }),
-  method('Map', 'elements', [], INT, 'Counts the keys.', (o) => list(o, 2).length),
+  method('Map', 'exists', [KEY], BOOLEAN, 'Tells whether there is a value behind this key.', (o, [key]) => inside(o, key) >= 0),
+  method('Map', 'remove', [KEY], BOOLEAN, 'Removes a key and its value.', (o, [key]) => removeFrom(o, key)),
+  method('Map', 'elements', [], INT, 'Counts the keys.', (o) => count(o)),
   // Conformance pI27. How the pairs of a full map look is not shown there.
-  method('Map', 'toString', [], STR, 'Gives a text for an empty map: [].', (o) => (list(o, 2).length ? unsupported('toString of a map that is not empty') : '[]')),
-  method('Map', 'empty', [], BOOLEAN, 'Tells whether there are no keys.', (o) => list(o, 2).length === 0),
+  method('Map', 'toString', [], STR, 'Gives a text for an empty map: [].', (o) => (count(o) ? unsupported('toString of a map that is not empty') : '[]')),
+  method('Map', 'empty', [], BOOLEAN, 'Tells whether there are no keys.', (o) => count(o) === 0),
   method('Map', 'keyType', [], TYPES, 'Gives the type of the keys.', (o) => o.f[0]),
   method('Map', 'valueType', [], TYPES, 'Gives the type of the values.', (o) => o.f[1]),
-  method('Map', 'keySet', [], cls('Set'), 'Gives a set with all keys.', (o) => setOf(o.f[0], list(o, 2))),
-  method('Map', 'valueSet', [], cls('Set'), 'Gives a set with all values.', (o) => setOf(o.f[1], list(o, 3))),
+  long('Map', 'keySet', [], cls('Set'), 'Gives a set with all keys.', (o) => setOf(o.f[0], elementsOf(sorted(o)))),
+  long('Map', 'valueSet', [], cls('Set'), 'Gives a set with all values.', (o) => setOf(o.f[1], valuesOf(sorted(o)))),
   method('Map', 'definitionString', [], STR, 'Tells the types, such as [str -> int].', (o) => {
     const [key, value] = [SHORT[o.f[0] as number], SHORT[o.f[1] as number]];
     return key && value ? `[${key} -> ${value}]` : unsupported('Map.definitionString with these types');
   }),
-  ...packing('Map', copyList(2)),
-  ...enumerator('Map', [['currentKey', 2, 'Gives the key.'], ['currentValue', 3, 'Gives the value behind the key.']]),
-  ...iterator('Map', [['key', 2, 'Gives the key.'], ['value', 3, 'Gives the value behind the key.'], ['domainValue', 2, 'Gives the key.'], ['rangeValue', 3, 'Gives the value.']], removeKey),
+  ...packing('Map'),
+  ...enumerator('Map', [['currentKey', 'key', 'Gives the key.'], ['currentValue', 'value', 'Gives the value behind the key.']]),
+  ...iterator('Map', [['key', 'key', 'Gives the key.'], ['value', 'value', 'Gives the value behind the key.'], ['domainValue', 'key', 'Gives the key.'], ['rangeValue', 'value', 'Gives the value.']], removePosition),
   method('MapIterator', 'find', [KEY], BOOLEAN, 'Goes to a key.', (e, [key]) => {
     unchanged(e);
-    const at = inMap(e.f[0] as Obj, key);
-    if (at >= 0) e.f[1] = at;
-    return at >= 0;
+    const map = e.f[0] as Obj;
+    const place = inside(map, key);
+    if (place >= 0) e.f[1] = positionOf(sorted(map), place);
+    return place >= 0;
   }),
-  method('MapIterator', 'valuePair', [], CONTAINER, 'Gives a container with the key and the value.', (e) => ({ items: [current(e, 2), current(e, 3)] })),
+  method('MapIterator', 'valuePair', [], CONTAINER, 'Gives a container with the key and the value.', (e) => ({ items: [current(e, 'key'), current(e, 'value')] })),
 ];
-
-function removeKey(o: Obj, at: number): void {
-  list(o, 2).splice(at, 1);
-  list(o, 3).splice(at, 1);
-  changed(o);
-}
 
 // ---- Array: type, elements
 
@@ -330,7 +325,7 @@ const ARRAY: Builtin[] = [
     const at = index as number;
     const items = list(o, 1);
     if (at < 1) throw new RunError(`The position ${at} is outside of the array. The first one is 1.`);
-    if (at > 1_000_000) throw new RunError('This array is longer than the playground allows (1 million elements).', 'limit');
+    if (at > MAX_ELEMENTS) throw new RunError('This array is longer than the playground allows (1 million elements).', 'limit');
     if (v !== undefined) {
       const value = element(o.f[0] as number, v);
       while (items.length < at - 1) items.push(emptyOf(o.f[0] as number));
@@ -342,7 +337,7 @@ const ARRAY: Builtin[] = [
   method('Array', 'exists', [INDEX], BOOLEAN, 'Tells whether the position is not behind the last element.', (o, [at]) => (at as number) >= 1 && (at as number) <= list(o, 1).length),
   method('Array', 'lastIndex', [], INT, 'Gives the highest position that has a value.', (o) => list(o, 1).length),
   method('Array', 'typeId', [], TYPES, 'Gives the type of the elements.', (o) => o.f[0]),
-  ...packing('Array', copyList(1)),
+  ...packing('Array'),
 ];
 
 function emptyOf(type: number): Value {
@@ -420,7 +415,7 @@ const STRUCT: Builtin[] = [
     return true;
   }),
   method('Struct', 'toString', [], STR, 'Shows all fields in a text.', (o) => `(${list(o, 0).map((n, i) => `${n}:${quoted(list(o, 2)[i], 'Struct.toString')}`).join('; ')})`),
-  ...packing('Struct', copyList(0)),
+  ...packing('Struct'),
 ];
 
 export const COLLECTIONS: Builtin[] = [...LIST, ...SET, ...MAP, ...ARRAY, ...STRUCT];

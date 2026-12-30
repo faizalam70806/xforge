@@ -1,7 +1,7 @@
 // What the definitions of the .NET types have in common.
 
 import type { Context } from '../../runtime.ts';
-import { enumInfo, unsupported } from '../../runtime.ts';
+import { checkList, enumInfo, unsupported } from '../../runtime.ts';
 import { BadFormat, formatDate, formatNumber, formatSpan, type Culture } from '../format.ts';
 import { clrType, isNumberType, type Clr, type Data } from '../types.ts';
 import { clrText, fail, missing, type DateData } from '../values.ts';
@@ -110,9 +110,11 @@ export const ofRange = (param: string, message = 'Specified argument was out of 
 export const badIndex = (): never => ofRange('index', 'Index was out of range. Must be non-negative and less than the size of the collection.');
 
 /** An array of .NET with one position. */
-export const arrayOf = (element: string, items: (Clr | null)[]): Clr => ({ c: `${element}[]`, v: { items, sizes: [items.length] } });
+export const arrayOf = (element: string, items: (Clr | null)[]): Clr => (checkList(items.length, 'array'), { c: `${element}[]`, v: { items, sizes: [items.length] } });
 export const texts = (items: (string | null)[]): Clr => arrayOf('System.String', items.map((v) => (v === null ? null : { c: 'System.String', v })));
 /** The texts, numbers and so on in an array. */
 export const itemsOf = (array: Clr): Data[] => (array.v.items as (Clr | null)[]).map((x) => (x === null ? null : x.v));
 export const bytesOf = (array: Clr): number[] => itemsOf(array) as number[];
-export const bytes = (list: Iterable<number>): Clr => arrayOf('System.Byte', [...list].map((v) => ({ c: 'System.Byte', v })));
+/** Nothing changes a value, so all arrays can have the same bytes. */
+const BYTES = Array.from({ length: 256 }, (_, v): Clr => ({ c: 'System.Byte', v }));
+export const bytes = (list: ArrayLike<number>): Clr => (checkList(list.length, 'array'), arrayOf('System.Byte', Array.from(list, (v) => BYTES[v])));

@@ -2,7 +2,7 @@
 // Source: the .NET API reference, learn.microsoft.com/en-us/dotnet/api/system.io. The paths are those of Windows.
 
 import { deleteFile, findFile, isFolder, makeFile, placeOf, setText, TEMP, type DiskFile, type Place } from '../../data/disk.ts';
-import { checkLength, unsupported, type Context } from '../../runtime.ts';
+import { checkLength, replaceIn, unsupported, type Context } from '../../runtime.ts';
 import { define, defineEnum, type Clr, type Data, type Members } from '../types.ts';
 import { fail, missing } from '../values.ts';
 import { bytes, bytesOf, formatText, itemsOf, ofRange, present, show, texts } from './shared.ts';
@@ -200,7 +200,7 @@ define('System.IO.Stream', {
       part(buffer, offset, count);
       const s = streamOf(o);
       const list = s.bytes.slice(position(s), s.at + count);
-      buffer.v.items.splice(offset, list.length, ...list.map((v) => ({ c: 'System.Byte', v })));
+      replaceIn(buffer.v.items, offset, list.length, list.map((v) => ({ c: 'System.Byte', v })));
       s.at += list.length;
       return list.length;
     },

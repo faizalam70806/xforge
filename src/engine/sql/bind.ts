@@ -1239,7 +1239,7 @@ export class Binder {
           const next = step.run();
           if (next.length && most > 0 && round >= most) throw new SqlError(530, `The statement terminated. The maximum recursion ${most} has been exhausted before statement completion.`, cte.at);
           this.world.work(next.length + 1);
-          rows.push(...next);
+          for (const row of next) rows.push(row);
           current = next;
         }
         known = { epoch: this.world.epoch, rows };

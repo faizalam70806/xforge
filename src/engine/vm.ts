@@ -13,11 +13,12 @@ import { changeRecords } from './data/change.ts';
 import { fetch, fieldNumber, fieldType, openCursor } from './data/query.ts';
 import { abortTransaction, beginTransaction, commitTransaction, loadData, newRecord, realTable, type Data, type StoredData } from './data/store.ts';
 import { answerValue, type Answer, type Question } from './library/dialogs.ts';
+import { countMemory, newMemory, weigh, weighJoin, type Memory } from './memory.ts';
 import { decAdd, decCompare, decDiv, decFromInt, DecimalOverflow, decMul, decNeg, decSub, decTruncate, type Dec } from './decimal.ts';
 import { SYSTEM_ENUM } from './enums.ts';
 import {
-  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, element, EMPTY_GUID, enumNumber, fitRecord, fromAny, Invoke, isInstance, isLike, isRec, numberToEnum, RunError, there, sameContainer, toAny, truthOf, UNKNOWN_EXCEPTION, UNNAMED_EXCEPTION,
-  unsupported, type Arr, type Box, type Con, type Context, type Cursor, type Host, type Obj, type Rec, type RunErrorKind, type Thrown, type Value,
+  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, element, EMPTY_GUID, enumNumber, fitRecord, fromAny, Invoke, isInstance, isLike, isRec, join, MAX_ELEMENTS, numberToEnum, RunError, there, sameContainer, toAny, truthOf, UNKNOWN_EXCEPTION, UNNAMED_EXCEPTION,
+  unsupported, type Arr, type Box, type Con, type Context, type Cursor, type Host, type Obj, type Rec, type RunErrorKind, type Steps, type Thrown, type Value,
 } from './runtime.ts';
 import { SYSTEM_FIELDS } from './tables.ts';
 import { typeKey } from './types.ts';
@@ -87,6 +88,11 @@ export interface VmState {
   question?: { question: Question; target: Value };
   /** Set when the program runs with the debugger. */
   debug?: Debugging;
+  memory: Memory;
+  /** The rest of an instruction that did not get ready in its slice, such as a long select. */
+  work?: Steps<Value>;
+  /** The rest of a count of the memory. */
+  count?: Steps<void>;
 }
 
 export interface StartOptions {
@@ -96,11 +102,11 @@ export interface StartOptions {
   data?: StoredData;
   /** Runs the program with the debugger. step: it pauses at its first statement. */
   debug?: { step: boolean; breaks: Breakpoint[] };
+  /** So many bytes may the program hold. */
+  memory?: number;
 }
 
 const MAX_CALLS = 5000;
-/** The longest array and container. They keep a runaway loop from filling the memory. */
-const MAX_ELEMENTS = 1_000_000;
 const INT64_MIN = -(1n << 63n);
 
 export function startState(program: Program, fn: number, options: StartOptions = {}): VmState {
@@ -109,7 +115,7 @@ export function startState(program: Program, fn: number, options: StartOptions =
   return {
     status: 'running', frames: [{ fn, ip: 0, base: 0, passed: 0, outer: 0 }], stack: program.functions[fn].initial.slice(), steps: 0,
     result: null, handlers: [], statics, tts: 0, company: options.company ?? 'dat', messages: { count: 0, texts: [], levels: [] }, shared: {}, net: {},
-    data: loadData(program, options.data),
+    data: loadData(program, options.data), memory: newMemory(options.memory),
   };
 }
 
@@ -129,10 +135,51 @@ function fresh(program: Program, { size, zero, record }: ArrayStart): Value {
   return record === undefined ? { a: [], size, zero } : newRecord(program, record);
 }
 
-/** Runs up to the given number of instructions. The status tells whether there is more to do. */
-export function runSlice(program: Program, state: VmState, host: Host, budget: number): VmState['status'] {
+const LATER = Symbol('later');
+
+/** Goes on with a long operation. LATER when the time is up before the end. */
+function advance(state: VmState, steps: Steps<Value>, until: number): Value | typeof LATER {
+  state.work = undefined;
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value;
+    if (performance.now() >= until) {
+      state.work = steps;
+      return LATER;
+    }
+  }
+}
+
+function* changeInParts(...values: Parameters<typeof changeRecords>): Steps<Value> {
+  return { cls: 'records', f: yield* changeRecords(...values) };
+}
+
+/** Counts the memory. false when the time is up before the end. */
+function counted(program: Program, state: VmState, until: number): boolean {
+  const steps = state.count ?? countMemory(program, state);
+  state.count = undefined;
+  while (!steps.next().done) {
+    if (performance.now() >= until) {
+      state.count = steps;
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Something so long that one instruction needs milliseconds for it. */
+const isLong = (v: Value): boolean => (typeof v === 'string' ? v.length > 50_000 : typeof v === 'object' && v !== null && 'items' in v && !v.shares && v.items.length > 5000);
+
+/** After so many instructions that can take long, a slice looks at the clock. */
+const PATIENCE = 8;
+
+/**
+ * Runs up to the given number of instructions, or up to a time of performance.now().
+ * The status tells whether there is more to do.
+ */
+export function runSlice(program: Program, state: VmState, host: Host, budget: number, until = Infinity): VmState['status'] {
   if (state.status !== 'running') return state.status;
-  const { frames, stack } = state;
+  const { frames, stack, memory } = state;
   let frame = frames[frames.length - 1];
   let fn: FunctionCode = program.functions[frame.fn];
   let code = fn.code;
@@ -140,10 +187,14 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
   let base = frame.base;
   let sp = stack.length;
   let left = budget;
+  // The bytes that an instruction has made. An instruction that can take long sets it too.
+  let made = 0;
+  let patience = PATIENCE;
   const context: Context = { host, state, program, convert: (value, key) => fromAny(value, key, program) };
 
   // Each round of this loop ends with the slice, the program or an exception.
   for (;;) try {
+    if (state.count && !counted(program, state, until)) return 'running';
     while (left > 0) {
       left--;
       // The numbers are those of Op in bytecode.ts. Written as numbers, the engine of the
@@ -225,10 +276,22 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           break;
         }
         case 19 /* CALL_BUILTIN */: {
-          const target = code[ip++];
+          const { run, steps } = BUILTINS[code[ip++]];
           const passed = code[ip++];
           sp -= passed;
-          stack[sp] = BUILTINS[target].run(stack.slice(sp, sp + passed), context);
+          if (passed && isLong(stack[sp])) patience = 0;
+          if (steps) {
+            const value = advance(state, state.work ?? steps(stack.slice(sp, sp + passed), context), until);
+            if (value === LATER) {
+              sp += passed;
+              ip -= 3;
+              budget -= left + 1;
+              left = 0;
+              break;
+            }
+            stack[sp] = value;
+          } else stack[sp] = run(stack.slice(sp, sp + passed), context);
+          made = weigh(stack[sp]);
           sp++;
           break;
         }
@@ -393,11 +456,15 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           const [a, b] = [stack[sp - 1] as string, stack[sp] as string];
           checkLength(a.length + b.length);
           stack[sp - 1] = a + b;
+          // JavaScript does not copy the longer one.
+          made = 32 + Math.min(a.length, b.length);
           break;
         }
         case 51 /* COMPARE_TEXT */:
           sp--;
+          if (isLong(stack[sp])) patience = 0;
           stack[sp - 1] = compareText(stack[sp - 1] as string, stack[sp] as string);
+          made = 1;
           break;
         case 52 /* FIT_TEXT */: {
           const length = code[ip++];
@@ -484,6 +551,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           stack[sp - 1] = loadIndex(stack[sp - 1] as Arr, stack[sp] as number);
           break;
         case 75 /* STORE_INDEX */:
+          made = 16;
           sp -= 3;
           storeIndex(stack[sp] as Arr, stack[sp + 1] as number, stack[sp + 2]);
           break;
@@ -503,7 +571,8 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           const cls = code[ip++];
           const f = program.classes[cls].fields.slice();
           for (const array of program.classes[cls].arrays) f[array.index] = fresh(program, array);
-          stack[sp++] = { cls, f };
+          stack[sp++] = { cls, f, seen: 0 };
+          made = 80 + f.length * 12;
           break;
         }
 
@@ -511,6 +580,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           const count = code[ip++];
           sp -= count;
           stack[sp] = { items: stack.slice(sp, sp + count).map(element) };
+          made = 80 + count * 12;
           sp++;
           break;
         }
@@ -519,22 +589,27 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           break;
         case 82 /* JOIN */: {
           sp--;
-          const [a, b] = [stack[sp - 1] as Con, stack[sp] as Con];
-          if (a.items.length + b.items.length > MAX_ELEMENTS) throw new RunError('This container is longer than the playground allows (1 million elements).', 'limit');
-          stack[sp - 1] = { items: a.items.concat(b.items) };
+          const { length } = (stack[sp] as Con).items;
+          stack[sp - 1] = join(stack[sp - 1] as Con, stack[sp] as Con);
+          made = weighJoin(stack[sp - 1] as Con, length);
           break;
         }
         case 83 /* SAME_CONTAINER */:
           sp--;
+          if (isLong(stack[sp])) patience = 0;
           stack[sp - 1] = sameContainer(stack[sp - 1] as Con, stack[sp] as Con, program);
+          made = 1;
           break;
         case 84 /* LIKE */:
           sp--;
+          if (isLong(stack[sp - 1])) patience = 0;
           stack[sp - 1] = isLike(stack[sp - 1] as string, stack[sp] as string);
+          made = 1;
           break;
         case 85 /* ANY_BINARY */:
           sp--;
           stack[sp - 1] = anyBinary(ANY_OPERATORS[code[ip++]] as BinaryOp, stack[sp - 1], stack[sp], program);
+          made = weigh(stack[sp - 1]);
           break;
 
         case 86 /* CALL_LOCAL */: {
@@ -554,9 +629,21 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           const target = typeof cls === 'number' ? program.classes[cls].methods[name] : undefined;
           if (target === undefined) {
             // A method of the class of the system that this class comes from.
+            const { run, steps } = systemMethod(program, cls, name);
             ip += 2;
             sp -= passed;
-            stack[sp] = systemMethod(program, cls, name).run(stack.slice(sp, sp + passed), context);
+            if (steps) {
+              const value = advance(state, state.work ?? steps(stack.slice(sp, sp + passed), context), until);
+              if (value === LATER) {
+                sp += passed;
+                ip -= 3;
+                budget -= left + 1;
+                left = 0;
+                break;
+              }
+              stack[sp] = value;
+            } else stack[sp] = run(stack.slice(sp, sp + passed), context);
+            made = weigh(stack[sp]);
             sp++;
             break;
           }
@@ -647,7 +734,16 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
             }
             ip += 2;
             sp -= passed;
-            stack[sp++] = toAny(method.run(values, context), typeof returns === 'function' ? 'anytype' : typeKey(returns));
+            const value = method.steps ? advance(state, state.work ?? method.steps(values, context), until) : method.run(values, context);
+            if (value === LATER) {
+              sp += passed;
+              ip -= 3;
+              budget -= left + 1;
+              left = 0;
+              break;
+            }
+            stack[sp++] = toAny(value, typeof returns === 'function' ? 'anytype' : typeKey(returns));
+            made = weigh(value);
             break;
           }
           const { types } = program.functions[target];
@@ -729,7 +825,8 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           break;
 
         case 106 /* NEW_RECORD */:
-          stack[sp++] = newRecord(program, code[ip++]);
+          stack[sp] = newRecord(program, code[ip++]);
+          made = weigh(stack[sp++]);
           break;
         case 107 /* RECORD */:
           stack[sp - 1] ??= newRecord(program, code[ip]);
@@ -755,12 +852,25 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
         case 110 /* SEARCH */:
         case 113 /* CHANGE */: {
           const { plan, change, buffers } = fn.searches[code[ip]];
-          sp -= code[ip + 1];
-          const params = stack.slice(sp, sp + code[ip + 1]);
-          sp -= buffers;
-          const records = stack.slice(sp, sp + buffers) as Rec[];
+          const count = code[ip + 1];
           ip += 2;
-          stack[sp] = change ? { cls: 'records', f: changeRecords(change, plan, params, records, context) } : openCursor(plan, params, records, context);
+          sp -= count + buffers;
+          let steps = state.work;
+          if (!steps) {
+            const records = stack.slice(sp, sp + buffers) as Rec[];
+            const params = stack.slice(sp + buffers, sp + buffers + count);
+            steps = change ? changeInParts(change, plan, params, records, context) : openCursor(plan, params, records, context);
+          }
+          const value = advance(state, steps, until);
+          if (value === LATER) {
+            sp += count + buffers;
+            ip -= 3;
+            budget -= left + 1;
+            left = 0;
+            break;
+          }
+          stack[sp] = value;
+          made = change ? 1 : 100 + (value as Cursor).rows.length * 50;
           sp++;
           break;
         }
@@ -791,6 +901,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           const does = fn.constants[code[ip]] as string;
           ip += 2;
           stack[sp] = runClr(does, stack.slice(sp, sp + passed), context);
+          made = weigh(stack[sp]);
           sp++;
           break;
         }
@@ -806,6 +917,25 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
 
         default:
           throw new Error(`Unknown instruction ${code[ip - 1]} in ${fn.name}`);
+      }
+      if (made !== 0) {
+        memory.used += made;
+        made = 0;
+        let isOver = false;
+        if (--patience <= 0) {
+          patience = PATIENCE;
+          isOver = performance.now() >= until;
+        }
+        if (memory.used > memory.next) {
+          // The count looks at the stack up to its length.
+          frame.ip = ip;
+          stack.length = sp;
+          isOver = !counted(program, state, until) || isOver;
+        }
+        if (isOver) {
+          budget -= left;
+          left = 0;
+        }
       }
     }
 
@@ -842,7 +972,8 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
       }
       e = new RunError(`${target.name} does not take ${e.values.length} ${e.values.length === 1 ? 'value' : 'values'}.`);
     }
-    const failure = e instanceof DecimalOverflow ? new RunError('This result is too large for a real.') : e;
+    const failure = e instanceof DecimalOverflow ? new RunError('This result is too large for a real.')
+      : e instanceof RangeError ? new RunError(`This step is too large for the playground (${e.message}).`, 'limit') : e;
     if (!(failure instanceof RunError)) throw e;
     frame.ip = ip;
     const place = placeOf(program, frames);

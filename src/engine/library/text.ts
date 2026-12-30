@@ -1,9 +1,9 @@
 // Text functions. The examples of the X++ reference are in tests/library.test.ts.
 
 import { clrText } from '../clr/values.ts';
-import { checkLength, formatValue, isClr, parseGuid, RunError, UNNAMED_EXCEPTION, unsupported, type Context, type Value } from '../runtime.ts';
+import { checkLength, formatValue, isClr, parseGuid, RunError, UNNAMED_EXCEPTION, unsupported, type Context, type Steps, type Value } from '../runtime.ts';
 import { BOOLEAN, INT, STR } from '../types.ts';
-import { params, type Builtin } from './builtin.ts';
+import { inParts, params, type Builtin } from './builtin.ts';
 
 const text = (v: Value): string => v as string;
 const int = (v: Value): number => v as number;
@@ -12,6 +12,49 @@ const int = (v: Value): number => v as number;
 function repeat(part: string, count: number): string {
   checkLength(part.length * count);
   return part.repeat(count);
+}
+
+/** So many characters of a long text before the page gets its turn. */
+const PART = 65_536;
+
+/** The characters of a text for which the test holds. */
+function* only(t: string, holds: (c: string) => boolean): Steps<string> {
+  const known = new Map<string, boolean>();
+  const keeps = (c: string): boolean => {
+    let answer = known.get(c);
+    if (answer === undefined) known.set(c, (answer = holds(c)));
+    return answer;
+  };
+  let result = '';
+  for (let from = 0, to; from < t.length; from = to) {
+    to = Math.min(from + PART, t.length);
+    // Two halves of one character stay together.
+    if (to < t.length && /[\uD800-\uDBFF]/.test(t[to - 1])) to++;
+    result += [...t.slice(from, to)].filter(keeps).join('');
+    if (to < t.length) yield;
+  }
+  return result;
+}
+
+/** The first position for which the test holds, or 0. */
+function* firstOf(all: Iterable<number>, holds: (at: number) => boolean): Steps<number> {
+  let n = 0;
+  for (const at of all) {
+    if (holds(at)) return at;
+    if (++n % PART === 0) yield;
+  }
+  return 0;
+}
+
+/** Cuts a text at each place where another one stands. */
+export function* cutAt(t: string, separator: string, most = Infinity): Steps<string[]> {
+  const parts: string[] = [];
+  let from = 0;
+  for (let at; (at = t.indexOf(separator, from)) >= 0 && parts.length < most; from = at + separator.length) {
+    if (parts.push(t.slice(from, at)) % PART === 0) yield;
+  }
+  if (parts.length < most) parts.push(t.slice(from));
+  return parts;
 }
 
 /** The positions a search looks at, one after the other. A negative number goes backwards. */
@@ -143,43 +186,37 @@ export const TEXT: Builtin[] = [
       return text(t).slice(Math.max(0, start + int(n)), start);
     },
   },
-  {
+  inParts({
     name: 'strScan',
     params: params(['_text1', STR], ['_text2', STR], ['_position', INT], ['_number', INT]),
     returns: INT,
     help: 'Finds a text in another one and gives its position, or 0. Case does not matter.',
-    run: ([t, find, p, n]) => {
-      const inside = text(t).toLowerCase();
-      const wanted = text(find).toLowerCase();
-      if (!wanted) unsupported('strScan for an empty text');
-      for (const at of positions(inside.length, Math.max(1, int(p)), int(n))) if (inside.startsWith(wanted, at - 1)) return at;
-      return 0;
-    },
-  },
-  {
+  }, function* ([t, find, p, n]) {
+    const inside = text(t).toLowerCase();
+    const wanted = text(find).toLowerCase();
+    if (!wanted) unsupported('strScan for an empty text');
+    return yield* firstOf(positions(inside.length, Math.max(1, int(p)), int(n)), (at) => inside.startsWith(wanted, at - 1));
+  }),
+  inParts({
     name: 'strFind',
     params: params(['_text', STR], ['_characters', STR], ['_position', INT], ['_number', INT]),
     returns: INT,
     help: 'Finds the first of these characters in a text and gives its position, or 0.',
-    run: ([t, characters, p, n]) => {
-      const inside = text(t).toLowerCase();
-      const wanted = text(characters).toLowerCase();
-      for (const at of positions(inside.length, startAt(int(p), 'strFind'), int(n))) if (wanted.includes(inside[at - 1])) return at;
-      return 0;
-    },
-  },
-  {
+  }, function* ([t, characters, p, n]) {
+    const inside = text(t).toLowerCase();
+    const wanted = text(characters).toLowerCase();
+    return yield* firstOf(positions(inside.length, startAt(int(p), 'strFind'), int(n)), (at) => wanted.includes(inside[at - 1]));
+  }),
+  inParts({
     name: 'strNFind',
     params: params(['_text', STR], ['_characters', STR], ['_position', INT], ['_number', INT]),
     returns: INT,
     help: 'Finds the first character that is not one of these and gives its position, or 0.',
-    run: ([t, characters, p, n]) => {
-      const inside = text(t).toLowerCase();
-      const excluded = text(characters).toLowerCase();
-      for (const at of positions(inside.length, startAt(int(p), 'strNFind'), int(n))) if (!excluded.includes(inside[at - 1])) return at;
-      return 0;
-    },
-  },
+  }, function* ([t, characters, p, n]) {
+    const inside = text(t).toLowerCase();
+    const excluded = text(characters).toLowerCase();
+    return yield* firstOf(positions(inside.length, startAt(int(p), 'strNFind'), int(n)), (at) => !excluded.includes(inside[at - 1]));
+  }),
   {
     name: 'strCmp',
     params: params(['text1', STR], ['text2', STR]),
@@ -232,25 +269,18 @@ export const TEXT: Builtin[] = [
     help: 'Repeats a text.',
     run: ([t, n]) => (int(n) < 0 ? unsupported(`strRep with ${int(n)} repetitions`) : repeat(text(t), int(n))),
   },
-  {
+  inParts({
     name: 'strRem',
     params: params(['text1', STR], ['text2', STR]),
     returns: STR,
     help: 'Removes these characters from a text. Case matters.',
-    run: ([t, characters]) => [...text(t)].filter((c) => !text(characters).includes(c)).join(''),
-  },
-  {
+  }, ([t, characters]) => only(text(t), (c) => !text(characters).includes(c))),
+  inParts({
     name: 'strKeep',
     params: params(['_text1', STR], ['_text2', STR]),
     returns: STR,
     help: 'Keeps only these characters of a text.',
-    run: ([t, characters]) =>
-      bothCases(
-        'strKeep',
-        [...text(t)].filter((c) => text(characters).includes(c)).join(''),
-        [...text(t)].filter((c) => text(characters).toLowerCase().includes(c.toLowerCase())).join(''),
-      ),
-  },
+  }, ([t, characters]) => only(text(t), (c) => bothCases('strKeep', text(characters).includes(c), text(characters).toLowerCase().includes(c.toLowerCase())))),
   {
     name: 'strAlpha',
     params: params(['_text', STR]),
@@ -333,21 +363,19 @@ export const TEXT: Builtin[] = [
     help: 'Tells whether a text ends with another one. Case does not matter.',
     run: ([t, part]) => text(t).toLowerCase().endsWith(notEmpty(part, 'strEndsWith')),
   },
-  {
+  inParts({
     name: 'strReplace',
     global: true,
     params: params(['_str', STR], ['_fromStr', STR], ['_toStr', STR]),
     returns: STR,
     help: 'Replaces a text everywhere inside of another one.',
-    run: ([t, from, to]) => {
-      const wanted = notEmpty(from, 'strReplace');
-      const lower = text(t).toLowerCase();
-      if (lower.split(wanted).length !== text(t).split(text(from)).length) unsupported('strReplace with letters that differ only in case');
-      const parts = text(t).split(text(from));
-      checkLength(text(t).length + parts.length * text(to).length);
-      return parts.join(text(to));
-    },
-  },
+  }, function* ([t, from, to]) {
+    const wanted = notEmpty(from, 'strReplace');
+    const parts = yield* cutAt(text(t), text(from));
+    if ((yield* cutAt(text(t).toLowerCase(), wanted)).length !== parts.length) unsupported('strReplace with letters that differ only in case');
+    checkLength(text(t).length + parts.length * text(to).length);
+    return parts.join(text(to));
+  }),
   {
     name: 'match',
     params: params(['pattern', STR], ['text', STR]),

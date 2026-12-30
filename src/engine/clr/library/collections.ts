@@ -2,7 +2,7 @@
 // Source: the .NET API reference, learn.microsoft.com/en-us/dotnet/api/system.collections and system.collections.generic.
 // The order of a Dictionary and a HashSet is that of their entries: a new one takes the place of the one that was removed last.
 
-import { unsupported } from '../../runtime.ts';
+import { checkList, replaceIn, unsupported } from '../../runtime.ts';
 import { clrType, define, splitType, type Clr, type Data, type Members } from '../types.ts';
 import { clrCompare, clrEquals, fail, keyText, missing } from '../values.ts';
 import { arrayOf, badIndex, ofRange, show } from './shared.ts';
@@ -171,7 +171,7 @@ function copyTo(items: Item[], array: Clr | null, at: number): void {
   if (at + items.length > array.v.items.length) fail('ArgumentException', 'Destination array was not long enough. Check destIndex and length, and the array\'s lower bounds.');
   const { element } = clrType(array.c)!;
   if (element !== 'System.Object' && items.some((x) => x !== null && x.c !== element)) fail('InvalidCastException', 'At least one element in the source array could not be cast down to the destination array type.');
-  array.v.items.splice(at, items.length, ...items);
+  replaceIn(array.v.items, at, items.length, items);
 }
 
 // ---- keys and values
@@ -195,13 +195,13 @@ define('System.Collections.DictionaryEntry', {
 const inside = (o: Clr, at: number): number => (at < 0 || at >= o.v.items.length ? badIndex() : at);
 function grow(o: Clr, more: number): void {
   const need = o.v.items.length + more;
+  checkList(need, 'list');
   if (o.v.capacity < need) o.v.capacity = Math.max(o.v.capacity === 0 ? 4 : o.v.capacity * 2, need);
 }
 function insertAt(o: Clr, at: number, items: Item[], message: string): void {
   if (at < 0 || at > o.v.items.length) ofRange('index', message);
   grow(o, items.length);
-  if (at === o.v.items.length) for (const item of items) o.v.items.push(item);
-  else o.v.items.splice(at, 0, ...items);
+  replaceIn(o.v.items, at, 0, items);
   changed(o);
 }
 const find = (o: Clr, item: Item): number => o.v.items.findIndex((x: Item) => clrEquals(x, item));
@@ -212,7 +212,7 @@ const range = (o: Clr, from: number, count: number): void => {
 };
 const given = (o: Clr | null, param = 'collection'): Item[] => (o === null ? missing(param) : elements(o).slice());
 function put(o: Clr, items: Item[]): void {
-  o.v.items.splice(0, o.v.items.length, ...items);
+  o.v.items = items.slice();
   changed(o);
 }
 

@@ -2,9 +2,9 @@
 // Each change leaves a step in the journal that takes it back, so ROLLBACK and a failed statement leave nothing behind.
 
 import type { Program } from '../bytecode.ts';
-import { putRows, removeRows, touch, type Data, type Row } from '../data/store.ts';
+import { putInOrder, putRows, removeRows, touch, type Data, type Row } from '../data/store.ts';
 import type { Dec } from '../decimal.ts';
-import { RunError, type Value } from '../runtime.ts';
+import { finish, RunError, type Value } from '../runtime.ts';
 import { CREATEDBY, CREATEDDATETIME, DATAAREAID, MODIFIEDBY, MODIFIEDDATETIME, RECID, RECVERSION, SYSTEM_FIELDS, type TableCode } from '../tables.ts';
 import type { Constraint, Expr } from './ast.ts';
 import { BIGINT, convert, FIRST_DAY_1900, INT, isText, keyOf, MAX, notYet, nvarchar, SqlError, textOf, TICKS_DAY, type SqlType, type V } from './values.ts';
@@ -399,10 +399,10 @@ export class ProjectTable implements SqlTable {
 
   private put(list: Row[]): void {
     const rows = this.list;
-    touch(this.data, this.name.toLowerCase(), this.isOpen());
+    const before = touch(this.data, this.name.toLowerCase(), this.isOpen());
     const old = list.map((row) => rows.get(row[RECID] as bigint));
     try {
-      putRows(this.table, rows, list);
+      finish(putRows(this.table, rows, list, before));
     } catch (e) {
       if (!(e instanceof RunError) || e.kind !== 'error') throw e;
       const index = /The index (\w+)/.exec(e.message)?.[1] ?? '';
@@ -411,9 +411,9 @@ export class ProjectTable implements SqlTable {
     }
     this.undo(() => {
       const added = list.filter((_, i) => !old[i]);
-      if (added.length) removeRows(this.table, rows, added);
+      if (added.length) finish(removeRows(this.table, rows, added));
       const changed = old.filter((row) => row !== undefined);
-      if (changed.length) putRows(this.table, rows, changed);
+      if (changed.length) finish(putRows(this.table, rows, changed));
     });
   }
 
@@ -437,16 +437,13 @@ export class ProjectTable implements SqlTable {
 
   remove(ids: bigint[]): void {
     const rows = this.list;
-    touch(this.data, this.name.toLowerCase(), this.isOpen());
+    const before = touch(this.data, this.name.toLowerCase(), this.isOpen());
     const old = ids.map((id) => rows.get(id)!);
     const order = [...rows.keys()];
-    removeRows(this.table, rows, old);
+    finish(removeRows(this.table, rows, old, before));
     this.undo(() => {
-      putRows(this.table, rows, old);
-      // The rows go back to their old places.
-      const back = order.map((id): [bigint, Row] => [id, rows.get(id)!]);
-      rows.clear();
-      for (const [id, row] of back) rows.set(id, row);
+      finish(putRows(this.table, rows, old));
+      putInOrder(rows, order);
     });
   }
 }

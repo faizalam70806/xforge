@@ -517,8 +517,9 @@ export class Execution {
     return this.inspector?.inside(ref) ?? [];
   }
 
-  run(instructions: number): VmState['status'] {
-    const status = runSlice(this.program, this.state, this.host, instructions);
+  /** Runs up to so many instructions, or up to a time of performance.now(). */
+  run(instructions: number, until?: number): VmState['status'] {
+    const status = runSlice(this.program, this.state, this.host, instructions, until);
     return this.tests && (status === 'done' || status === 'failed') ? this.nextTest(this.tests) : status;
   }
 
@@ -546,6 +547,12 @@ export class Execution {
     this.state.failure = undefined;
     this.state.steps = tests.steps;
     return (this.state.status = 'done');
+  }
+
+  /** For a program that nobody runs any further. A change of many rows that is not ready yet takes back what it did. */
+  end(): void {
+    this.state.work?.return(null);
+    this.state.work = this.state.count = undefined;
   }
 
   /** What the program wants to know while its status is "waiting". */

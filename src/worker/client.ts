@@ -17,18 +17,28 @@ function createWorker(): Worker {
 
 /** Checks code and finds suggestions. */
 export class Language {
-  private readonly worker = createWorker();
-  private readonly open = new Map<number, (reply: Reply) => void>();
+  private worker = this.begin();
+  private readonly open = new Map<number, (reply?: Reply) => void>();
   private id = 0;
 
-  constructor() {
-    this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+  private begin(): Worker {
+    const worker = createWorker();
+    worker.onmessage = ({ data }: MessageEvent<Reply>) => {
       this.open.get(data.id)?.(data);
       this.open.delete(data.id);
     };
+    // Nobody can tell which question it was, so all of them stay without an answer. The next one goes to a new worker.
+    worker.onerror = () => {
+      worker.terminate();
+      this.worker = this.begin();
+      const open = [...this.open.values()];
+      this.open.clear();
+      for (const answer of open) answer();
+    };
+    return worker;
   }
 
-  private ask(request: Request): Promise<Reply> {
+  private ask(request: Request): Promise<Reply | undefined> {
     return new Promise((resolve) => {
       this.open.set(request.id, resolve);
       this.worker.postMessage(request);
@@ -37,43 +47,43 @@ export class Language {
 
   async check(files: SourceFile[], sql?: SqlStore): Promise<Diagnostic[]> {
     const reply = await this.ask({ t: 'check', id: ++this.id, files, sql });
-    return reply.t === 'checked' ? reply.diagnostics : [];
+    return reply?.t === 'checked' ? reply.diagnostics : [];
   }
 
   async view(files: SourceFile[], table: string, data: StoredData): Promise<TableView | undefined> {
     const reply = await this.ask({ t: 'view', id: ++this.id, files, table, data });
-    return reply.t === 'view' ? reply.view : undefined;
+    return reply?.t === 'view' ? reply.view : undefined;
   }
 
   async suggest(files: SourceFile[], file: string, offset: number, sql?: SqlStore): Promise<Suggestion[]> {
     const reply = await this.ask({ t: 'suggest', id: ++this.id, files, file, offset, sql });
-    return reply.t === 'suggestions' ? reply.items : [];
+    return reply?.t === 'suggestions' ? reply.items : [];
   }
 
   async look(files: SourceFile[], file: string, offset: number, what: 'hint' | 'call' | 'same'): Promise<{ hint?: Hint; call?: CallHint; same?: Place[] }> {
     const reply = await this.ask({ t: 'look', id: ++this.id, files, file, offset, what });
-    return reply.t === 'look' ? reply : {};
+    return reply?.t === 'look' ? reply : {};
   }
 
   async needs(files: SourceFile[], file: string): Promise<string[]> {
     const reply = await this.ask({ t: 'needs', id: ++this.id, files, file });
-    return reply.t === 'needs' ? reply.needs : [file];
+    return reply?.t === 'needs' ? reply.needs : [file];
   }
 
   async rename(files: SourceFile[], file: string, to: string, offset?: number): Promise<Renamed> {
     const reply = await this.ask({ t: 'rename', id: ++this.id, files, file, offset, to });
-    return reply.t === 'renamed' ? reply.result : { ok: false, reason: '' };
+    return reply?.t === 'renamed' ? reply.result : { ok: false, reason: '' };
   }
 
   /** The lines of a file at which a program can pause. Nothing while it has mistakes. */
   async lines(files: SourceFile[], file: string): Promise<number[] | undefined> {
     const reply = await this.ask({ t: 'lines', id: ++this.id, files, file });
-    return reply.t === 'lines' ? reply.lines : undefined;
+    return reply?.t === 'lines' ? reply.lines : undefined;
   }
 
   async format(text: string): Promise<string | undefined> {
     const reply = await this.ask({ t: 'format', id: ++this.id, text });
-    return reply.t === 'formatted' ? reply.text : undefined;
+    return reply?.t === 'formatted' ? reply.text : undefined;
   }
 }
 
@@ -86,8 +96,21 @@ export interface RunListener {
   finished(outcome: Outcome, changes?: StoredData): void;
 }
 
-/** How long a program may ignore Stop before its worker is thrown away. */
-const PATIENCE_MS = 700;
+/** How long a program may take to say that Stop has arrived. After that, its worker is thrown away. */
+const PATIENCE_MS = 250;
+/** How long it may then take until its rows are here. */
+const ROWS_MS = 5000;
+/** A program that says nothing for so many seconds has no worker any more. */
+const SILENT_S = 12;
+const LOST = 'The program has stopped to answer. Probably it needs more memory than the browser gives. The rows are those from before the run.';
+
+/** How many bytes a program may hold. A phone gives a page less than a computer. */
+export function memoryBudget(gigabytes: number, isPhone: boolean): number {
+  return (isPhone || gigabytes <= 2 ? 128 : gigabytes <= 4 ? 256 : 512) * 2 ** 20;
+}
+
+const budgetHere = (): number =>
+  memoryBudget((navigator as { deviceMemory?: number }).deviceMemory ?? 8, matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600);
 
 export class Runner {
   private worker = createWorker();
@@ -95,6 +118,7 @@ export class Runner {
   private listener: RunListener | undefined;
   private started = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private watch: ReturnType<typeof setInterval> | undefined;
   private waiting: AbortController | undefined;
   private isPaused = false;
   private readonly looks = new Map<number, (list: Shown[]) => void>();
@@ -112,10 +136,23 @@ export class Runner {
     this.listener = listener;
     this.forget();
     this.started = performance.now();
+    // A worker without memory ends without a word in some browsers. A statement of SQL runs in one piece, so it says nothing either.
+    let silent = 0;
+    if (files.find((f) => f.id === file)?.kind !== 'sql') {
+      this.watch = setInterval(() => {
+        if (this.isPaused || this.waiting) silent = 0;
+        else if (++silent >= SILENT_S) this.replace(LOST);
+      }, 1000);
+    }
     this.worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+      silent = 0;
       if (data.t === 'judged') return this.judging?.(data.verdict);
       if (data.id !== this.id) return;
       if (data.t === 'log') this.listener?.log(data.update);
+      else if (data.t === 'stopping') {
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => this.replace(), ROWS_MS);
+      }
       else if (data.t === 'ask') void this.ask(data.question);
       else if (data.t === 'paused') {
         this.isPaused = true;
@@ -128,9 +165,9 @@ export class Runner {
     };
     this.worker.onerror = (e) => {
       e.preventDefault();
-      this.replace(`The playground itself has a mistake: ${e.message}`);
+      this.replace(/memory/i.test(e.message) ? LOST : `The playground itself has a mistake: ${e.message}. The rows are those from before the run.`);
     };
-    this.worker.postMessage({ t: 'run', id: ++this.id, files, file, data, debug } satisfies Request);
+    this.worker.postMessage({ t: 'run', id: ++this.id, files, file, data, debug, memory: budgetHere() } satisfies Request);
   }
 
   private judging: ((verdict?: Verdict) => void) | undefined;
@@ -142,7 +179,7 @@ export class Runner {
     if (!this.worker.onmessage) return Promise.resolve(undefined);
     return new Promise((resolve) => {
       this.judging = (verdict) => (this.judging = undefined, resolve(verdict));
-      this.worker.postMessage({ t: 'judge', id: this.id, files, checks } satisfies Request);
+      this.worker.postMessage({ t: 'judge', id: this.id, files, checks, memory: budgetHere() } satisfies Request);
     });
   }
 
@@ -177,6 +214,7 @@ export class Runner {
     this.waiting = new AbortController();
     const answer = await this.listener!.ask(question, this.waiting.signal);
     if (id !== this.id || !this.running) return;
+    this.waiting = undefined;
     if (answer) this.worker.postMessage({ t: 'answer', id, answer } satisfies Request);
     else this.stop();
   }
@@ -192,11 +230,12 @@ export class Runner {
     this.worker = createWorker();
     this.judging?.();
     this.forget();
-    this.end(problem ? { kind: 'nothing', reason: problem } : { kind: 'stopped', ms: performance.now() - this.started });
+    this.end(problem ? { kind: 'nothing', reason: problem } : { kind: 'stopped', ms: performance.now() - this.started, isLost: true });
   }
 
   private end(outcome: Outcome, changes?: StoredData): void {
     clearTimeout(this.timer);
+    clearInterval(this.watch);
     this.timer = undefined;
     this.isPaused = false;
     this.waiting?.abort();

@@ -1,7 +1,7 @@
 // System.Char, System.String, System.Text.StringBuilder and System.Text.Encoding.
 // Source: the .NET API reference, learn.microsoft.com/en-us/dotnet/api/system.string and system.text.stringbuilder.
 
-import { checkLength, unsupported, type Context } from '../../runtime.ts';
+import { checkLength, checkList, unsupported, type Context } from '../../runtime.ts';
 import { define, type Clr, type Members } from '../types.ts';
 import { compareWords, fail, missing } from '../values.ts';
 import { elements } from './collections.ts';
@@ -111,18 +111,14 @@ function split(s: string, separators: (string | null)[] | null, count: number, o
   const isSpace = !separators?.length;
   const skipEmpty = (options & 1) === 1;
   if (count === 1) return skipEmpty && s === '' ? [] : [s];
+  if (!isSpace && !wanted.length) return skipEmpty && s === '' ? [] : [s];
   const parts: string[] = [];
   let from = 0;
-  for (let i = 0; i < s.length; ) {
-    // With several texts, the first one in the list wins, not the longest.
-    const length = isSpace ? (TESTS.IsWhiteSpace.test(s[i]) ? 1 : 0) : (wanted.find((w) => s.startsWith(w, i))?.length ?? 0);
-    if (!length) {
-      i++;
-      continue;
-    }
-    if (!skipEmpty || i > from) parts.push(s.slice(from, i));
-    i += length;
-    from = i;
+  // With several texts, the first one in the list wins, not the longest.
+  const separator = isSpace ? new RegExp(SPACE, 'g') : new RegExp(wanted.map((w) => w.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&')).join('|'), 'g');
+  for (let m; (m = separator.exec(s)); ) {
+    if (!skipEmpty || m.index > from) parts.push(s.slice(from, m.index));
+    from = m.index + m[0].length;
     if (parts.length === count - 1) break;
   }
   if (skipEmpty) {
@@ -145,7 +141,7 @@ function trim(s: string, chars: Clr | null | undefined, where: 'both' | 'start' 
 function replace(s: string, from: string | null, to: string | null): string {
   if (from === null) return missing('oldValue');
   if (from === '') return fail('ArgumentException', 'String cannot be of zero length.', 'oldValue');
-  const result = s.replaceAll(from, () => to ?? '');
+  const result = s.split(from).join(to ?? '');
   checkLength(result.length);
   return result;
 }
@@ -259,7 +255,13 @@ const STRING: Members = {
     return join(separator, list.slice(from, from + n));
   },
 };
-const chars = (s: string): Clr => ({ c: 'System.Char[]', v: { items: Array.from({ length: s.length }, (_, i) => ({ c: 'System.Char', v: s[i] })), sizes: [s.length] } });
+const CHARS = new Map<string, Clr>();
+function charOf(v: string): Clr {
+  let c = CHARS.get(v);
+  if (!c) CHARS.set(v, (c = { c: 'System.Char', v }));
+  return c;
+}
+const chars = (s: string): Clr => (checkList(s.length, 'array'), { c: 'System.Char[]', v: { items: Array.from({ length: s.length }, (_, i) => charOf(s[i])), sizes: [s.length] } });
 /** .NET Framework gives an empty text when the first value is null. */
 function joinObjects(separator: string | null, a: Clr, context: Context): string {
   const items = a.v.items as (Clr | null)[];
@@ -411,7 +413,7 @@ const encoding = (key: string): Clr => ({ c: ENCODING, v: { key } });
 
 export function encode(text: string, e: Clr): number[] {
   switch (e.v.key) {
-    case 'UTF8': return [...new TextEncoder().encode(text)];
+    case 'UTF8': return Array.from(new TextEncoder().encode(text));
     case 'ASCII': return Array.from({ length: text.length }, (_, i) => (text.charCodeAt(i) < 128 ? text.charCodeAt(i) : 63));
     default: return Array.from({ length: text.length }, (_, i) => [text.charCodeAt(i) & 255, text.charCodeAt(i) >> 8]).flat();
   }
@@ -444,7 +446,7 @@ define(ENCODING, {
     'string WebName { get; }': ([e]) => ENCODINGS[e.v.key].web,
     'string EncodingName { get; }': ([e]) => ENCODINGS[e.v.key].name,
     'int CodePage { get; }': ([e]) => ENCODINGS[e.v.key].page,
-    'byte[] GetBytes(string s)': ([e, s]) => (s === null ? missing('s') : bytes(encode(s, e))),
+    'byte[] GetBytes(string s)': ([e, s]) => (s === null ? missing('s') : (checkList(s.length, 'array'), bytes(encode(s, e)))),
     'byte[] GetBytes(char[] chars)': ([e, a]) => bytes(encode(itemsOf(present(a, 'chars') as Clr).join(''), e)),
     'int GetByteCount(string s)': ([e, s]) => (s === null ? missing('s') : encode(s, e).length),
     'string GetString(byte[] bytes)': ([e, a]) => decode(bytesOf(present(a, 'bytes') as Clr), e),

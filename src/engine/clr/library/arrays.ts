@@ -1,7 +1,7 @@
 // System.Array: an array of .NET, such as new System.String[2]().
 // Source: the .NET API reference, learn.microsoft.com/en-us/dotnet/api/system.array.
 
-import { unsupported } from '../../runtime.ts';
+import { replaceIn, unsupported } from '../../runtime.ts';
 import { clrType, define, isStruct, zeroOf, type Clr } from '../types.ts';
 import { clrEquals, fail, missing } from '../values.ts';
 import { known } from './basic.ts';
@@ -63,7 +63,7 @@ define('System.Array', {
     'System.Collections.IEnumerator GetEnumerator()': ([a]) => walk(a, '$walk'),
     'static void Sort(Array array)': ([a]) => {
       if (a === null) missing('array');
-      a.v.items.splice(0, a.v.items.length, ...sorted(oneDimension(a)));
+      replaceIn(a.v.items, 0, a.v.items.length, sorted(oneDimension(a)));
     },
     'static void Reverse(Array array)': ([a]) => void (a === null ? missing('array') : oneDimension(a).reverse()),
     'static int IndexOf(Array array, object value)': ([a, v]) => (a === null ? missing('array') : oneDimension(a).findIndex((x) => clrEquals(x, v))),
@@ -91,5 +91,5 @@ function copyItems(a: Clr | null, from: number, b: Clr | null, to: number, count
   if (from < 0 || to < 0) unsupported('copying an array from a position below 0');
   if (from + count > a.v.items.length) fail('ArgumentException', 'Source array was not long enough. Check srcIndex and length, and the array\'s lower bounds.');
   if (to + count > b.v.items.length) fail('ArgumentException', 'Destination array was not long enough. Check destIndex and length, and the array\'s lower bounds.');
-  b.v.items.splice(to, count, ...a.v.items.slice(from, from + count));
+  replaceIn(b.v.items, to, count, a.v.items.slice(from, from + count));
 }

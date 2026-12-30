@@ -18,7 +18,7 @@ Read this first in a new session. "Continue" means: go on with the first open st
    - Done, more of X++: label files, text files, tables that extend a table, views, tables with validity periods, simple forms.
    - Not started, needs a decision: accounts and cloud storage. See "Accounts: what to decide".
 
-10. **In work: version 2**, in six stages, on the branch develop-v2. "next" means the next stage. One stage at a time, then show it to the owner. See "Step 10: the stages".
+10. **In work: version 2**, in stages, on the branch develop-v2. "next" means the next stage. One stage at a time, then show it to the owner. See "Step 10: the stages".
 
 ## Step 10: the stages
 
@@ -38,6 +38,34 @@ The stages:
    - `npm run learn` fetches the code examples of Microsoft's X++ reference (learn.microsoft.com, dynamics365/fin-ops-core/dev-itpro/dev-ref, pages listed in dev-itpro/toc.json) into node_modules/.cache, runs them and counts the reasons why the others stop. Microsoft's texts do not go into the repo.
    - Baseline: 438 examples with code, 119 run as pasted, 221 with the methods put into a class.
    - Done when at least 221 run and each other one has a reason. "Runs" is not "right": compare the output where the page names it.
+
+   Before stage 3 come R1 to R4. Their goal: from 743 to 5,000 checked cases, more complex programs that run, strong limits, and an engine that never crashes or gives a silent wrong result. A stage of these is done when `npm test`, `npm run conformance` (743 right, 0 wrong), `npm run compatibility -- check`, `npm run stress` and `npm run build` pass, no older test was removed or made weaker, and this file is up to date. Commit in small steps, then show before and after numbers in a short table.
+
+- **R1, in work: strong engine.**
+   - Repair the causes of the slow cases. Keep an index between selects and update it on insert, update, delete, rollback and change of company. Targets on the owner's laptop: 100,000 times `container +=` under 2 s, a Map with 200,000 text keys under 2 s, 20,000 selects by key in 20,000 rows under 2 s.
+   - One memory budget for everything a program holds: texts, containers, collections, objects, rows, Infolog. At the limit the program ends with a plain message that names the line and the likely cause. Smaller budget on phones.
+   - No slice over 100 ms. Stop works within 300 ms, also inside of a large select, sort or insertDatabase.
+   - Raise a limit only where a measurement shows that it is safe: open calls (5,000), rows per table (100,000).
+   - If the worker still dies: the code stays, the rows are those from before the run, the page says what happened, and the next Run works.
+   - `npm run stress` with fixed time and memory limits, also in CI.
+- **R2, open: test system, first 2,500 cases.** One case is one program or expression with an answer that does not come from this engine. Each case stores its source. Never write an expected value by copying what the engine prints.
+   - Sources and targets for all 5,000: real compiler 743 (cannot grow without F&O); .NET 1,000 (588 exist), only where X++ and .NET mean the same; X++ select, join, group and set-based changes against node:sqlite 1,000 (the idea is in `tests/sql-compare.ts`, its 2,000 T-SQL queries do not count here); numbers, texts, dates, containers and collections against a second, separate and simple calculation in the tests 1,000; complex programs with an answer known from mathematics or worked out by hand 400; the same program written in two ways, or run normally and step by step in the debugger 400; code that must be refused and limits that must hold, with a page as source 457.
+   - Generated cases use a fixed seed. Cases that differ only in their numbers count once. If a source gives fewer good cases, report the lower total. Never fill up with weak ones.
+   - A wrong result found on the way: repair the engine, keep the case. If no source decides who is right, list it under "Unverified".
+   - `npm run cases` prints the count for each source, and right, wrong and left out. Test files run in parallel. The laptop has 8 GB memory. The whole CI run takes less than 5 minutes.
+- **R3, open: complex programs.**
+   - Language gaps found in real F&O code: a boolean as value of NoYes, `? :` with an anytype and another type, sleep, breakpoint, pack and unpack of Query and QueryRun.
+   - Practice tables with fields and relations: InventSum, InventDim, CustTrans, VendTrans, CustInvoiceJour, CustInvoiceTrans, LedgerJournalTable, LedgerJournalTrans, HcmWorker. Fields from github.com/microsoft/CDM (CC BY 4.0, name it in the README), rows made up, load only when used.
+   - Classes, each only as far as a source describes it: NumberSeq, SysDa, MenuFunction, FormJsonSerializer, CommaTextIo, UserConnection, SysExtensionAppClassFactory.
+   - Chain of Command and event handlers on the simple forms.
+   - Do not copy or guess Microsoft's business logic.
+   - Targets: 40 of 50 typical programs (now 16), all 10 complex ones (now 9), and 20 new programs of 150 to 400 lines with several classes, tables, transactions, events and unit tests, such as stock reservation, invoice matching and journal posting with rollback. Show the owner the list of the 20 before writing them.
+- **R4, open: up to 5,000, and proof.**
+   - Fill the remaining cases from the table in R2.
+   - Reliability run: every example, exercise and complex program 20 times in random order, with the same result each time.
+   - In the browser: Run, Stop, reload during a run, two tabs, offline, a file saved with the live version, 1366x768 and 375 px.
+   - README and COMPATIBILITY.md show the count for each source. Write "743 checked against the real compiler", never "5,000 checked against the real compiler".
+
 3. **Open: learning path.**
    - Chapters in order, from the first info to tables, Chain of Command, events, unit tests and forms. A lesson has at most 8 short sentences, one example that runs, and one exercise that checks itself.
    - The 26 exercises get their place in it. New ones for enum, switch, group by, delete, ttsabort, Query, Chain of Command, event handler, SysTestCase, form.

@@ -3,12 +3,16 @@
 import { decToFixed } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
 import {
-  aKind, anyToInt, anyToInt64, anyToReal, anyToText, element, EMPTY_CON, EMPTY_GUID, enumInfo, enumLabel, enumNumber, isBox, isClr, kindOf, newGuid, parseGuid, sameElement,
+  aKind, anyToInt, anyToInt64, anyToReal, anyToText, checkLength, element, EMPTY_CON, EMPTY_GUID, enumInfo, enumLabel, enumNumber, isBox, isClr, join, kindOf, MAX_ELEMENTS, newGuid, parseGuid, RunError, sameElement,
   textToReal, toInt32, unsupported, type Arr, type Box, type Con, type Context, type Kind, type Value,
 } from '../runtime.ts';
 import { ANYTYPE, CONTAINER, DATE, GUID, INT, INT64, REAL, STR, type Type } from '../types.ts';
-import { params, type Builtin } from './builtin.ts';
+import { inParts, params, type Builtin } from './builtin.ts';
 import { parseDate } from './dates.ts';
+import { cutAt } from './text.ts';
+
+/** So many elements of a container before the page gets its turn. */
+const PART = 16_384;
 
 const int = (v: Value): number => v as number;
 const items = (v: Value): Value[] => (v as Con).items;
@@ -249,7 +253,8 @@ export const VALUES: Builtin[] = [
     help: 'Puts elements into a container at a position.',
     run: ([c, start, ...elements]) => {
       const at = insideOf(c, start, 'conIns', 1) - 1;
-      return { items: [...items(c).slice(0, at), ...elements.map(element), ...items(c).slice(at)] };
+      const added: Con = { items: elements.map(element) };
+      return at === items(c).length ? join(c as Con, added) : join({ items: items(c).slice(0, at).concat(added.items) }, { items: items(c).slice(at) });
     },
   },
   {
@@ -261,7 +266,9 @@ export const VALUES: Builtin[] = [
     help: 'Replaces elements of a container from a position on.',
     run: ([c, start, ...elements]) => {
       const at = insideOf(c, start, 'conPoke', 1 - elements.length) - 1;
-      return { items: [...items(c).slice(0, at), ...elements.map(element), ...items(c).slice(at + elements.length)] };
+      const list = items(c).slice();
+      elements.forEach((v, i) => (list[at + i] = element(v)));
+      return { items: list };
     },
   },
   {
@@ -272,35 +279,44 @@ export const VALUES: Builtin[] = [
     run: ([c, start, n]) => {
       const at = insideOf(c, start, 'conDel', 1 - Math.max(1, int(n))) - 1;
       if (int(n) < 0) unsupported('conDel with a negative number');
-      return { items: [...items(c).slice(0, at), ...items(c).slice(at + int(n))] };
+      return { items: items(c).slice(0, at).concat(items(c).slice(at + int(n))) };
     },
   },
-  {
+  inParts({
     name: 'con2Str',
     global: true,
     params: params(['c', CONTAINER], ['sep?', STR]),
     returns: STR,
     help: 'Joins the elements of a container to a text, with a comma between them.',
-    run: ([c, separator = ','], { program }) => items(c).map((v) => anyToText(v, program)).join(separator as string),
-  },
-  {
+  }, function* ([c, separator = ','], { program }) {
+    const texts: string[] = [];
+    let length = 0;
+    for (const v of items(c)) {
+      const part = anyToText(v, program);
+      checkLength((length += part.length + (separator as string).length));
+      if (texts.push(part) % PART === 0) yield;
+    }
+    return texts.join(separator as string);
+  }),
+  inParts({
     name: 'str2Con',
     global: true,
     params: params(['_value', STR], ['_sep?', STR]),
     returns: CONTAINER,
     help: 'Cuts a text at each comma, or at another separator, and puts the parts into a container.',
-    run: ([t, separator = ',']) => {
-      if (t === '' || separator === '') return unsupported('str2Con with an empty text');
-      const parts = (t as string).split(separator as string);
-      return {
-        items: parts.map((p) => {
-          // Whole numbers become ints. No source says what happens to 007, to +5 or to a number with spaces around it.
-          if (/^(0|-?[1-9]\d{0,8})$/.test(p)) return Number(p);
-          return /^\s*[+-]?\d+\s*$/.test(p) ? unsupported(`str2Con with the number ${p.trim()} in this form`) : p;
-        }),
-      };
-    },
-  },
+  }, function* ([t, separator = ',']) {
+    if (t === '' || separator === '') return unsupported('str2Con with an empty text');
+    const parts: Value[] = yield* cutAt(t as string, separator as string, MAX_ELEMENTS + 1);
+    if (parts.length > MAX_ELEMENTS) throw new RunError('This container is longer than the playground allows (1 million elements).', 'limit');
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i] as string;
+      // Whole numbers become ints. No source says what happens to 007, to +5 or to a number with spaces around it.
+      if (/^(0|-?[1-9]\d{0,8})$/.test(p)) parts[i] = Number(p);
+      else if (/^\s*[+-]?\d+\s*$/.test(p)) unsupported(`str2Con with the number ${p.trim()} in this form`);
+      if (i % PART === PART - 1) yield;
+    }
+    return { items: parts };
+  }),
 ];
 
 function find(v: Value, program: Context['program'], by: 'label' | 'name', text: string, title: string): number {

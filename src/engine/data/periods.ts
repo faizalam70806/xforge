@@ -14,9 +14,10 @@ const { ValidTimeStateUpdate } = SYSTEM_ENUM;
 /** Today, or this second, in the form of the fields. */
 export const currentMoment = ({ isDay }: PeriodCode, { host }: Context): number => (isDay ? todayOf(host.now?.()) : secondsNow(host.now?.()));
 
-/** The rows whose period has a moment between these two. For one moment, both are the same. */
-export const validRows = (rows: Row[], { from, to }: PeriodCode, first: number, last: number): Row[] =>
-  rows.filter((row) => (row[from] as number) <= last && (row[to] as number) >= first);
+/** Does the period of the row have a moment between these two? For one moment, both are the same. */
+export const isValid = (row: Row, { from, to }: PeriodCode, first: number, last: number): boolean => (row[from] as number) <= last && (row[to] as number) >= first;
+
+const validRows = (rows: Row[], code: PeriodCode, first: number, last: number): Row[] => rows.filter((row) => isValid(row, code, first, last));
 
 type KeyOf = (row: Row) => string;
 

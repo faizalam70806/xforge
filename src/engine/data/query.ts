@@ -6,11 +6,11 @@ import type { BinaryOp } from '../ast.ts';
 import type { Program } from '../bytecode.ts';
 import { decAdd, decCompare, decDiv, decFromInt, decMul, decNeg, decSub, type Dec } from '../decimal.ts';
 import {
-  compareText, fromAny, RunError, toAny, truthOf, unsupported, type Con, type Context, type Cursor, type Rec, type Value,
+  compareText, fromAny, RunError, toAny, truthOf, unsupported, type Con, type Context, type Cursor, type Rec, type Steps, type Value,
 } from '../runtime.ts';
 import { DATAAREAID, fieldAt, RECID, RECVERSION, TABLEID, type TableCode } from '../tables.ts';
-import { currentMoment, validRows } from './periods.ts';
-import { classOfTable, clearRecord, declaredOf, isKind, isTemporary, newRecord, realTable, rowsOf, type Row } from './store.ts';
+import { currentMoment, isValid } from './periods.ts';
+import { classOfTable, clearRecord, declaredOf, isKind, isTemporary, newRecord, PART, realTable, rowsOf, rowsWith, sameValue, type Row, type Rows } from './store.ts';
 
 /** A calculation over the rows of a search. Types are those of typeKey, without the length of a text. */
 export type Term =
@@ -296,15 +296,37 @@ function lookup(term: Term, source: number): { at: number; type: string; other: 
   return undefined;
 }
 
-const hash = (v: Value): Value => (typeof v === 'string' ? v.toLowerCase() : v);
-
 /** The table that a select into this variable looks at. */
 function searched(program: Program, rec: Rec): TableCode {
   return rec.b.declared === undefined ? realTable(program, rec) : program.classes[rec.b.declared].table!;
 }
 
+/** The types whose values an index can find. Two reals can be the same with another number of places. */
+const HAS_INDEX = new Set(['str', 'int', 'int64', 'enum', 'date', 'utcdatetime']);
+/** So many rows are looked at faster than an index is made. */
+const FEW = 8;
+
+const TUPLE_BYTES = 56;
+
+/** Where a search finds the rows of one of its tables. */
+interface Source {
+  join: JoinKind;
+  /** The rows of the table, or those of a view. */
+  rows: { readonly size: number; values(): Iterable<Row> };
+  /** Set when an index can find rows. */
+  table?: { code: TableCode; rows: Rows };
+  /** Does the row count at all: is it of this table, valid now, and of the right company? */
+  takes?: (row: Row) => boolean;
+  /** All rows that count. Made when the search needs them a second time. */
+  all?: Row[];
+  test?: Eval;
+  find: { at: number; value: Eval }[];
+  /** The outer joins that the where of this one looks at. */
+  outer: number[];
+}
+
 /** Finds all records that a plan wants, in their order. */
-export function search(plan: QueryPlan, params: Value[], buffers: Rec[], context: Context): Tuple[] {
+export function* search(plan: QueryPlan, params: Value[], buffers: Rec[], context: Context, totals?: Groups): Steps<Tuple[]> {
   const { program, state } = context;
   const tables = buffers.map((b) => searched(program, b));
   plan.sources.forEach(({ table }, i) => {
@@ -312,87 +334,124 @@ export function search(plan: QueryPlan, params: Value[], buffers: Rec[], context
   });
   const { companies } = plan;
   const wanted = typeof companies === 'number' ? new Set((params[companies] as Con).items.map((v) => String(v).toLowerCase())) : undefined;
-  const all = buffers.map((buffer, i): Row[] => {
-    let list = tables[i].view && !isTemporary(program, buffer) ? viewRows(tables[i], context) : [...rowsOf(context, buffer).values()];
-    if (tables[i].kinds) list = list.filter((row) => isKind(tables[i], row));
-    const { periods } = tables[i];
+  const sources: Source[] = [];
+  for (const [i, { join, where }] of plan.sources.entries()) {
+    const table = tables[i];
+    const isView = table.view !== undefined && !isTemporary(program, buffers[i]);
+    const rows = isView ? yield* viewRows(table, context) : rowsOf(context, buffers[i]);
+    const takes: ((row: Row) => boolean)[] = [];
+    if (table.kinds) takes.push((row) => isKind(table, row));
+    const { periods } = table;
     if (periods && plan.validTime !== 'all') {
       const now = currentMoment(periods, context);
       const [first, last] = plan.validTime?.map((at) => params[at] as number) ?? [now, now];
-      list = validRows(list, periods, first, last);
+      takes.push((row) => isValid(row, periods, first, last));
     }
-    if (!tables[i].company || companies === 'all') return list;
-    return list.filter((row) => (wanted ? wanted.has(row[DATAAREAID] as string) : row[DATAAREAID] === state.company));
-  });
-  const sources = plan.sources.map((source, i) => {
-    const terms = source.where ? parts(source.where) : [];
-    const known = terms.map((t) => lookup(t, i)).find((l) => l !== undefined && (l.type === 'str' || l.type.startsWith('int') || l.type === 'enum'));
-    const outer = plan.sources.flatMap((s, j) => (s.join === 'outer' && j < i && terms.some((t) => uses(t, j)) ? [j] : []));
-    return {
-      join: source.join, rows: all[i], outer,
-      test: source.where && prepare(source.where, params, tables, program),
-      find: known && all[i].length > 8 ? { at: known.at, value: prepare(known.other, params, tables, program), index: undefined as Map<Value, Row[]> | undefined } : undefined,
-    };
-  });
+    if (table.company && companies !== 'all') takes.push(wanted ? (row) => wanted.has(row[DATAAREAID] as string) : (row) => row[DATAAREAID] === state.company);
+    const terms = where ? parts(where) : [];
+    sources.push({
+      join, rows: isView ? { size: (rows as Row[]).length, values: () => rows as Row[] } : (rows as Rows),
+      table: isView ? undefined : { code: table, rows: rows as Rows },
+      takes: takes.length > 1 ? (row) => takes.every((t) => t(row)) : takes[0],
+      test: where && prepare(where, params, tables, program),
+      find: terms.flatMap((t) => {
+        const known = lookup(t, i);
+        return known && HAS_INDEX.has(plain(known.type)) ? [{ at: known.at, value: prepare(known.other, params, tables, program) }] : [];
+      }),
+      outer: plan.sources.flatMap((s, j) => (s.join === 'outer' && j < i && terms.some((t) => uses(t, j)) ? [j] : [])),
+    });
+  }
 
   let work = 0;
-  const candidates = (i: number, tuple: Tuple): Row[] => {
-    const { find, rows, outer } = sources[i];
+  /** The rows that an index finds, or nothing when all rows have to be looked at. */
+  function* byIndex({ find, rows, outer, table }: Source, tuple: Tuple): Steps<Row[] | undefined> {
     // A condition on a record that an outer join did not find never holds.
     if (outer.some((j) => tuple[j] === null)) return [];
-    if (!find) return rows;
-    if (!find.index) {
-      find.index = new Map();
-      for (const row of rows) {
-        const key = hash(row[find.at]);
-        const list = find.index.get(key);
-        if (list) list.push(row);
-        else find.index.set(key, [row]);
-      }
-    }
-    return find.index.get(hash(find.value(tuple))) ?? [];
-  };
-  const found: Tuple[] = [];
-  const grouped = plan.aggregates.length > 0 || plan.group.length > 0;
-  const enough = plan.order.length || grouped ? Infinity : (plan.first ?? Infinity);
-  const tuple: Tuple = buffers.map(() => null);
-
-  /** Goes through the rows of a source. Gives back whether one of them led to a record. */
-  const visit = (i: number): boolean => {
-    if (i === sources.length) return true;
-    const { join, test } = sources[i];
-    let any = false;
-    for (const row of candidates(i, tuple)) {
-      if (++work > MAX_WORK) throw new RunError('This search looks at more records than the playground allows (30 million). Does a join need a where?', 'limit');
-      tuple[i] = row;
-      if (test && !test(tuple)) continue;
-      if (join === 'exists' || join === 'notexists') {
-        // What follows an exists join belongs to it.
-        if (visit(i + 1)) any = true;
-        if (any) break;
+    if (!table || rows.size <= FEW) return undefined;
+    let best: Row[] | undefined;
+    for (const { at, value } of find) {
+      let wanted: Value;
+      try {
+        wanted = value(tuple);
+      } catch {
+        // The where can have a condition in front of this one that keeps the error from happening.
         continue;
       }
-      if (step(i + 1)) any = true;
-      if (found.length >= enough) break;
+      const list = yield* rowsWith(table.code, table.rows, at, wanted);
+      if (list && (!best || list.length < best.length)) best = list;
+      if (best && best.length <= FEW) return best;
     }
+    return best;
+  }
+  const found: Tuple[] = [];
+  const isGrouped = plan.aggregates.length > 0 || plan.group.length > 0;
+  // Totals need no list of what they add up.
+  const groups = totals ?? (isGrouped ? new Groups((t) => plan.group.map(({ source, at }) => t[source]?.[at] ?? null), plan.aggregates, tables) : undefined);
+  const add = (t: Tuple): void => void (groups ? groups.add(t) : found.push(t.slice()));
+  const enough = plan.order.length || groups ? Infinity : (plan.first ?? Infinity);
+  const tuple: Tuple = buffers.map(() => null);
+  // They may fill a quarter of the memory that a program has.
+  const most = Math.floor(state.memory.budget / 4 / (TUPLE_BYTES + 8 * buffers.length));
+
+  /** Goes through the rows of a source. Gives back whether one of them led to a record. */
+  function* visit(i: number): Steps<boolean> {
+    const source = sources[i];
+    const { join, test, takes } = source;
+    const isLast = i === sources.length - 1;
+    const isExists = join === 'exists' || join === 'notexists';
+    let any = false;
+    let isWhole = true;
+    const some = yield* byIndex(source, tuple);
+    const isKnown = !some && source.all !== undefined;
+    // The rows that count, for the next time that this goes through all of them.
+    const all: Row[] | undefined = i > 0 && takes && !some && !isKnown ? [] : undefined;
+    for (const row of some ?? source.all ?? source.rows.values()) {
+      if (++work % PART === 0) {
+        if (work > MAX_WORK) throw new RunError('This search looks at more records than the playground allows (30 million). Does a join need a where?', 'limit');
+        if ((groups?.all.size ?? found.length) > most) throw new RunError(`This search finds more records than the playground can hold (${most.toLocaleString('en')}). Does a join need a where?`, 'limit');
+        yield;
+      }
+      if (takes && !isKnown && !takes(row)) continue;
+      all?.push(row);
+      tuple[i] = row;
+      if (test && !test(tuple)) continue;
+      if (isExists) {
+        // What follows an exists join belongs to it.
+        if (isLast || (yield* visit(i + 1))) {
+          any = true;
+          isWhole = false;
+          break;
+        }
+        continue;
+      }
+      if (isLast) {
+        add(tuple);
+        any = true;
+      } else if (yield* step(i + 1)) any = true;
+      if (found.length >= enough) {
+        isWhole = false;
+        break;
+      }
+    }
+    if (all && isWhole) source.all = all;
     tuple[i] = null;
     if (join === 'notexists') return !any;
-    if (join === 'outer' && !any) return step(i + 1);
+    if (join === 'outer' && !any) return yield* step(i + 1);
     return any;
-  };
-  const step = (i: number): boolean => {
+  }
+  function* step(i: number): Steps<boolean> {
     const next = sources[i]?.join;
-    if (next !== undefined && next !== 'exists' && next !== 'notexists') return visit(i);
-    if (next !== undefined && !visit(i)) return false;
-    found.push(tuple.slice());
+    if (next !== undefined && next !== 'exists' && next !== 'notexists') return yield* visit(i);
+    if (next !== undefined && !(yield* visit(i))) return false;
+    add(tuple);
     return true;
-  };
-  step(0);
+  }
+  yield* step(0);
 
-  const records = grouped ? aggregate(plan, found, buffers, tables, program) : found;
+  let records = isGrouped ? yield* recordsOf(groups!, plan, buffers, program) : found;
   if (plan.order.length) {
     const order = plan.order.map((o) => ({ ...o, type: plain(fieldType(tables[o.source], o.at)), empty: program.classes[declaredOf(buffers[o.source])].fields[o.at] }));
-    records.sort((a, b) => {
+    records = yield* sortInParts(records, (a, b) => {
       for (const { source, at, desc, type, empty } of order) {
         const [x, y] = [a[source], b[source]].map((row) => (row ? row[at] : empty));
         // A database puts the records without a partner first.
@@ -405,77 +464,130 @@ export function search(plan: QueryPlan, params: Value[], buffers: Rec[], context
   return plan.first !== undefined && records.length > plan.first ? records.slice(0, plan.first) : records;
 }
 
+/** Sorts without changing the order of equal elements, in parts. */
+export function* sortInParts<T>(list: T[], compare: (a: T, b: T) => number): Steps<T[]> {
+  if (list.length <= PART) return list.sort(compare);
+  let runs: T[][] = [];
+  for (let i = 0; i < list.length; i += PART) {
+    runs.push(list.slice(i, i + PART).sort(compare));
+    yield;
+  }
+  while (runs.length > 1) {
+    const next: T[][] = [];
+    for (let i = 0; i < runs.length; i += 2) {
+      const [a, b] = [runs[i], runs[i + 1] ?? []];
+      const result: T[] = [];
+      let x = 0;
+      let y = 0;
+      while (x < a.length && y < b.length) {
+        result.push(compare(a[x], b[y]) <= 0 ? a[x++] : b[y++]);
+        if (result.length % PART === 0) yield;
+      }
+      while (x < a.length) result.push(a[x++]);
+      while (y < b.length) result.push(b[y++]);
+      next.push(result);
+    }
+    runs = next;
+  }
+  return runs[0];
+}
+
 /** Rows with the same key are in the same group. */
-const groupKey = (values: Value[]): string => JSON.stringify(values.map((v) => (typeof v === 'object' && v !== null && 'm' in v ? `${v.m}e${v.s}` : typeof v === 'object' ? null : `${typeof v} ${hash(v)}`)));
+const groupKey = (values: Value[]): string => JSON.stringify(values.map((v) => (typeof v === 'object' && v !== null && 'm' in v ? `${v.m}e${v.s}` : typeof v === 'object' ? null : `${typeof v} ${sameValue(v)}`)));
+
+interface Group {
+  first?: Tuple;
+  /** For each total: how many values there are, and their sum or the smallest or largest one. */
+  counts: number[];
+  values: Value[];
+}
+
+/** Adds up what a search finds, group by group. */
+class Groups {
+  readonly all = new Map<string, Group>();
+  private readonly keyOf: (tuple: Tuple) => Value[];
+  private readonly totals: { source: number; at: number; fn: Aggregate; type: string }[];
+
+  constructor(keyOf: (tuple: Tuple) => Value[], totals: (PlanField & { fn: Aggregate })[], tables: TableCode[]) {
+    this.keyOf = keyOf;
+    this.totals = totals.map((t) => ({ ...t, type: plain(fieldType(tables[t.source], t.at)) }));
+  }
+
+  /** Without records, count still gives 0. */
+  addEmpty(): void {
+    this.all.set('', { counts: this.totals.map(() => 0), values: this.totals.map(() => null) });
+  }
+
+  add(tuple: Tuple): void {
+    const key = groupKey(this.keyOf(tuple));
+    let group = this.all.get(key);
+    if (!group) this.all.set(key, (group = { first: tuple.slice(), counts: this.totals.map(() => 0), values: this.totals.map(() => null) }));
+    const { counts, values } = group;
+    for (let i = 0; i < counts.length; i++) {
+      const { source, at, fn, type } = this.totals[i];
+      const row = tuple[source];
+      if (!row) continue;
+      const v = row[at];
+      if (counts[i]++ === 0) values[i] = fn === 'count' ? null : fn === 'minof' || fn === 'maxof' || type === 'real' ? v : BigInt(v as number | bigint);
+      else if (fn === 'minof' || fn === 'maxof') {
+        if (compareValues(type, values[i], v) * (fn === 'minof' ? 1 : -1) > 0) values[i] = v;
+      } else if (fn !== 'count') values[i] = type === 'real' ? decAdd(values[i] as Dec, v as Dec) : (values[i] as bigint) + BigInt(v as number | bigint);
+    }
+  }
+
+  /** The total with this number, or a value for a group without any. */
+  total({ counts, values }: Group, i: number, empty: Value): Value {
+    const { fn, type } = this.totals[i];
+    const count = counts[i];
+    if (fn === 'count') return type === 'int64' ? BigInt(count) : type === 'int' ? count : decFromInt(count);
+    if (!count) return empty;
+    if (fn === 'minof' || fn === 'maxof') return values[i];
+    if (type === 'real') return fn === 'sum' ? values[i] : decDiv(values[i] as Dec, decFromInt(count));
+    const result = fn === 'sum' ? (values[i] as bigint) : (values[i] as bigint) / BigInt(count);
+    return whole(type === 'int' ? Number(result) : result, type);
+  }
+}
 
 /** The number that F&O gives each row of a view with totals. */
 const TOTAL_RECID = 1010n;
 
 /** The rows of a view, for all companies. The tables behind it can be views too. */
-export function viewRows({ id, view, company }: TableCode, context: Context): Row[] {
+export function* viewRows({ id, view, company }: TableCode, context: Context): Steps<Row[]> {
   const { program } = context;
   const { sources, fields } = view!;
   const plan: QueryPlan = { sources: sources.map(({ where }) => ({ join: 'inner', where })), aggregates: [], group: [], order: [], companies: 'all', validTime: 'all', forUpdate: false, pessimistic: false };
-  const found = search(plan, [], sources.map(({ cls }) => newRecord(program, cls)), context);
+  const buffers = sources.map(({ cls }) => newRecord(program, cls));
   const own = (recId: Value, area: Value, values: Value[]): Row => [recId, id, area, 1, 0, '', 0, '', ...values];
   const areaOf = ([first]: Tuple): Value => (company ? first![DATAAREAID] : '');
-  if (fields.every((f) => !f.fn)) return found.map((tuple) => own(tuple[0]![RECID], areaOf(tuple), fields.map(({ source, at }) => tuple[source]![at])));
-  const groups = new Map<string, Tuple[]>();
-  for (const tuple of found) {
-    const key = groupKey([areaOf(tuple), ...fields.flatMap(({ source, at, fn }) => (fn ? [] : [tuple[source]![at]]))]);
-    const list = groups.get(key);
-    if (list) list.push(tuple);
-    else groups.set(key, [tuple]);
-  }
-  return [...groups.values()].map((list) => own(TOTAL_RECID, areaOf(list[0]), fields.map(({ source, at, fn }) => {
-    if (!fn) return list[0][source]![at];
-    const table = program.classes[sources[source].cls].table!;
-    return calculate(fn, list.map((tuple) => tuple[source]![at]), plain(fieldType(table, at)), null);
-  })));
-}
-
-/** One record per group. It has only the fields of the group and the results. */
-function aggregate(plan: QueryPlan, found: Tuple[], buffers: Rec[], tables: TableCode[], program: Program): Tuple[] {
-  const groups = new Map<string, Tuple[]>();
-  for (const tuple of found) {
-    const key = groupKey(plan.group.map(({ source, at }) => tuple[source]?.[at] ?? null));
-    const list = groups.get(key);
-    if (list) list.push(tuple);
-    else groups.set(key, [tuple]);
-  }
-  // Without records, count still gives 0. The reference: the other functions then give no record.
-  if (!found.length && !plan.group.length && plan.aggregates.some((a) => a.fn === 'count')) groups.set('', []);
-  return [...groups.values()].map((list) => {
-    const result = buffers.map((b) => program.classes[declaredOf(b)].fields.slice());
-    for (const { source, at } of plan.group) result[source][at] = list[0]?.[source]?.[at] ?? result[source][at];
-    for (const { source, at, fn } of plan.aggregates) {
-      const values = list.flatMap((tuple) => (tuple[source] ? [tuple[source][at]] : []));
-      result[source][at] = calculate(fn, values, plain(fieldType(tables[source], at)), result[source][at]);
-    }
-    return result;
+  const totals = fields.flatMap(({ source, at, fn }) => (fn ? [{ source, at, fn }] : []));
+  if (!totals.length) return (yield* search(plan, [], buffers, context)).map((tuple) => own(tuple[0]![RECID], areaOf(tuple), fields.map(({ source, at }) => tuple[source]![at])));
+  const groups = new Groups((tuple) => [areaOf(tuple), ...fields.flatMap(({ source, at, fn }) => (fn ? [] : [tuple[source]![at]]))], totals, sources.map(({ cls }) => program.classes[cls].table!));
+  yield* search(plan, [], buffers, context, groups);
+  return [...groups.all.values()].map((group) => {
+    let n = 0;
+    return own(TOTAL_RECID, areaOf(group.first!), fields.map(({ source, at, fn }) => (fn ? groups.total(group, n++, null) : group.first![source]![at])));
   });
 }
 
-function calculate(fn: Aggregate, values: Value[], type: string, empty: Value): Value {
-  if (fn === 'count') return type === 'int64' ? BigInt(values.length) : type === 'int' ? values.length : decFromInt(values.length);
-  if (!values.length) return empty;
-  if (fn === 'minof' || fn === 'maxof') {
-    return values.reduce((a, b) => (compareValues(type, a, b) * (fn === 'minof' ? 1 : -1) <= 0 ? a : b));
+/** One record per group. It has only the fields of the group and the results. */
+function* recordsOf(groups: Groups, plan: QueryPlan, buffers: Rec[], program: Program): Steps<Tuple[]> {
+  // The reference: the other functions then give no record.
+  if (!groups.all.size && !plan.group.length && plan.aggregates.some((a) => a.fn === 'count')) groups.addEmpty();
+  const records: Tuple[] = [];
+  for (const group of groups.all.values()) {
+    const result = buffers.map((b) => program.classes[declaredOf(b)].fields.slice());
+    for (const { source, at } of plan.group) result[source][at] = group.first?.[source]?.[at] ?? result[source][at];
+    plan.aggregates.forEach(({ source, at }, i) => (result[source][at] = groups.total(group, i, result[source][at])));
+    if (records.push(result) % PART === 0) yield;
   }
-  if (type === 'real') {
-    const sum = (values as Dec[]).reduce(decAdd);
-    return fn === 'sum' ? sum : decDiv(sum, decFromInt(values.length));
-  }
-  const sum = values.reduce((a: bigint, b) => a + BigInt(b as number | bigint), 0n);
-  const result = fn === 'sum' ? sum : sum / BigInt(values.length);
-  return whole(type === 'int' ? Number(result) : result, type);
+  return records;
 }
 
 // ---- cursors: the records that a program goes through
 
-export function openCursor(plan: QueryPlan, params: Value[], buffers: Rec[], context: Context): Cursor {
+export function* openCursor(plan: QueryPlan, params: Value[], buffers: Rec[], context: Context): Steps<Cursor> {
   const cursor: Cursor = {
-    rows: search(plan, params, buffers, context), at: 0, buffers,
+    rows: yield* search(plan, params, buffers, context), at: 0, buffers,
     fields: plan.aggregates.length || plan.group.length ? buffers.map(() => undefined) : plan.sources.map((s) => s.fields),
     update: plan.forUpdate, pessimistic: plan.pessimistic,
   };
