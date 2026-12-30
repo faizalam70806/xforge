@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ALL_SYSTEM_FILES } from '../src/engine/system/files.ts';
+import { countsOf } from './cases/case.ts';
 import { loadCases, runCase, type Case } from './conformance/cases.ts';
 import { run } from './helpers.ts';
 import { nameOf, PUBLIC, trackUse } from './used.ts';
@@ -157,6 +158,7 @@ const functions = PUBLIC.filter((b) => !b.cls).map((b) => b.name).sort((a, b) =>
 const classes = [...new Set(PUBLIC.filter((b) => !NO_SOURCE.has(nameOf(b))).flatMap((b) => b.cls ?? []))].sort((a, b) => a.localeCompare(b));
 const members = (cls: string, isReal: boolean): string => code(PUBLIC.filter((b) => b.cls === cls && !NO_SOURCE.has(nameOf(b)) && real.has(nameOf(b)) === isReal).map((b) => b.name));
 
+const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 const line = (title: string, r: typeof rows.free): string => `| ${title} | ${r.all} | ${r.pass} | ${r.skip} | 0 |`;
 const text = `# Compatibility
 
@@ -179,6 +181,14 @@ ${line('Without Dynamics 365', rows.free)}
 ${line('With tables or classes of Dynamics 365', rows.tables)}
 
 ${refused} of the snippets with the same result are code that the real compiler refuses. The playground refuses it too.
+
+## The other sources
+
+The snippets cannot grow without an F&O environment. So more programs and expressions are checked against sources that do not come from this project's engine (\`npm run cases\`):
+
+${countsOf(readme)}
+
+No case gives a different result. **Only the ${passed.length} of the first line were checked against the real compiler.** The others show that the engine does what their source says.
 
 ## Language
 
@@ -227,7 +237,6 @@ ${[...reasons].map(([reason, names]) => `- ${names.map((n) => `\`${n}\``).join('
 `;
 
 // The README repeats these two numbers.
-const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 for (const n of [passed.length, rows.free.skip + rows.tables.skip]) {
   if (!readme.includes(`| ${n} |`)) throw new Error(`The table in README.md needs the number ${n}.`);
 }

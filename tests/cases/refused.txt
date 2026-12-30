@@ -2175,3 +2175,27 @@ s.go();
 => two x
 => one x
 => one x
+
+### const-container-of-variable | xpp-variables-data-types: a const container is made of constants
+int second = 2;
+const container Pair = [1, second]; //! const container Pair = [1, 2];
+
+### const-container-changed | xpp-variables-data-types: a const container keeps its value
+const container Pair = [1, 2];
+Pair += 3; //! info(con2Str(Pair));
+
+### const-object | xpp-variables-data-types: the only constant value of an Object is null
+const Object Nothing = new List(Types::Integer); //! const Object Nothing = null;
+
+### limit-const-container | xpp-variables-data-types: a const can be a container of constants, and an Object that is null
+class Fixed
+{
+    public const container Pair = [1, "a", [2, 3]];
+    public const Object Nothing = null;
+}
+const int Two = 2;
+const container Own = [Two, Two + 1];
+info(strFmt("%1 %2 %3", conLen(Fixed::Pair), conPeek(Fixed::Pair, 2), Fixed::Nothing == null ? "null" : "object"));
+info(con2Str(Own));
+=> 3 a null
+=> 2,3

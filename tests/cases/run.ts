@@ -8,8 +8,9 @@
 
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { shapeOf, type Kind } from './case.ts';
+import { countsOf, shapeOf, type Kind } from './case.ts';
 
 const KINDS: Record<string, () => Promise<{ default: Kind }>> = {
   compiler: () => import('./compiler.ts'),
@@ -102,4 +103,13 @@ if (child) {
     }
   }
   if (sum('wrong')) process.exitCode = 1;
+  if (!wish) {
+    // The README shows these numbers, and COMPATIBILITY.md takes them from there.
+    const shown = countsOf(readFileSync(new URL('../../README.md', import.meta.url), 'utf8')).split('\n').slice(2).map((l) => l.split('|').slice(2, 4).map((c) => c.trim()).join(' / '));
+    const real = [...list.map((c) => [c.right, c.left]), [sum('right'), sum('left')]].map((c) => c.map((n) => n.toLocaleString('en')).join(' / '));
+    if (shown.join() !== real.join()) {
+      console.error(`The table in README.md is out of date. It needs (same result / left out): ${real.join(', ')}`);
+      process.exitCode = 1;
+    }
+  }
 }

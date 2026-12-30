@@ -228,7 +228,11 @@ function isConstant(e: Expr): boolean {
     case 'bool':
     case 'date':
     case 'datetime':
+    case 'null':
       return true;
+    // Learn, "Variables and data types": const container Pair = [1, 2]; const Object Nothing = null;
+    case 'container':
+      return e.items.every(isConstant);
     case 'name':
       return e.constant === true;
     case 'static':

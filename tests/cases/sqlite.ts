@@ -570,7 +570,7 @@ function queries(dice: Dice): Omit<Case, 'id'> | undefined {
 }
 
 const kind: Kind = {
-  title: 'SQLite: select, join, group, queries, SysDa, views, set-based changes, loops over rows, and T-SQL',
+  title: 'SQLite: select, join, group, queries, views, many rows, T-SQL',
   goal: 1000,
   cases: () => [...generate('select', 200, selects), ...generate('group', 120, groups), ...generate('change', 140, changes), ...generate('record', 80, records), ...generate('query', 100, queries), ...more()],
 };

@@ -112,3 +112,10 @@ export function sameLines(here: string[], there: string[]): Verdict {
 }
 
 export const LEARN = 'https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/';
+
+/** The table in the README with the number of cases for each source. */
+export function countsOf(readme: string): string {
+  const table = /^\| Where the right answer comes from \|.*\n(?:\|.*\n)+/m.exec(readme);
+  if (!table) throw new Error('README.md has no table with the sources of the answers');
+  return table[0].trimEnd();
+}

@@ -20,6 +20,24 @@ A function counts as checked when at least one snippet that uses it gives the ri
 
 54 of the snippets with the same result are code that the real compiler refuses. The playground refuses it too.
 
+## The other sources
+
+The snippets cannot grow without an F&O environment. So more programs and expressions are checked against sources that do not come from this project's engine (`npm run cases`):
+
+| Where the right answer comes from | Same result | Left out |
+| --- | --: | --: |
+| The real X++ compiler, see above | 744 | 73 |
+| .NET 8, for the .NET types | 1,005 | 27 |
+| SQLite, for select, join, group by, queries, views, changes of many rows and T-SQL | 1,010 | 0 |
+| A second, simple calculation in the tests: numbers, texts, dates, collections, programs | 1,006 | 4 |
+| Mathematics, the standard library of Python, or worked out by hand | 283 | 0 |
+| The same work written in two ways, or done step by step in the debugger | 429 | 2 |
+| Pages that say what the compiler refuses, and limits | 325 | 10 |
+| Results that Microsoft has written on its pages | 236 | 12 |
+| All | 5,038 | 128 |
+
+No case gives a different result. **Only the 744 of the first line were checked against the real compiler.** The others show that the engine does what their source says.
+
 ## Language
 
 The number says how many snippets with the same result use this part of the language.

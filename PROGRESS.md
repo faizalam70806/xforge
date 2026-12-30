@@ -82,7 +82,7 @@ The stages:
       19. Order desk: a form with a grid, buttons and event handlers.
       20. Report at the end of a month: aging, best customers, CSV, compared with SQLite.
    - Done on 2026-12-30, see "State of R3". The target of 40 typical programs was not reached: 27 of 50.
-- **R4, open: up to 5,000, and proof.**
+- **R4, done: 5,038 cases, and proof.** See "State of R4".
    - Fill the remaining cases from the table in R2.
    - Reliability run: every example, exercise and complex program 20 times in random order, with the same result each time.
    - In the browser: Run, Stop, reload during a run, two tabs, offline, a file saved with the live version, 1366x768 and 375 px.
@@ -203,6 +203,37 @@ Gaps that the cases showed, for R3 or later: `retry` together with `finally`; `?
 - **What the other 23 typical programs need:** Microsoft's own business code (SalesFormLetter, ledger journals, dimensions, createLine, the standard forms), a server (batch, HttpClient, workflow, files of the browser), or a source that nobody has found (CommaTextIo in quotes, MenuFunction). One of them is wrong X++: its attribute does not implement SysExtensionIAttribute.
 - **Unverified since R3:** a number of a continuous sequence after abort() comes first again. Handlers of form events run after the code behind super() in the form. The order of members in JSON is known from one payload that Microsoft's support team shows. A test with an expected message passes when the last error in the Infolog has this text.
 
+### State of R4
+
+`npm run cases` on 2026-12-30, 18 s on the owner's laptop. `npm run cases` fails when the table in the README has other numbers, and COMPATIBILITY.md takes its table from there.
+
+| Where the answer comes from | File in `tests/cases` | After R3 | Right | Wrong | Left out | Goal |
+| --- | --- | --: | --: | --: | --: | --: |
+| the real X++ compiler | `compiler.ts` | 744 | 744 | 0 | 73 | 743 |
+| .NET 8 | `dotnet.ts`, `tests/dotnet/cases.txt` | 759 | 1,005 | 0 | 27 | 1,000 |
+| SQLite | `sqlite.ts`, `sqlite-more.ts` | 640 | 1,010 | 0 | 0 | 1,000 |
+| a second calculation | `second*.ts` | 576 | 1,006 | 0 | 4 | 1,000 |
+| mathematics, Python or by hand | `known.txt`, `business.txt`, `python.txt`, `tests/programs` | 174 | 283 | 0 | 0 | 400 |
+| two ways, or step by step | `twice.ts`, `pairs.txt` | 429 | 429 | 0 | 2 | 400 |
+| must be refused, limits | `refused.txt` | 185 | 325 | 0 | 10 | 457 |
+| written on Microsoft's pages | `documented.txt` | 236 | 236 | 0 | 12 | none |
+| All | | 3,743 | 5,038 | 0 | 128 | 5,000 |
+
+- **Only 744 of them were checked against the real compiler.** The rest shows that the engine does what another source says. It is no proof for F&O.
+- **Two kinds are below their goal:** 283 of 400 and 325 of 457. More programs of these kinds would have repeated what is there. Kinds with a generator give the difference.
+- **Python** (`python.ts`, `python.txt`): each program does by hand what the standard library of Python does, such as MD5, calendars, statistics and fractions. `node tests/cases/python.ts --write` asks python3 again. 15 programs were thrown away, because another case does the same work.
+- **Do the new cases notice a mistake?** Tried one at a time: sum of a view (6 cases wrong), notexists (85), notexists in SysDa (15), the last day of a month (55), `&&` turned round (the run does not end).
+- **Reliability** (`tests/repeat.ts`): 32 examples, 26 exercises with the solution and with the first code, and 20 business programs are 124 different runs. 20 rounds in random order, 2,480 runs in one process, gave the same messages, errors, steps and rows each time. The clock stands still in this test: rows keep the time at which they were made, and that was the only difference with the real clock.
+- **In the browser** (the build of this state, at 1366x768 and 375 px, light and dark): a file that the live version had saved opens after the update and says the same. Stop ends an endless loop with inserts after 28 ms, and its finished transactions stay. A reload in the middle of a run brings back the code and the rows from before the run; what the run had written until then is lost, because rows are stored when a run ends. Two tabs show the same code and the same rows. With the server switched off, the page opens, runs programs and stores rows. No errors in the console. Not tried: a real phone, Firefox and Safari.
+
+Repaired in R4, each with a case:
+
+- An enumerator of a List, Queue or Dictionary of .NET in a variable of the type System.Collections.IEnumerator crashed the engine.
+- A MemoryStream made from an array did not see changes of the array. Math.Min of two equal decimals gives the second one, as .NET does (1.1 and 1.10).
+- Accepted before and refused now, as Microsoft's pages say: `delete_from` with an inner join, a join in a select inside of an expression, `public` in front of a delegate, a method that is not static in a static extension class, a variable as the value of an attribute, `toString` of an Object with a value.
+- Refused before and accepted now: `const container Pair = [1, 2]` and `const Object Nothing = null`.
+- New: encodings UTF-32, UTF-16 big endian and Latin 1, dates of OLE and of files, `Math.IEEERemainder`, source and help link of an exception.
+
 ## State of step 9
 
 - Debugger, engine (`src/engine/debug.ts`): a program that starts with `debug` gets a `HALT` in front of each statement, all others stay as they are and lose no time. `state.debug` holds the breakpoints and how to go on. `Inspector` turns the values into text and gives what is inside of them on request. `linesToStop` tells which lines have a statement.
@@ -272,6 +303,7 @@ Proposal: stay without accounts until students ask for it. If it is wanted, take
 - `npm run cases`: every case with an answer that does not come from this engine, counted for each source
 - `npm run compatibility`: runs all tests and writes COMPATIBILITY.md; add `-- check` to only compare, as CI does
 - `npm run learn`: runs the code examples of Microsoft's X++ reference and counts why the others stop; add `-- open` for each one
+- `npm run repeat`: every example, exercise and business program 20 times in a random order; a number behind `--` is another count of rounds
 - `npm run stress`: heavy and endless programs with fixed limits for time, the longest slice, Stop and memory; `npm run stress -- endless` runs only the cases with that word in their name
 - `node tests/examples.test.ts --write`: writes the expected output of the examples again, after a wanted change
 - `npm run build`: type check and the page in `dist`
@@ -370,6 +402,7 @@ Proposal: stay without accounts until students ask for it. If it is wanted, take
 
 No source answers these. The behaviour here is an assumption:
 
+- The order in which the values of one call, or the elements of one container, are worked out. Here it is from left to right. No page says it, so no case checks it.
 - A blank after the comma in `#Macro(a, b)`, when the macro puts the value into a text. The handbook of AX 2012 keeps the blank. Whether the compiler of F&O does the same is not known, so it stops here.
 - `#if.X()` with nothing between the brackets, and the number of DateSeparator::Dot: only the handbook of AX 2012 tells them.
 - Array element 0, and which catch gets the error for an element that is not there. The handbook of AX 2012 says Exception::Error. Here both stop.
@@ -404,7 +437,7 @@ For the names in "Without a source" of COMPATIBILITY.md, nobody has compared any
 
 - setPrefix and getPrefix, infologData, str2Con, and how relations between the practice tables work in a Query.
 - RunBase and the SysOperation classes: the order of the calls, and what the dialog shows.
-- The order of data events, pre and post handlers, and that typeNew runs in front of the program.
+- The order of data events, pre and post handlers, and that typeNew runs in front of the program. The reference only says that it runs once, before any other method of its class.
 - The macro `#OCCRetryCount` with RetryNum 5.
 
 For T-SQL:
@@ -422,7 +455,7 @@ These stop with "Not supported yet" at run time, because the right result is unk
 
 - Steps that cannot be cut into parts and take longer than 100 ms: `match` with a pattern that tries very many ways (`a*b` on 65,000 times "a" takes 3.2 s), the .NET sort of 1 million elements (0.3 s), .NET `Regex.Replace` and `Split` on texts of 8 million characters (0.2 to 0.4 s), and a single long T-SQL statement. Stop still works within 300 ms, but by throwing the worker away: the rows are then those from before the run, and messages of the last 24 ms are missing.
 - The time limits of `npm run stress` are 2.5 times as long in CI, because the machines there are slower. The first run in CI, on 2026-12-30, was within all of them.
-- Not there yet: most types of .NET, CommaTextIo and CommaIo, number sequences, the correction flag of a real, systemDateSet, numeralsToTxt, real2Int, Set.toString, Query.toString, DateTimeUtil::toFormattedStr, Common.caption, xUserInfo.
+- Not there yet: most types of .NET, CommaTextIo and CommaIo, the correction flag of a real, systemDateSet, numeralsToTxt, real2Int, Set.toString, Query.toString, DateTimeUtil::toFormattedStr, Common.caption, xUserInfo.
 - datetime2Str has no text form, because the reference does not show one. strFmt and DateTimeUtil::toStr work.
 - Undo after a delete brings the files back, but not their open tabs. A reload ends the chance to undo.
 - On phones and tablets the editor has no renaming, no jump to a definition and no search inside of a file.
