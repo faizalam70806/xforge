@@ -482,3 +482,105 @@ test('a new form runs, and goes into a .zip and back', () => {
   assert.ok(linesOf(form).includes('Button HelloButton (Say hello)'));
   assert.match(writeModel('Shop', [{ kind: 'form', name: 'Groups', text: form.text! }]).left[0], /much simpler than one of F&O/);
 });
+
+/** A form and other files of the project. */
+function extended(inside: string, others: Record<string, string>, answers: Answer[]): Run {
+  return run(START, { 'Fruit.table': FRUIT, 'Fruits.form': writeFormFile(code(inside), DESIGN), ...others }, {}, answers);
+}
+
+test('Chain of Command wraps the methods of a form, its data source and its buttons', () => {
+  // The three kinds of Microsoft's page about method wrapping. element leads to the form, and a method that the form has not overridden can be wrapped too.
+  const others = {
+    FormX: `[ExtensionOf(formStr(Fruits))]
+final class FruitsForm_Extension
+{
+    int opened;
+    public void init() { info("before init"); next init(); opened++; info(strFmt("after init %1", Fruit_ds.name())); }
+    public void close() { next close(); info(strFmt("closed after %1, total %2", opened, element.total(2))); }
+    public int fromExtension() { return 42; }
+}`,
+    SourceX: `[ExtensionOf(formDataSourceStr(Fruits, Fruit))]
+final class FruitsFormFruit_Extension
+{
+    public int active() { int ret = next active(); info(strFmt("active %1", this.cursor().(fieldNum(Fruit, Id)))); return ret; }
+    public boolean validateWrite()
+    {
+        boolean ret = next validateWrite();
+        return ret && (element.total(1) > 0 || checkFailed("no total"));
+    }
+}`,
+    ButtonX: `[ExtensionOf(formControlStr(Fruits, RaiseButton))]
+final class FruitsFormRaise_Extension
+{
+    public void clicked() { next clicked(); info(strFmt("%1 pressed, %2", this.name(), element.fromExtension())); }
+}`,
+  };
+  const r = extended(`public int total(int _times) { return _times * 10; }
+    public void init() { super(); info("own init"); }
+    [Control("Button")] class RaiseButton { public void clicked() { super(); info("own clicked"); } }`, others, [act('click', 'RaiseButton'), act('row', '1'), CLOSE]);
+  assert.deepEqual([r.errors, r.failure?.message], [[], undefined]);
+  assert.deepEqual(r.log.slice(0, -2), ['before init', 'own init', 'after init Fruit', 'active APP', 'own clicked', 'RaiseButton pressed, 42', 'active PEA', 'closed after 1, total 20', 'closed false']);
+});
+
+test('handlers for the events of a form', () => {
+  const others = {
+    Handlers: `class Handlers
+{
+    [FormEventHandler(formStr(Fruits), FormEventType::Initializing), FormEventHandler(formStr(Fruits), FormEventType::Initialized)]
+    public static void onInit(xFormRun sender, FormEventArgs e) { info(strFmt("init %1", sender.name())); }
+    [FormEventHandler(formStr(Fruits), FormEventType::PostRun)]
+    public static void onRun(xFormRun sender, FormEventArgs e) { FormRun form = sender as FormRun; sender.design().controlName(formControlStr(Fruits, RaiseButton)).enabled(false); info(strFmt("run %1", form.dataSource(formDataSourceStr(Fruits, Fruit)).name())); }
+    [FormDataSourceEventHandler(formDataSourceStr(Fruits, Fruit), FormDataSourceEventType::Activated)]
+    public static void onActive(FormDataSource sender, FormDataSourceEventArgs e) { Fruit f = sender.cursor(); info(strFmt("active %1 of %2", f.Name, sender.formRun().name())); }
+    [FormDataSourceEventHandler(formDataSourceStr(Fruits, Fruit), FormDataSourceEventType::Written)]
+    public static void onWritten(FormDataSource sender, FormDataSourceEventArgs e) { info("written"); }
+}`,
+    Buttons: `[ExtensionOf(formStr(Fruits))]
+final class FruitsForm_Extension
+{
+    [FormControlEventHandler(formControlStr(Fruits, RaiseButton), FormControlEventType::Clicked)]
+    public void RaiseButton_OnClicked(FormControl sender, FormControlEventArgs e) { info(strFmt("%1 on %2", sender.name(), Fruit.Name)); }
+}`,
+  };
+  const r = extended('', others, [act('edit', 'Name', 'Fig'), act('save'), CLOSE]);
+  assert.deepEqual([r.errors, r.failure?.message], [[], undefined]);
+  assert.deepEqual(r.log.slice(0, -3), ['init Fruits', 'init Fruits', 'active Apple of Fruits', 'run Fruit', 'written']);
+  assert.equal(r.views[0].buttons[0].isOff, true);
+  const pressed = extended('', { Buttons: others.Buttons }, [act('click', 'RaiseButton'), CLOSE]);
+  assert.deepEqual(pressed.log[0], 'RaiseButton on Apple');
+});
+
+test('Written and Deleted only come when a row was written or deleted', () => {
+  const others = {
+    Handlers: `class Handlers
+{
+    [FormDataSourceEventHandler(formDataSourceStr(Fruits, Fruit), FormDataSourceEventType::Written)]
+    public static void onWritten(FormDataSource sender, FormDataSourceEventArgs e) { info("written"); }
+    [FormDataSourceEventHandler(formDataSourceStr(Fruits, Fruit), FormDataSourceEventType::Deleted)]
+    public static void onDeleted(FormDataSource sender, FormDataSourceEventArgs e) { info("deleted"); }
+}`,
+  };
+  const r = extended('', others, [act('edit', 'Price', '-1'), act('save'), act('edit', 'Price', '4'), act('save'), act('delete'), { button: 'No' }, act('delete'), { button: 'Yes' }, CLOSE]);
+  assert.deepEqual([r.errors, r.failure?.message], [[], undefined]);
+  assert.deepEqual(r.log, ['The price must not be negative.', 'written', 'deleted', 'closed false', 'PEA Pear 3.50 Yes']);
+});
+
+test('what an extension of a form cannot do', () => {
+  const wrong = (others: string, message: RegExp, inside = ''): void => {
+    const files: SourceFile[] = [
+      { id: 'Fruit', name: 'Fruit', kind: 'table', text: FRUIT }, { id: 'Fruits', name: 'Fruits', kind: 'form', text: writeFormFile(code(inside), DESIGN) }, { id: 'A', name: 'A', text: others },
+    ];
+    assert.match(compile(files).diagnostics[0]?.message ?? 'nothing', message, others);
+  };
+  wrong('[ExtensionOf(formStr(Nothing))] final class A_Extension { }', /The form Nothing does not exist/);
+  wrong('[ExtensionOf(formControlStr(Fruits, Nothing))] final class A_Extension { }', /has no button Nothing/);
+  wrong('[ExtensionOf(formDataSourceStr(Fruits, Nothing))] final class A_Extension { }', /has no data source Nothing/);
+  wrong('[ExtensionOf(formDataFieldStr(Fruits, Fruit, Name))] final class A_Extension { }', /Not supported yet: ExtensionOf\(formdatafieldstr/i);
+  // Microsoft's page: only root methods from the extension of the form, variables of the form only through element, and no pure X++ methods of a control.
+  wrong('[ExtensionOf(formControlStr(Fruits, RaiseButton))] final class A_Extension { public void clicked() { next clicked(); info(Fruit.Name); } }', /no variable Fruit|Fruit/);
+  wrong('[ExtensionOf(formControlStr(Fruits, RaiseButton))] final class A_Extension { public void mine() { next mine(); } }', /which the form itself has added/, '[Control("Button")] class RaiseButton { public void mine() { } }');
+  wrong('class A { [FormControlEventHandler(formControlStr(Fruits, RaiseButton), FormControlEventType::Lookup)] public static void x(FormControl sender, FormControlEventArgs e) { } }', /Not supported yet: FormControlEventType::Lookup/);
+  wrong('class A { [FormControlEventHandler(formControlStr(Fruits, RaiseButton), FormControlEventType::Clicked)] public static void x(FormControl sender) { } }', /needs two parameters/);
+  wrong('class A { [FormControlEventHandler(formControlStr(Fruits, RaiseButton), FormControlEventType::Clicked)] public void x(FormControl sender, FormControlEventArgs e) { } }', /must be static/);
+  wrong('class A { [FormEventHandler(formStr(Nothing), FormEventType::Initialized)] public static void x(xFormRun sender, FormEventArgs e) { } }', /The form Nothing does not exist/);
+});

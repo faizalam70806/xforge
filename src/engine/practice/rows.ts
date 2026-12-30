@@ -80,11 +80,11 @@ const SECOND: Lists = {
 export const COMPANIES = ['dat', 'nord'];
 const COMPANY_NAMES = ['Summit Trading', 'Summit Trading North'];
 
-function keyOf(type: string): string {
+export function keyOf(type: string): string {
   const [name, length] = type.split(' ');
   const extended = EXTENDED_TYPES[name.toLowerCase()];
   if (extended) return typeKey(extended);
-  return length ? `${name}:${length}` : ['int', 'int64', 'real', 'date', 'str'].includes(name) ? name : `enum:${name}`;
+  return length ? `${name}:${length}` : ['int', 'int64', 'real', 'date', 'utcdatetime', 'str'].includes(name) ? name : `enum:${name}`;
 }
 
 function valueOf(cell: Cell, key: string): Value {

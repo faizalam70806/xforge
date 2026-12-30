@@ -80,7 +80,6 @@ export const SKIPPED: Record<string, string> = {
   pI79_mapInLocalFunction: MAPS,
   pI80_mapWithArgument: MAPS,
   pH07_queryRange: 'The query Cust is a query file of Microsoft. The playground has no query files, and the engine says so.',
-  pH08_sysDa: 'The SysDa classes are not part of the playground, and the engine says so.',
   pH71_selectGenerateOnly: SQL_TEXT,
   pM53_modInWhere: 'The real kernel ends with an internal error, so there is no value to compare. The engine says that it does not support this.',
   pN17_selectFromEntity: ENTITY,

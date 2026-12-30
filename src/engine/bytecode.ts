@@ -139,6 +139,7 @@ export const Op = {
   NEXT_CHANGE: 114, // slot of these records, target when none is left
   CLR: 115, // what to do with .NET values (see clr/run.ts), number of values
   HALT: 116, // offset of a statement in the source text. Only programs with the debugger have it.
+  HOLDS: 117, // constant with a type. The anytype on the stack must hold a value of it.
 } as const;
 
 /** The operators of ANY_BINARY. The position is the number in the bytecode. */
@@ -181,6 +182,8 @@ export interface FunctionCode {
   isLocal?: boolean;
   /** The offsets of its HALT instructions. */
   stops?: number[];
+  /** The offsets of the statements breakpoint. */
+  pauses?: number[];
 }
 
 /** A variable. Those without a name belong to the compiler. */
@@ -245,6 +248,9 @@ export interface ClassInfo {
   parameters: Record<string, { name: string; /** Set for a class of the project. */ cls?: string }[]>;
   /** The methods with [DataMember], in the order of the dialog. */
   members: { method: string; type: string; label: string; help: string }[];
+  isContract: boolean;
+  /** The same methods for JSON: the name in [DataMember], the type as Types calls it, and for a List the type of its elements. cls is the class of a value or an element. */
+  json: { method: string; name?: string; type: string; of?: string; cls?: string }[];
 }
 
 export interface Program {

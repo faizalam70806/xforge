@@ -227,7 +227,7 @@ export const VALUES: Builtin[] = [
     params: params(['container', CONTAINER]),
     returns: INT,
     help: 'Counts the elements of a container.',
-    run: ([c]) => items(c).length,
+    run: ([c]) => ((c as Con).packed ? unsupported(`the length of a packed ${(c as Con).packed}, because no source tells what is in it. Compare it with conNull()`) : items(c).length),
   },
   {
     name: 'conPeek',

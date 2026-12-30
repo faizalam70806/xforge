@@ -1,0 +1,393 @@
+# Production order: states, material, scrap and costs
+# 50 tables. Each needs 4 legs (5 % scrap, 2.50) and 1 top (30.00), and 0.25 hours at 24.00.
+# Estimate: 4 x 50 x 1.05 = 210 legs = 525.00, 50 tops = 1500.00, 12.5 hours = 300.00. 2325.00, for one 46.50.
+# Stock: 205 legs, so 5 are missing at the start. 20 more come: 225.
+# Report 1: 30 good, 2 bad: 32 x 4.2 = 134.4 -> 135 legs, 32 tops. Report 2: 18 good: 75.6 -> 76 legs, 18 tops. 211 legs, 50 tops. Hours 8.5 + 4.5 = 13.
+# Actual: 527.50 + 1500 + 312 = 2339.50 for 48 good ones: 48.739 -> 48.74. Difference to 48 x 46.50 = 2232.00: 107.50. 225 - 211 = 14 legs stay.
+@table ProdOrder: ProdId str 10, ItemId ItemId, Qty InventQty, Good InventQty, Bad InventQty, Hours real, Status ProdState, Estimated AmountMST, Actual AmountMST | ProdId
+@table ProdMaterial: ItemId ItemId, ComponentId ItemId, Qty InventQty, ScrapPct Percent | ItemId ComponentId
+@table ProdStock: ItemId ItemId, Qty InventQty, Cost Price | ItemId
+@table ProdLog: ProdId str 10, FromState ProdState, ToState ProdState
+@enum ProdState: Created, Estimated, Started, Reported, Ended
+@file ProdStock.table
+public class ProdStock extends common
+{
+    public static ProdStock find(ItemId _itemId, boolean _forUpdate = false)
+    {
+        ProdStock stock;
+
+        stock.selectForUpdate(_forUpdate);
+        select firstonly stock
+            where stock.ItemId == _itemId;
+        return stock;
+    }
+
+    public static AmountMST use(ItemId _itemId, InventQty _qty)
+    {
+        ProdStock stock = ProdStock::find(_itemId, true);
+
+        if (stock.Qty < _qty)
+        {
+            throw error(strFmt("%1: %2 are missing", _itemId, _qty - stock.Qty));
+        }
+        stock.Qty -= _qty;
+        stock.update();
+        return _qty * stock.Cost;
+    }
+}
+@file ProdOrder.table
+public class ProdOrder extends common
+{
+    public static ProdOrder find(str _prodId, boolean _forUpdate = false)
+    {
+        ProdOrder prod;
+
+        prod.selectForUpdate(_forUpdate);
+        select firstonly prod
+            where prod.ProdId == _prodId;
+        return prod;
+    }
+
+    public InventQty remaining()
+    {
+        return this.Qty - this.Good - this.Bad;
+    }
+}
+@file ProdRoute
+class ProdRoute
+{
+    const real HoursEach = 0.25;
+    const real HourCost = 24;
+
+    public static real hoursFor(InventQty _qty)
+    {
+        return _qty * ProdRoute::HoursEach;
+    }
+
+    public static AmountMST costOf(real _hours)
+    {
+        return decRound(_hours * ProdRoute::HourCost, 2);
+    }
+}
+@file ProdUpdate
+/// <summary>
+/// One step of a production order. Each step knows the states that it can start from.
+/// </summary>
+abstract class ProdUpdate
+{
+    ProdOrder prod;
+
+    delegate void stateChanged(str _prodId, ProdState _from, ProdState _to)
+    {
+    }
+
+    protected abstract container allowed()
+    {
+    }
+
+    protected abstract ProdState target()
+    {
+    }
+
+    protected void doStep()
+    {
+    }
+
+    protected InventQty materialFor(ProdMaterial _material, InventQty _pieces)
+    {
+        return _pieces * _material.Qty * (100 + _material.ScrapPct) / 100;
+    }
+
+    public final void run(str _prodId)
+    {
+        ProdState before;
+
+        ttsbegin;
+        prod = ProdOrder::find(_prodId, true);
+        before = prod.Status;
+        if (!conFind(this.allowed(), before))
+        {
+            throw error(strFmt("%1 is %2, so it cannot become %3", _prodId, before, this.target()));
+        }
+        this.doStep();
+        prod.Status = this.target();
+        prod.update();
+        this.stateChanged(_prodId, before, prod.Status);
+        ttscommit;
+    }
+}
+@file ProdUpdateEstimate
+class ProdUpdateEstimate extends ProdUpdate
+{
+    protected container allowed()
+    {
+        return [ProdState::Created, ProdState::Estimated];
+    }
+
+    protected ProdState target()
+    {
+        return ProdState::Estimated;
+    }
+
+    protected void doStep()
+    {
+        ProdMaterial material;
+        AmountMST cost = ProdRoute::costOf(ProdRoute::hoursFor(prod.Qty));
+
+        while select material
+            where material.ItemId == prod.ItemId
+        {
+            cost += this.materialFor(material, prod.Qty) * ProdStock::find(material.ComponentId).Cost;
+        }
+        prod.Estimated = cost;
+        info(strFmt("Estimate %1, for one %2", cost, cost / prod.Qty));
+    }
+}
+@file ProdUpdateStart
+class ProdUpdateStart extends ProdUpdate
+{
+    protected container allowed()
+    {
+        return [ProdState::Estimated];
+    }
+
+    protected ProdState target()
+    {
+        return ProdState::Started;
+    }
+
+    /** Everything has to be there before the first piece. */
+    protected void doStep()
+    {
+        ProdMaterial material;
+        InventQty missing;
+        boolean ok = true;
+
+        while select material
+            order by ComponentId
+            where material.ItemId == prod.ItemId
+        {
+            missing = this.materialFor(material, prod.Qty) - ProdStock::find(material.ComponentId).Qty;
+            if (missing > 0)
+            {
+                ok = checkFailed(strFmt("%1: %2 are missing", material.ComponentId, missing));
+            }
+        }
+        if (!ok)
+        {
+            throw Exception::Error;
+        }
+    }
+}
+@file ProdUpdateReport
+class ProdUpdateReport extends ProdUpdate
+{
+    InventQty good, bad;
+    real hours;
+
+    public static ProdUpdateReport newFor(InventQty _good, InventQty _bad, real _hours)
+    {
+        ProdUpdateReport report = new ProdUpdateReport();
+
+        report.set(_good, _bad, _hours);
+        return report;
+    }
+
+    private void set(InventQty _good, InventQty _bad, real _hours)
+    {
+        good = _good;
+        bad = _bad;
+        hours = _hours;
+    }
+
+    protected container allowed()
+    {
+        return [ProdState::Started, ProdState::Reported];
+    }
+
+    protected ProdState target()
+    {
+        return ProdState::Reported;
+    }
+
+    protected void doStep()
+    {
+        ProdMaterial material;
+        InventQty used;
+
+        if (good + bad > prod.remaining())
+        {
+            throw error(strFmt("Only %1 pieces are left", prod.remaining()));
+        }
+        while select material
+            order by ComponentId
+            where material.ItemId == prod.ItemId
+        {
+            used = roundUp(this.materialFor(material, good + bad), 1);
+            if (!material.ScrapPct)
+            {
+                used = (good + bad) * material.Qty;
+            }
+            prod.Actual += ProdStock::use(material.ComponentId, used);
+            info(strFmt("  %1 %2", any2Int(used), material.ComponentId));
+        }
+        prod.Actual += ProdRoute::costOf(hours);
+        prod.Hours += hours;
+        prod.Good += good;
+        prod.Bad += bad;
+    }
+}
+@file ProdUpdateEnd
+class ProdUpdateEnd extends ProdUpdate
+{
+    protected container allowed()
+    {
+        return [ProdState::Reported];
+    }
+
+    protected ProdState target()
+    {
+        return ProdState::Ended;
+    }
+
+    protected void doStep()
+    {
+        real one = prod.Estimated / prod.Qty;
+
+        if (prod.remaining())
+        {
+            throw error(strFmt("%1 pieces are not reported", prod.remaining()));
+        }
+        info(strFmt("Actual %1, for one %2, difference %3", prod.Actual, prod.Actual / prod.Good, prod.Actual - prod.Good * one));
+    }
+}
+@file ProdLogger
+class ProdLogger
+{
+    [SubscribesTo(classStr(ProdUpdate), delegateStr(ProdUpdate, stateChanged))]
+    public static void onStateChanged(str _prodId, ProdState _from, ProdState _to)
+    {
+        ProdLog log;
+
+        log.ProdId = _prodId;
+        log.FromState = _from;
+        log.ToState = _to;
+        log.insert();
+    }
+
+    public static str history(str _prodId)
+    {
+        ProdLog log;
+        str text;
+
+        while select log
+            order by RecId
+            where log.ProdId == _prodId
+        {
+            text += strFmt("%1%2", text ? " > " : "", log.ToState);
+        }
+        return text;
+    }
+}
+@file ProdJob
+class ProdJob
+{
+    public static void build(str _prodId)
+    {
+        ProdStock stock;
+        ProdMaterial material;
+        ProdOrder prod;
+
+        ttsbegin;
+        [stock.ItemId, stock.Qty, stock.Cost] = ["LEG", 205, 2.5];
+        stock.insert();
+        [stock.ItemId, stock.Qty, stock.Cost] = ["TOP", 60, 30];
+        stock.insert();
+        [material.ItemId, material.ComponentId, material.Qty, material.ScrapPct] = ["TABLE", "LEG", 4, 5];
+        material.insert();
+        [material.ItemId, material.ComponentId, material.Qty, material.ScrapPct] = ["TABLE", "TOP", 1, 0];
+        material.insert();
+        prod.ProdId = _prodId;
+        prod.ItemId = "TABLE";
+        prod.Qty = 50;
+        prod.insert();
+        ttscommit;
+    }
+
+    public static boolean step(ProdUpdate _update, str _prodId)
+    {
+        try
+        {
+            _update.run(_prodId);
+        }
+        catch (Exception::Error)
+        {
+            return false;
+        }
+        return true;
+    }
+
+    public static void main(Args _args)
+    {
+        ProdStock stock;
+        ProdOrder prod;
+
+        ProdJob::build("P-1");
+        ProdJob::step(new ProdUpdateStart(), "P-1");
+        ProdJob::step(new ProdUpdateEstimate(), "P-1");
+        ProdJob::step(new ProdUpdateStart(), "P-1");
+        ttsbegin;
+        update_recordset stock
+            setting Qty = stock.Qty + 20
+            where stock.ItemId == "LEG";
+        ttscommit;
+        ProdJob::step(new ProdUpdateStart(), "P-1");
+        ProdJob::step(ProdUpdateReport::newFor(30, 2, 8.5), "P-1");
+        ProdJob::step(new ProdUpdateEnd(), "P-1");
+        ProdJob::step(ProdUpdateReport::newFor(19, 0, 1), "P-1");
+        ProdJob::step(ProdUpdateReport::newFor(18, 0, 4.5), "P-1");
+        ProdJob::step(new ProdUpdateEnd(), "P-1");
+        ProdJob::step(new ProdUpdateEstimate(), "P-1");
+        prod = ProdOrder::find("P-1");
+        info(strFmt("%1 good, %2 bad, %3 hours, %4 legs left", any2Int(prod.Good), any2Int(prod.Bad), prod.Hours, any2Int(ProdStock::find("LEG").Qty)));
+        info(ProdLogger::history("P-1"));
+    }
+}
+@file ProdTest
+[SysTestTarget(classStr(ProdUpdate), UtilElementType::Class)]
+class ProdTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void aRefusedStepChangesNothing()
+    {
+        ProdJob::build("P-2");
+        this.assertFalse(ProdJob::step(ProdUpdateReport::newFor(1, 0, 1), "P-2"));
+        this.assertEquals(ProdState::Created, ProdOrder::find("P-2").Status);
+        this.assertEquals("", ProdLogger::history("P-2"));
+    }
+
+    [SysTestMethod]
+    public void hoursCostTwentyFour()
+    {
+        this.assertEquals(300.0, ProdRoute::costOf(ProdRoute::hoursFor(50)));
+    }
+}
+@run ProdJob
+=> P-1 is Created, so it cannot become Started
+=> Estimate 2,325.00, for one 46.50
+=> LEG: 5.00 are missing
+=>   135 LEG
+=>   32 TOP
+=> 18.00 pieces are not reported
+=> Only 18.00 pieces are left
+=>   76 LEG
+=>   18 TOP
+=> Actual 2,339.50, for one 48.74, difference 107.50
+=> P-1 is Ended, so it cannot become Estimated
+=> 48 good, 2 bad, 13.00 hours, 14 legs left
+=> Estimated > Started > Reported > Reported > Ended
+@run ProdTest
+=> P-2 is Created, so it cannot become Reported
+=> aRefusedStepChangesNothing passed
+=> hoursCostTwentyFour passed
+=> 2 of 2 tests passed

@@ -1,0 +1,311 @@
+# Material planning over the levels of a bill of materials
+# BIKE = 1 FRAME + 2 WHEEL, 2 days. WHEEL = 1 RIM + 32 SPOKE, 1 day. Bought: FRAME 10 days, RIM 5 days, SPOKE 3 days in lots of 100.
+# Stock: BIKE 2, WHEEL 5, FRAME 3, RIM 4, SPOKE 50. Wanted: 10 BIKE on 04-30 and 3 WHEEL on 05-05. Today is 04-20.
+# BIKE 10-2 = 8 due 04-30, start 04-28. FRAME 8-3 = 5 due 04-28, order 04-18, 2 days too late. WHEEL 16-5 = 11 due 04-28, start 04-27.
+# RIM 11-4 = 7 due 04-27, order 04-22. SPOKE 352-50 = 302 -> 400 due 04-27, order 04-24, 98 stay.
+# WHEEL 3 due 05-05, start 05-04. RIM 3 due 05-04, order 04-29. SPOKE 96 of the 98, 2 stay.
+# Cost: WHEEL 6 + 32 x 0.05 = 7.60, BIKE 40 + 2 x 7.60 = 55.20. To buy: 5x40 + 10x6 + 400x0.05 = 280.00. Levels: BIKE 0, FRAME and WHEEL 1, RIM and SPOKE 2.
+@table MrpItem: ItemId ItemId, LeadDays int, LotSize InventQty, Cost Price, Stock InventQty | ItemId
+@table MrpBom: ParentId ItemId, ChildId ItemId, Qty InventQty | ParentId ChildId
+@table MrpOrder: OrderNum int, ItemId ItemId, Qty InventQty, StartDate TransDate, DueOn TransDate, IsMade NoYes, Late int | OrderNum
+@file MrpItem.table
+public class MrpItem extends common
+{
+    public static MrpItem find(ItemId _itemId, boolean _forUpdate = false)
+    {
+        MrpItem item;
+
+        item.selectForUpdate(_forUpdate);
+        select firstonly item
+            where item.ItemId == _itemId;
+        if (!item)
+        {
+            throw error(strFmt("Item %1 does not exist", _itemId));
+        }
+        return item;
+    }
+
+    public boolean isMade()
+    {
+        MrpBom bom;
+
+        select firstonly RecId from bom
+            where bom.ParentId == this.ItemId;
+        return bom.RecId != 0;
+    }
+}
+@file MrpBom.table
+public class MrpBom extends common
+{
+    public boolean validateWrite()
+    {
+        boolean ret = super();
+
+        if (MrpBom::contains(this.ChildId, this.ParentId))
+        {
+            ret = checkFailed(strFmt("%1 would contain itself through %2", this.ParentId, this.ChildId));
+        }
+        return ret;
+    }
+
+    /** Is _wanted somewhere below _itemId, or the same item? */
+    public static boolean contains(ItemId _itemId, ItemId _wanted)
+    {
+        MrpBom bom;
+
+        if (_itemId == _wanted)
+        {
+            return true;
+        }
+        while select bom
+            where bom.ParentId == _itemId
+        {
+            if (MrpBom::contains(bom.ChildId, _wanted))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+}
+@file MrpCost
+/// <summary>
+/// Adds up the cost of all levels. A cost that is known already is not calculated twice.
+/// </summary>
+class MrpCost
+{
+    Map known = new Map(Types::String, Types::Real);
+    int calculations;
+
+    public Price costOf(ItemId _itemId)
+    {
+        MrpItem item;
+        MrpBom bom;
+        Price cost;
+
+        if (known.exists(_itemId))
+        {
+            return known.lookup(_itemId);
+        }
+        calculations++;
+        item = MrpItem::find(_itemId);
+        cost = item.Cost;
+        while select bom
+            where bom.ParentId == _itemId
+        {
+            cost += bom.Qty * this.costOf(bom.ChildId);
+        }
+        known.insert(_itemId, cost);
+        return cost;
+    }
+
+    public int calculations()
+    {
+        return calculations;
+    }
+
+    public static int levelOf(ItemId _itemId)
+    {
+        MrpBom bom;
+        int level;
+
+        while select bom
+            where bom.ChildId == _itemId
+        {
+            level = max(level, MrpCost::levelOf(bom.ParentId) + 1);
+        }
+        return level;
+    }
+}
+@file MrpPlanner
+class MrpPlanner
+{
+    TransDate today;
+    int orderNum;
+
+    public static MrpPlanner newFor(TransDate _today)
+    {
+        MrpPlanner planner = new MrpPlanner();
+
+        planner.parmToday(_today);
+        return planner;
+    }
+
+    public TransDate parmToday(TransDate _today = today)
+    {
+        today = _today;
+        return today;
+    }
+
+    /** Takes the stock first, then plans an order for the rest and everything that this order needs. */
+    public void need(ItemId _itemId, InventQty _qty, TransDate _date)
+    {
+        MrpItem item;
+        MrpBom bom;
+        MrpOrder planned;
+        InventQty used, missing;
+
+        ttsbegin;
+        item = MrpItem::find(_itemId, true);
+        used = min(item.Stock, _qty);
+        missing = _qty - used;
+        item.Stock -= used;
+        if (missing)
+        {
+            orderNum++;
+            planned.OrderNum = orderNum;
+            planned.ItemId = _itemId;
+            planned.Qty = item.LotSize ? roundUp(missing, item.LotSize) : missing;
+            planned.DueOn = _date;
+            planned.StartDate = _date - item.LeadDays;
+            planned.IsMade = item.isMade();
+            planned.Late = max(today - planned.StartDate, 0);
+            planned.insert();
+            // What the lot has too much is there for the next need.
+            item.Stock += planned.Qty - missing;
+        }
+        item.update();
+        if (planned.IsMade)
+        {
+            while select bom
+                order by ChildId
+                where bom.ParentId == _itemId
+            {
+                this.need(bom.ChildId, bom.Qty * planned.Qty, planned.StartDate);
+            }
+        }
+        ttscommit;
+    }
+}
+@file MrpJob
+class MrpJob
+{
+    public static void build()
+    {
+        MrpItem item;
+        MrpBom bom;
+        container items = [["BIKE", 2, 0, 0, 2], ["WHEEL", 1, 0, 0, 5], ["FRAME", 10, 0, 40, 3], ["RIM", 5, 0, 6, 4], ["SPOKE", 3, 100, 0.05, 50]];
+        container boms = [["BIKE", "FRAME", 1], ["BIKE", "WHEEL", 2], ["WHEEL", "RIM", 1], ["WHEEL", "SPOKE", 32], ["RIM", "BIKE", 1]];
+        int i;
+
+        ttsbegin;
+        for (i = 1; i <= conLen(items); i++)
+        {
+            [item.ItemId, item.LeadDays, item.LotSize, item.Cost, item.Stock] = conPeek(items, i);
+            item.insert();
+        }
+        for (i = 1; i <= conLen(boms); i++)
+        {
+            [bom.ParentId, bom.ChildId, bom.Qty] = conPeek(boms, i);
+            if (bom.validateWrite())
+            {
+                bom.insert();
+            }
+        }
+        ttscommit;
+    }
+
+    static str day(TransDate _date)
+    {
+        return date2Str(_date, 321, DateDay::Digits2, DateSeparator::Hyphen, DateMonth::Digits2, DateSeparator::Hyphen, DateYear::Digits4);
+    }
+
+    public static void main(Args _args)
+    {
+        MrpPlanner planner = MrpPlanner::newFor(20\4\2026);
+        MrpCost cost = new MrpCost();
+        MrpOrder planned;
+        MrpItem item;
+        AmountMST toBuy;
+
+        MrpJob::build();
+        planner.need("BIKE", 10, 30\4\2026);
+        planner.need("WHEEL", 3, 5\5\2026);
+        while select planned
+            order by OrderNum
+        {
+            info(strFmt("%1 %2 %3: %4 to %5%6", planned.IsMade ? "make" : "buy", any2Int(planned.Qty), planned.ItemId, MrpJob::day(planned.StartDate), MrpJob::day(planned.DueOn),
+                planned.Late ? strFmt(", %1 days too late", planned.Late) : ""));
+        }
+        while select sum(Qty) from planned
+            group by ItemId
+            where planned.IsMade == NoYes::No
+            join Cost from item
+            group by Cost
+            where item.ItemId == planned.ItemId
+        {
+            toBuy += planned.Qty * item.Cost;
+        }
+        info(strFmt("To buy: %1", toBuy));
+        while select item
+            order by ItemId
+        {
+            info(strFmt("%1: level %2, cost %3, left %4", item.ItemId, MrpCost::levelOf(item.ItemId), cost.costOf(item.ItemId), any2Int(item.Stock)));
+        }
+        info(strFmt("%1 calculations", cost.calculations()));
+    }
+}
+@file MrpTest
+class MrpTest extends SysTestCase
+{
+    public void setUp()
+    {
+        super();
+        MrpJob::build();
+    }
+
+    [SysTestMethod]
+    public void enoughStockNeedsNoOrder()
+    {
+        MrpOrder planned;
+
+        MrpPlanner::newFor(20\4\2026).need("WHEEL", 5, 30\4\2026);
+        select count(RecId) from planned;
+        this.assertEquals(0, any2Int(planned.RecId));
+        this.assertEquals(0.0, MrpItem::find("WHEEL").Stock);
+    }
+
+    [SysTestMethod]
+    public void anUnknownItemTakesEverythingBack()
+    {
+        MrpBom bom;
+
+        ttsbegin;
+        bom.ParentId = "BIKE";
+        bom.ChildId = "BELL";
+        bom.Qty = 1;
+        bom.insert();
+        ttscommit;
+        try
+        {
+            MrpPlanner::newFor(20\4\2026).need("BIKE", 3, 30\4\2026);
+        }
+        catch (Exception::Error)
+        {
+            this.assertEquals(2.0, MrpItem::find("BIKE").Stock);
+        }
+    }
+}
+@run MrpJob
+=> RIM would contain itself through BIKE
+=> make 8 BIKE: 2026-04-28 to 2026-04-30
+=> buy 5 FRAME: 2026-04-18 to 2026-04-28, 2 days too late
+=> make 11 WHEEL: 2026-04-27 to 2026-04-28
+=> buy 7 RIM: 2026-04-22 to 2026-04-27
+=> buy 400 SPOKE: 2026-04-24 to 2026-04-27
+=> make 3 WHEEL: 2026-05-04 to 2026-05-05
+=> buy 3 RIM: 2026-04-29 to 2026-05-04
+=> To buy: 280.00
+=> BIKE: level 0, cost 55.20, left 0
+=> FRAME: level 1, cost 40.00, left 0
+=> RIM: level 2, cost 6.00, left 0
+=> SPOKE: level 2, cost 0.05, left 2
+=> WHEEL: level 1, cost 7.60, left 0
+=> 5 calculations
+@run MrpTest
+=> RIM would contain itself through BIKE
+=> enoughStockNeedsNoOrder passed
+=> RIM would contain itself through BIKE
+=> Item BELL does not exist
+=> anUnknownItemTakesEverythingBack passed
+=> 2 of 2 tests passed

@@ -128,7 +128,7 @@ export const EXTENDED: ExtendedType[] = [
   { name: 'NoYesId', type: { k: 'enum', name: 'NoYes' }, practice: true },
   ...['FromDate', 'ToDate', 'StartDate', 'EndDate', 'DocumentDate', 'DueDate', 'TransDateTime', 'FromDateTime', 'ToDateTime'].map((name): ExtendedType =>
     ({ name, type: name.endsWith('Time') ? UTCDATETIME : DATE, practice: true })),
-  ...['Amount', 'Percent', 'InventQty', 'Weight', 'ItemNetWeight', 'ExchRate', 'AmountMSTDebit', 'AmountMSTCredit', 'SalesPrice', 'PurchPrice', 'CostPrice', 'LineAmount', 'DiscPct', 'DiscAmount'].map((name): ExtendedType =>
+  ...['Amount', 'Percent', 'InventQty', 'Weight', 'ItemNetWeight', 'ExchRate', 'AmountMSTDebit', 'AmountMSTCredit', 'SalesPrice', 'PurchPrice', 'CostPrice', 'LineAmount', 'DiscPct', 'DiscAmount', 'AmountCurDebit', 'AmountCurCredit'].map((name): ExtendedType =>
     ({ name, type: REAL, practice: true })),
   ...['Counter', 'NumberOf', 'Integer', 'ClassId', 'EnumId', 'Version', 'TransTime', 'TimeHour24', 'Days', 'ExtendedTypeId'].map((name): ExtendedType =>
     ({ name, type: INT, practice: true })),
@@ -136,7 +136,8 @@ export const EXTENDED: ExtendedType[] = [
     ['AccountNum', 20], ['AccountName', 60], ['Num', 20], ['Voucher', 20], ['InvoiceId', 20], ['DocumentNum', 20], ['LedgerJournalId', 20], ['JournalId', 20], ['ItemName', 60], ['NameAlias', 20],
     ['DataAreaId', 4], ['SelectableDataArea', 4], ['UserId', 20], ['LanguageId', 7], ['Email', 80], ['Phone', 20], ['URL', 255], ['City', 60], ['Street', 250], ['ZipCode', 10],
     ['LogisticsAddressCity', 60], ['LogisticsAddressZipCodeId', 10], ['LogisticsAddressCountryRegionId', 10], ['ClassDescription', 60], ['ClassName', 80], ['MethodName', 80], ['TableName', 80],
-    ['FieldName', 80], ['IdentifierName', 80], ['Caption', 255], ['Filename', 259], ['FileName', 259], ['FilePath', 259], ['TransactionTextId', 10], 
+    ['FieldName', 80], ['IdentifierName', 80], ['Caption', 255], ['Filename', 259], ['FileName', 259], ['FilePath', 259], ['TransactionTextId', 10],
+    ['InventDimId', 20], ['InventSiteId', 10], ['InventLocationId', 10], ['WMSLocationId', 25], ['InventBatchId', 20], ['InventSerialId', 20], ['LedgerJournalNameId', 10], ['TransTxt', 60], ['NumberSequenceCode', 10],
     ['String30', 30], ['String50', 50], ['String255', 255], ['Str1260', 1260],
   ] as [string, number][]).filter(([name], i, all) => all.findIndex(([other]) => other.toLowerCase() === name.toLowerCase()) === i)
     .map(([name, length]): ExtendedType => ({ name, type: text(length), practice: true })),

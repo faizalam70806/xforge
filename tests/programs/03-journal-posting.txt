@@ -1,0 +1,346 @@
+# Journal posting with rollback
+# Practice journals: J-00001 is posted. J-00002 has two vouchers with 850.00 and 160.40 on each side. J-00003 has 75.00 debit and 57.00 credit.
+# J-00004 of the program: voucher GJ-0005 with 100.00 is right, GJ-0006 has two dates, so GJ-0005 goes back too.
+# After J-00002: rent (601) 850.00, power (602) 160.40, bank (110) -1010.40. After the repair of J-00003 with 75.00: 602 has 235.40, 110 has -1085.40.
+# Entries: 4 of J-00002 and 2 of J-00003. All balances together are 0. J-00005 has its voucher in January, and that period is closed.
+@table GlEntry: JournalNum LedgerJournalId, Voucher Voucher, TransDate TransDate, Account RefRecId, Amount AmountMST
+@table GlBalance: Account RefRecId, Amount AmountMST | Account
+@table GlPeriod: FromDate FromDate, ToDate ToDate, Closed NoYes | FromDate
+@file GlBalance.table
+public class GlBalance extends common
+{
+    public static void add(RefRecId _account, AmountMST _amount)
+    {
+        GlBalance balance;
+
+        select firstonly forupdate balance
+            where balance.Account == _account;
+        balance.Account = _account;
+        balance.Amount += _amount;
+        if (balance.RecId)
+        {
+            balance.update();
+        }
+        else
+        {
+            balance.insert();
+        }
+    }
+
+    public static AmountMST of(RefRecId _account)
+    {
+        return (select firstonly Amount from GlBalance where GlBalance.Account == _account).Amount;
+    }
+}
+@file GlPeriod.table
+public class GlPeriod extends common
+{
+    public static boolean isOpen(TransDate _date)
+    {
+        GlPeriod period;
+
+        select firstonly period
+            where period.FromDate <= _date
+                && period.ToDate >= _date;
+        return period.RecId && !period.Closed;
+    }
+}
+@file GlVoucher
+/// <summary>
+/// All lines with one voucher number.
+/// </summary>
+class GlVoucher
+{
+    Voucher voucher;
+    TransDate transDate;
+    AmountMST debit;
+    AmountMST credit;
+    List lines;
+    boolean hasTwoDates;
+
+    public void new(Voucher _voucher)
+    {
+        voucher = _voucher;
+        lines = new List(Types::Record);
+    }
+
+    public void add(LedgerJournalTrans _trans)
+    {
+        if (lines.elements() && _trans.TransDate != transDate)
+        {
+            hasTwoDates = true;
+        }
+        transDate = _trans.TransDate;
+        debit += _trans.AmountCurDebit;
+        credit += _trans.AmountCurCredit;
+        lines.addEnd(_trans);
+    }
+
+    public boolean validate()
+    {
+        boolean ret = true;
+
+        if (debit != credit)
+        {
+            ret = checkFailed(strFmt("Voucher %1: debit %2, credit %3", voucher, debit, credit));
+        }
+        if (hasTwoDates)
+        {
+            ret = checkFailed(strFmt("Voucher %1 has two dates", voucher));
+        }
+        else if (!GlPeriod::isOpen(transDate))
+        {
+            ret = checkFailed(strFmt("Voucher %1: %2 is not in an open period", voucher, date2Str(transDate, 321, DateDay::Digits2, DateSeparator::Hyphen, DateMonth::Digits2, DateSeparator::Hyphen, DateYear::Digits4)));
+        }
+        return ret;
+    }
+
+    public void post()
+    {
+        ListEnumerator e = lines.getEnumerator();
+        LedgerJournalTrans trans;
+        GlEntry entry;
+
+        while (e.moveNext())
+        {
+            trans = e.current();
+            entry.clear();
+            entry.JournalNum = trans.JournalNum;
+            entry.Voucher = voucher;
+            entry.TransDate = trans.TransDate;
+            entry.Account = trans.LedgerDimension;
+            entry.Amount = trans.AmountCurDebit - trans.AmountCurCredit;
+            entry.insert();
+            GlBalance::add(entry.Account, entry.Amount);
+        }
+    }
+}
+@file GlJournalPost
+class GlJournalPost
+{
+    LedgerJournalTable journal;
+
+    public static GlJournalPost newFromJournal(LedgerJournalId _journalNum)
+    {
+        GlJournalPost post = new GlJournalPost();
+
+        post.init(LedgerJournalTable::find(_journalNum, true));
+        return post;
+    }
+
+    protected void init(LedgerJournalTable _journal)
+    {
+        journal = _journal;
+    }
+
+    /** The lines come in the order of the vouchers, so a new voucher number ends the one before. */
+    protected int postVouchers()
+    {
+        LedgerJournalTrans trans;
+        GlVoucher current;
+        Voucher number;
+        int count;
+
+        while select trans
+            order by Voucher, LineNum
+            where trans.JournalNum == journal.JournalNum
+        {
+            if (trans.Voucher != number)
+            {
+                count += this.finish(current);
+                current = new GlVoucher(trans.Voucher);
+                number = trans.Voucher;
+            }
+            current.add(trans);
+        }
+        count += this.finish(current);
+        return count;
+    }
+
+    private int finish(GlVoucher _voucher)
+    {
+        if (!_voucher)
+        {
+            return 0;
+        }
+        if (!_voucher.validate())
+        {
+            throw error(strFmt("Journal %1 is not posted", journal.JournalNum));
+        }
+        _voucher.post();
+        return 1;
+    }
+
+    public boolean run()
+    {
+        int vouchers;
+
+        if (!journal)
+        {
+            return checkFailed("There is no such journal");
+        }
+        if (journal.Posted)
+        {
+            return checkFailed(strFmt("Journal %1 is posted already", journal.JournalNum));
+        }
+        try
+        {
+            ttsbegin;
+            vouchers = this.postVouchers();
+            journal.Posted = NoYes::Yes;
+            journal.update();
+            ttscommit;
+            info(strFmt("Journal %1 posted with %2 vouchers", journal.JournalNum, vouchers));
+        }
+        catch (Exception::Error)
+        {
+            journal.reread();
+            return false;
+        }
+        return true;
+    }
+}
+@file GlEntryCheck
+/// <summary>
+/// Nobody may change what is posted.
+/// </summary>
+class GlEntryCheck
+{
+    [DataEventHandler(tableStr(GlEntry), DataEventType::ValidatedDelete)]
+    public static void GlEntry_onValidatedDelete(Common sender, DataEventArgs e)
+    {
+        ValidateEventArgs args = e as ValidateEventArgs;
+
+        args.parmValidateResult(checkFailed("Entries stay for ever"));
+    }
+}
+@file GlJob
+class GlJob
+{
+    public static void periods()
+    {
+        GlPeriod period;
+        int month;
+
+        ttsbegin;
+        for (month = 1; month <= 3; month++)
+        {
+            period.clear();
+            period.FromDate = mkDate(1, month, 2026);
+            period.ToDate = endMth(period.FromDate);
+            period.Closed = month == 1;
+            period.insert();
+        }
+        ttscommit;
+    }
+
+    public static void journal(LedgerJournalId _num, container _lines)
+    {
+        LedgerJournalTable journal;
+        LedgerJournalTrans trans;
+        int i;
+
+        ttsbegin;
+        journal.JournalNum = _num;
+        journal.JournalName = "GenJrn";
+        journal.insert();
+        for (i = 1; i <= conLen(_lines); i++)
+        {
+            trans.clear();
+            trans.JournalNum = _num;
+            trans.LineNum = i;
+            [trans.Voucher, trans.TransDate, trans.LedgerDimension, trans.AmountCurDebit, trans.AmountCurCredit] = conPeek(_lines, i);
+            trans.insert();
+        }
+        ttscommit;
+    }
+
+    static void balances(str _when)
+    {
+        info(strFmt("%1: 601 %2, 602 %3, 110 %4", _when, GlBalance::of(601), GlBalance::of(602), GlBalance::of(110)));
+    }
+
+    public static void main(Args _args)
+    {
+        LedgerJournalTable open;
+        LedgerJournalTrans trans;
+        GlEntry entry;
+        GlBalance balance;
+
+        GlJob::periods();
+        GlJob::journal("J-00004", [["GJ-0005", 5\3\2026, 601, 100, 0], ["GJ-0005", 5\3\2026, 110, 0, 100], ["GJ-0006", 5\3\2026, 602, 10, 0], ["GJ-0006", 6\3\2026, 110, 0, 10]]);
+        GlJob::journal("J-00005", [["GJ-0007", 31\1\2026, 601, 1, 0], ["GJ-0007", 31\1\2026, 110, 0, 1]]);
+        GlJournalPost::newFromJournal("J-00001").run();
+        while select open
+            order by JournalNum
+            where open.Posted == NoYes::No
+        {
+            GlJournalPost::newFromJournal(open.JournalNum).run();
+        }
+        GlJob::balances("First run");
+
+        ttsbegin;
+        update_recordset trans
+            setting AmountCurCredit = 75
+            where trans.JournalNum == "J-00003"
+                && trans.AmountCurCredit == 57;
+        ttscommit;
+        GlJournalPost::newFromJournal("J-00003").run();
+        GlJob::balances("Second run");
+        select count(RecId), sum(Amount) from entry;
+        select sum(Amount) from balance;
+        info(strFmt("%1 entries, sum %2, sum of the balances %3", entry.RecId, entry.Amount, balance.Amount));
+        select firstonly forupdate entry;
+        info(entry.validateDelete() ? "can go" : "stays");
+    }
+}
+@file GlTest
+class GlTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void aVoucherNeedsTwoEqualSides()
+    {
+        LedgerJournalTrans trans;
+        GlVoucher voucher = new GlVoucher("T-1");
+
+        GlJob::periods();
+        trans.TransDate = 10\2\2026;
+        trans.AmountCurDebit = 0.1 + 0.2;
+        voucher.add(trans);
+        this.assertFalse(voucher.validate());
+        trans.AmountCurDebit = 0;
+        trans.AmountCurCredit = 0.3;
+        voucher.add(trans);
+        this.assertTrue(voucher.validate());
+    }
+
+    [SysTestMethod]
+    public void theLastDayBelongsToThePeriod()
+    {
+        GlJob::periods();
+        this.assertFalse(GlPeriod::isOpen(31\1\2026));
+        this.assertTrue(GlPeriod::isOpen(1\2\2026));
+        this.assertTrue(GlPeriod::isOpen(28\2\2026));
+        this.assertFalse(GlPeriod::isOpen(1\4\2026));
+    }
+}
+@run GlJob
+=> Journal J-00001 is posted already
+=> Journal J-00002 posted with 2 vouchers
+=> Voucher GJ-0004: debit 75.00, credit 57.00
+=> Journal J-00003 is not posted
+=> Voucher GJ-0006 has two dates
+=> Journal J-00004 is not posted
+=> Voucher GJ-0007: 2026-01-31 is not in an open period
+=> Journal J-00005 is not posted
+=> First run: 601 850.00, 602 160.40, 110 -1,010.40
+=> Journal J-00003 posted with 1 vouchers
+=> Second run: 601 850.00, 602 235.40, 110 -1,085.40
+=> 6 entries, sum 0.00, sum of the balances 0.00
+=> Entries stay for ever
+=> stays
+@run GlTest
+=> Voucher T-1: debit 0.30, credit 0.00
+=> aVoucherNeedsTwoEqualSides passed
+=> theLastDayBelongsToThePeriod passed
+=> 2 of 2 tests passed

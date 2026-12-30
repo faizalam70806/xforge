@@ -1,8 +1,11 @@
-// Programs with an answer that is known from mathematics, from a standard, or worked out by hand. They are in known.txt and business.txt.
+// Programs with an answer that is known from mathematics, from a standard, or worked out by hand. They are in known.txt and business.txt,
+// and the 20 long ones with several classes, tables and unit tests are in tests/programs.
 
 import { readFileSync } from 'node:fs';
 import { writeTableFile } from '../../src/engine/tables.ts';
-import { compare, type Case, type Kind } from './case.ts';
+import { practiceData } from '../../src/engine/practice/rows.ts';
+import { bigPrograms, runProgram, type BigProgram } from '../programs/read.ts';
+import { compare, type Case, type Kind, type Verdict } from './case.ts';
 
 /** "@table Name: Field type, Field type | Field Field" is a table with a unique index over the fields at the end. */
 export function tablesOf(code: string): Record<string, string> {
@@ -26,9 +29,23 @@ export function readCases(file: string): (Omit<Case, 'check'> & { expected: stri
 }
 export const knownPrograms = (): ReturnType<typeof readCases> => ['./known.txt', './business.txt'].flatMap(readCases);
 
+/** One case for a whole program, with all of its runs. */
+function checkBig(program: BigProgram): Verdict {
+  for (const one of program.runs) {
+    const { errors, failure, log } = runProgram(program, one, practiceData());
+    const here = [...errors, ...log, ...(failure ? [failure.message] : [])].join('\n');
+    const there = one.expected.join('\n');
+    if (here !== there) return { is: 'wrong', here, there };
+  }
+  return { is: 'right' };
+}
+
 const kind: Kind = {
   title: 'complex programs with an answer from mathematics or by hand',
   goal: 400,
-  cases: () => knownPrograms().map(({ expected, ...c }) => ({ ...c, check: () => compare(withoutTables(c.code), expected, { others: tablesOf(c.code) }) })),
+  cases: () => [
+    ...knownPrograms().map(({ expected, ...c }) => ({ ...c, check: () => compare(withoutTables(c.code), expected, { others: tablesOf(c.code) }) })),
+    ...bigPrograms().map((p) => ({ id: p.id, source: `by hand, see the head of tests/programs/${p.id}.txt`, code: Object.values(p.files).join('\n'), check: () => checkBig(p) })),
+  ],
 };
 export default kind;

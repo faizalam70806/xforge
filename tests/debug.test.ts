@@ -205,3 +205,15 @@ test('a program without the debugger has no HALT in it', () => {
   s.next();
   assert.equal(s.execution.state.steps, plain + 2);
 });
+
+test('the statement breakpoint pauses the program, also when the other breakpoints change', () => {
+  const s = debug('int a = 1;\nbreakpoint;\na = 2;\nif (a == 2)\n    breakpoint;\ninfo(int2Str(a));');
+  assert.equal(s.next(), 'line 2 of the program');
+  assert.equal(s.stop().reason, 'breakpoint');
+  assert.deepEqual(s.values(), ['a = 1']);
+  s.execution.setBreaks([{ file: 'x', line: 6 }]);
+  assert.equal(s.next('run'), 'line 5 of the program');
+  assert.equal(s.next('run'), 'line 6 of the program');
+  assert.equal(s.next('run'), 'done');
+  assert.deepEqual(s.log, ['2']);
+});

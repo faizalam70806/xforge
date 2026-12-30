@@ -67,7 +67,8 @@ export type Expr = ExprNode &
     /** Inside of a where: enum field in container */
     | { k: 'inList'; x: Expr; list: Expr }
     /** A value that changes its type. */
-    | { k: 'convert'; x: Expr }
+    /** same: the anytype must hold a value of this type already. */
+    | { k: 'convert'; x: Expr; same?: boolean }
     /** The value that lies on the stack already: the x in x += 1. */
     | { k: 'held' }
     /** guard: the table that the record must be of, for a field that its base table does not have. */
@@ -173,6 +174,7 @@ export type Stmt = Node &
     | { k: 'nextRecord'; buffer: Expr }
     | { k: 'change'; change: Change; /** checker */ slot?: number }
     | { k: 'print'; args: Expr[] }
+    | { k: 'breakpoint' }
     | { k: 'break' }
     | { k: 'continue' }
     | { k: 'return'; value?: Expr }
@@ -199,6 +201,8 @@ export interface Source extends Node {
   order: FieldRef[];
   group: FieldRef[];
   where?: Expr;
+  /** join forupdate: only this table is read for update. */
+  forUpdate?: boolean;
 }
 
 export interface Query extends Node {

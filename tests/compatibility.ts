@@ -57,14 +57,14 @@ const FEATURES: [string, string, RegExp][] = [
 const NOT_SUPPORTED: [string, string][] = [
   ['Other types of .NET, such as XML', 'System.Xml.XmlDocument document;'],
   ['Files with commas and quotes', 'CommaTextIo file = new CommaTextIo("a.csv", "r");'],
-  ['`breakpoint`', 'breakpoint;'],
+  ['`flush`', 'flush CustTable;'],
   ['Reports', 'SrsReportRun report;'],
   ['Menu items', 'MenuFunction item;'],
   ['Data entities', 'CustCustomerGroupEntity entity;'],
   ['Labels of Microsoft', 'info("@SYS1");'],
-  ['Full text search and SysDa', 'SysDaQueryObject query;'],
+  ['Full text search', 'SysDaFullTextSearch search;'],
   ['Batch jobs', 'BatchHeader header;'],
-  ['Number sequences', 'NumberSeq number;'],
+  ['Number sequences with a scope or a voucher', 'NumberSeqScope scope;'],
   ['Business logic of Microsoft', 'SalesFormLetter letter;'],
 ];
 

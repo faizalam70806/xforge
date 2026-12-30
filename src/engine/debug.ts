@@ -68,6 +68,10 @@ export function placeBreaks(functions: FunctionCode[], points: Breakpoint[], lin
       if (first.size) found[index] = [...first.values()];
     });
   }
+  // The statement breakpoint is always one.
+  functions.forEach((fn, index) => {
+    if (fn.pauses) found[index] = [...(found[index] ?? []), ...fn.pauses];
+  });
   return found;
 }
 

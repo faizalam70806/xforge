@@ -17,6 +17,7 @@ function assertion(name: string, list: BuiltinParameter[], help: string, check: 
     run: ([, ...args], context) => {
       const problem = check(args, context);
       const message = args[list.length] as string | undefined;
+      if (problem !== undefined) context.state.expects = undefined;
       if (problem !== undefined) throw new TestFailure(message ? `${message} (${problem})` : problem);
       return null;
     },
@@ -57,7 +58,15 @@ export const TESTS: Builtin[] = [
   assertion('assertFalse', [CONDITION], 'The test fails when the condition is true.', ([ok]) => (ok ? 'expected false, but got true' : undefined)),
   assertion('assertNull', [OBJECT], 'The test fails when there is an object.', ([o]) => (o === null ? undefined : 'expected null, but got an object')),
   assertion('assertNotNull', [OBJECT], 'The test fails when there is no object.', ([o]) => (o === null ? 'expected an object, but got null' : undefined)),
-  { name: 'fail', cls: 'SysTestCase', instance: true, params: [MESSAGE], returns: VOID, help: 'The test fails.', run: ([, text = 'fail was called']) => { throw new TestFailure(text as string); } },
+  { name: 'fail', cls: 'SysTestCase', instance: true, params: [MESSAGE], returns: VOID, help: 'The test fails.', run: ([, text = 'fail was called'], { state }) => {
+    state.expects = undefined;
+    throw new TestFailure(text as string); } },
+  {
+    // Public tests call it in front of what must throw, with the text of the error or without it.
+    name: 'parmExceptionExpected', cls: 'SysTestCase', instance: true, params: [{ name: '_expected', type: BOOLEAN }, MESSAGE], returns: VOID,
+    help: 'The test passes only when an exception ends it, and when its error has this message.',
+    run: ([, expected, message = ''], { state }) => ((state.expects = expected ? { message: message as string } : undefined), null),
+  },
   { name: 'setUp', cls: 'SysTestCase', instance: true, params: [], returns: VOID, help: 'Runs before each test method.', run: () => null },
   { name: 'tearDown', cls: 'SysTestCase', instance: true, params: [], returns: VOID, help: 'Runs after each test method.', run: () => null },
 ];

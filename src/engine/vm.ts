@@ -11,13 +11,13 @@ import { catches, rememberException, runClr } from './clr/run.ts';
 import type { Clr } from './clr/types.ts';
 import { changeRecords } from './data/change.ts';
 import { fetch, fieldNumber, fieldType, openCursor } from './data/query.ts';
-import { abortTransaction, beginTransaction, commitTransaction, loadData, newRecord, realTable, type Data, type StoredData } from './data/store.ts';
+import { abortTransaction, beginTransaction, closeLinks, commitTransaction, loadData, newRecord, realTable, type Data, type StoredData } from './data/store.ts';
 import { answerValue, type Answer, type Question } from './library/dialogs.ts';
 import { countMemory, newMemory, weigh, weighJoin, type Memory } from './memory.ts';
 import { decAdd, decCompare, decDiv, decFromInt, DecimalOverflow, decMul, decNeg, decSub, decTruncate, type Dec } from './decimal.ts';
 import { SYSTEM_ENUM } from './enums.ts';
 import {
-  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, element, EMPTY_GUID, enumNumber, fitRecord, fromAny, Invoke, isInstance, isLike, isRec, join, MAX_ELEMENTS, numberToEnum, RunError, there, sameContainer, stored, toAny, truthOf, UNKNOWN_EXCEPTION, UNNAMED_EXCEPTION,
+  Ask, checkLength, className, CLR_ERROR, compareText, cutMessages, element, EMPTY_GUID, enumNumber, fitRecord, fromAny, Invoke, isInstance, isLike, isRec, join, MAX_ELEMENTS, mustHold, numberToEnum, RunError, there, sameContainer, stored, toAny, truthOf, UNKNOWN_EXCEPTION, UNNAMED_EXCEPTION,
   unsupported, type Arr, type Box, type Con, type Context, type Cursor, type Host, type Obj, type Rec, type RunErrorKind, type Steps, type Thrown, type Value,
 } from './runtime.ts';
 import { SYSTEM_FIELDS } from './tables.ts';
@@ -62,6 +62,8 @@ export interface Failure {
 }
 
 export interface VmState {
+  /** A test that waits for an exception, with the message that must come. An assertion that fails takes this away. */
+  expects?: { message: string };
   /** A program that waits goes on after answer(), one that is paused after goOn(). */
   status: 'running' | 'waiting' | 'paused' | 'done' | 'failed';
   frames: Frame[];
@@ -91,6 +93,8 @@ export interface VmState {
   memory: Memory;
   /** The rest of an instruction that did not get ready in its slice, such as a long select. */
   work?: Steps<Value>;
+  /** The function sleep waits until this time of performance.now(). */
+  sleeps?: number;
   /** The rest of a count of the memory. */
   count?: Steps<void>;
 }
@@ -144,7 +148,8 @@ function advance(state: VmState, steps: Steps<Value>, until: number): Value | ty
   for (;;) {
     const { done, value } = steps.next();
     if (done) return value;
-    if (performance.now() >= until) {
+    // While the program sleeps, the page can do the same.
+    if (performance.now() >= until || (state.sleeps !== undefined && until < Infinity)) {
       state.work = steps;
       return LATER;
     }
@@ -304,6 +309,7 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
               state.steps += budget - left;
               return fail(state, new RunError('The program ends inside a transaction: this ttsbegin has no ttscommit.'), state.ttsAt!);
             }
+            closeLinks(state.data);
             state.status = 'done';
             state.result = result;
             stack.length = 0;
@@ -908,6 +914,11 @@ export function runSlice(program: Program, state: VmState, host: Host, budget: n
           break;
         }
 
+        case 117 /* HOLDS */: {
+          mustHold(stack[sp - 1], fn.constants[code[ip++]] as string);
+          break;
+        }
+
         case 116 /* HALT */: {
           const offset = code[ip++];
           if (!state.debug || !pausesAt(state.debug, frame.fn, offset, frames.length)) break;
@@ -1037,6 +1048,7 @@ const nameOf = (key: string): string => key.slice(key.indexOf(':') + 1);
 function fail(state: VmState, error: RunError, at: { file: string; offset: number }): 'failed' {
   state.status = 'failed';
   if (state.tts > 0) abortTransaction(state.data);
+  closeLinks(state.data);
   state.failure = { message: error.message, kind: error.kind, file: at.file, offset: at.offset };
   return 'failed';
 }

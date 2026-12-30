@@ -8,6 +8,8 @@ export interface EnumElement {
   value: number;
   /** True when no source confirms the number. Then a program cannot turn it into an int. */
   numberUnknown?: boolean;
+  /** True when the text that a user sees is not known. Then a program cannot show it. */
+  labelUnknown?: boolean;
 }
 
 export interface EnumInfo {
@@ -25,6 +27,15 @@ function known(name: string, elements: Record<string, number>, options: { labels
     extensible: options.extensible ?? false,
     elements: Object.entries(elements).map(([element, value]) => ({ name: element, label: options.labels?.[element] ?? element, value })),
   };
+}
+
+/**
+ * Names and numbers come from the metadata of a real environment: the OData client in github.com/NathanClouseAX/VS2022FO_OData (November 2022),
+ * without the elements for single countries. It has no labels, so a program can compare these values and read their names, but not show their labels.
+ */
+function real(name: string, elements: Record<string, number>): EnumInfo {
+  const info = known(name, elements);
+  return { ...info, elements: info.elements.map((e) => ({ ...e, labelUnknown: true })) };
 }
 
 /** Only the names are known. The numbers inside the engine count from 0 and never reach a program. */
@@ -75,9 +86,21 @@ export const SYSTEM_ENUMS: EnumInfo[] = [
   known('NetCurrent', { Net: 0, CurrentMth: 1 }),
   // The first element is the empty value of a field. The other numbers are not confirmed.
   names('CustVendorBlocked', ['No', 'Invoice', 'All']),
+  real('LedgerTransType', {
+    None: 0, Transfer: 1, Sales: 2, Purch: 3, Invent: 4, Production: 5, Project: 6, Interest: 7, Cust: 8, ExchAdjustment: 9, SummedUp: 10, Payroll: 11, FixedAssets: 12, CollectionLetter: 13,
+    Vend: 14, Payment: 15, Tax: 16, Bank: 17, Conversion: 18, BillOfExchange: 19, PromissoryNote: 20, Cost: 21, Work: 22, Fee: 23, Settlement: 24, Allocation: 25, Elimination: 26, CashDiscount: 27,
+    OverUnder: 28, PennyDifference: 29, CrossCompanySettlement: 30, PurchReq: 31, PurchAdvanceApplication: 33, ConversionReporting: 34, WriteOff: 35, GeneralJournal: 36,
+  }),
+  real('LedgerJournalACType', { Ledger: 0, Cust: 1, Vend: 2, Project: 3, FixedAssets: 5, Bank: 6 }),
+  real('LedgerJournalType', {
+    Daily: 0, Periodic: 1, PurchaseLedger: 2, Approval: 3, Payment: 4, Allocation: 6, CustPayment: 7, Cost: 8, VendInvoiceRegister: 10, VendInvoicePool: 11, Assets: 13, AssetBudgets: 14, Elimination: 25, Budget: 26,
+  }),
   names('ItemType', ['Item', 'BOM', 'Service']),
   names('SortOrder', ['Ascending', 'Descending']),
   names('JoinMode', ['InnerJoin', 'OuterJoin', 'ExistsJoin', 'NoExistsJoin']),
+  // Microsoft's page about SysDa, and the code of github.com/milnet92/MXTXppInterpreter.
+  names('SysDaJoinKind', ['InnerJoin', 'OuterJoin', 'ExistsJoin', 'NotExistsJoin']),
+  names('SysDaFirstOnlyHint', ['None', 'FirstOnly1', 'FirstOnly10', 'FirstOnly100', 'FirstOnly1000']),
   names('QueryFetchMode', ['One2One', 'One2Many']),
   names('Uncheck', ['XDS', 'TableSecurityPermission']),
   // The numbers are in the reference.

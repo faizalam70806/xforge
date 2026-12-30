@@ -1,0 +1,340 @@
+# Fixed assets: depreciation over the years, sale with profit or loss
+# A, van: 12000.00 from 2024-07-01, straight line, 60 months, 200.00 a month. 2024: 6 x 200 = 1200. 2025: 2400. 2026 until the sale on 03-31: 600. Book value 7800.
+#   Sold for 8000.00: profit 200.00.
+# B, machine: 10000.00 from 2024-01-01, 30 % of the book value each full year: 3000, 2100, 1470 (7000 x 30 %, 4900 x 30 %). Book value 3430. Sold on 2026-12-31 for 3000.00: loss 430.00.
+# C, chairs: 1000.00 from 2024-01-01, straight line, 36 months: 333.33, 333.33, and the last year takes the rest 333.34. Book value 0.
+# Years: 2024 1200 + 3000 + 333.33 = 4533.33. 2025 2400 + 2100 + 333.33 = 4833.33. 2026 600 + 1470 + 333.34 = 2403.34. Sum 11770.00.
+# Check: 23000 bought - 11770 = 11230 = 7800 + 3430 + 0. Sales 11000 + loss 430 - profit 200 = 11230.
+@table FaAsset: AssetId str 10, Name Name, Method FaMethod, Months int, YearPct Percent, BoughtOn TransDate, SoldOn TransDate | AssetId
+@table FaTrans: AssetId str 10, PostedOn TransDate, Kind FaKind, Amount AmountMST
+@enum FaMethod: Linear, Declining
+@enum FaKind: Purchase, Depreciation, Disposal, Sale, Result
+@file FaAsset.table
+public class FaAsset extends common
+{
+    public static FaAsset find(str _assetId, boolean _forUpdate = false)
+    {
+        FaAsset asset;
+
+        asset.selectForUpdate(_forUpdate);
+        select firstonly asset
+            where asset.AssetId == _assetId;
+        return asset;
+    }
+
+    public AmountMST cost()
+    {
+        FaTrans trans;
+
+        select sum(Amount) from trans
+            where trans.AssetId == this.AssetId
+                && trans.Kind == FaKind::Purchase;
+        return trans.Amount;
+    }
+
+    /** Purchase less depreciation less what was taken out at the sale. */
+    public AmountMST bookValue()
+    {
+        FaTrans trans;
+
+        select sum(Amount) from trans
+            where trans.AssetId == this.AssetId
+                && (trans.Kind == FaKind::Purchase || trans.Kind == FaKind::Depreciation || trans.Kind == FaKind::Disposal);
+        return trans.Amount;
+    }
+}
+@file FaPosting
+class FaPosting
+{
+    public static void post(str _assetId, TransDate _date, FaKind _kind, AmountMST _amount)
+    {
+        FaTrans trans;
+
+        if (!_amount)
+        {
+            return;
+        }
+        trans.AssetId = _assetId;
+        trans.PostedOn = _date;
+        trans.Kind = _kind;
+        trans.Amount = _amount;
+        trans.insert();
+    }
+}
+@file FaMethodBase
+/// <summary>
+/// Depreciation of one asset for one year, or for a part of it.
+/// </summary>
+abstract class FaMethodBase
+{
+    FaAsset asset;
+
+    public static FaMethodBase newFromAsset(FaAsset _asset)
+    {
+        FaMethodBase method;
+
+        switch (_asset.Method)
+        {
+            case FaMethod::Linear:
+                method = new FaMethodLinear();
+                break;
+            case FaMethod::Declining:
+                method = new FaMethodDeclining();
+                break;
+            default:
+                throw error(Error::wrongUseOfFunction(funcName()));
+        }
+        method.parmAsset(_asset);
+        return method;
+    }
+
+    public FaAsset parmAsset(FaAsset _asset = asset)
+    {
+        asset = _asset;
+        return asset;
+    }
+
+    /** Full months from the purchase to the end of the given day. */
+    protected int monthsUntil(TransDate _date)
+    {
+        TransDate next = _date + 1;
+
+        if (next <= asset.BoughtOn)
+        {
+            return 0;
+        }
+        return (year(next) - year(asset.BoughtOn)) * 12 + mthOfYr(next) - mthOfYr(asset.BoughtOn);
+    }
+
+    public abstract AmountMST amount(TransDate _from, TransDate _to)
+    {
+    }
+}
+@file FaMethodLinear
+class FaMethodLinear extends FaMethodBase
+{
+    public AmountMST amount(TransDate _from, TransDate _to)
+    {
+        AmountMST cost = asset.cost();
+        int before = min(this.monthsUntil(_from - 1), asset.Months);
+        int after = min(this.monthsUntil(_to), asset.Months);
+
+        if (after == asset.Months)
+        {
+            // The last time takes what is left, so no cent stays.
+            return asset.bookValue();
+        }
+        return decRound(cost / asset.Months * (after - before), 2);
+    }
+}
+@file FaMethodDeclining
+class FaMethodDeclining extends FaMethodBase
+{
+    public AmountMST amount(TransDate _from, TransDate _to)
+    {
+        int months = this.monthsUntil(_to) - this.monthsUntil(_from - 1);
+
+        return decRound(asset.bookValue() * asset.YearPct / 100 * months / 12, 2);
+    }
+}
+@file FaService
+class FaService
+{
+    public static void buy(str _assetId, Name _name, AmountMST _cost, TransDate _date, FaMethod _method, int _months, Percent _yearPct = 0)
+    {
+        FaAsset asset;
+
+        ttsbegin;
+        asset.AssetId = _assetId;
+        asset.Name = _name;
+        asset.BoughtOn = _date;
+        asset.Method = _method;
+        asset.Months = _months;
+        asset.YearPct = _yearPct;
+        asset.insert();
+        FaPosting::post(_assetId, _date, FaKind::Purchase, _cost);
+        ttscommit;
+    }
+
+    private static AmountMST depreciate(FaAsset _asset, TransDate _from, TransDate _to)
+    {
+        AmountMST amount = FaMethodBase::newFromAsset(_asset).amount(_from, _to);
+
+        FaPosting::post(_asset.AssetId, _to, FaKind::Depreciation, -amount);
+        return amount;
+    }
+
+    /** All assets that are still there on the last day of the year. */
+    public static int closeYear(int _year)
+    {
+        FaAsset asset;
+        FaTrans done;
+        TransDate first = mkDate(1, 1, _year);
+        TransDate last = mkDate(31, 12, _year);
+        int count;
+
+        ttsbegin;
+        while select asset
+            order by AssetId
+            where asset.BoughtOn <= last
+                && asset.SoldOn == dateNull()
+            notexists join done
+            where done.AssetId == asset.AssetId
+                && done.Kind == FaKind::Depreciation
+                && done.PostedOn >= first
+        {
+            FaService::depreciate(asset, first, last);
+            count++;
+        }
+        ttscommit;
+        return count;
+    }
+
+    public static AmountMST sell(str _assetId, TransDate _date, AmountMST _price)
+    {
+        FaAsset asset;
+        FaTrans done;
+        AmountMST book;
+
+        ttsbegin;
+        asset = FaAsset::find(_assetId, true);
+        if (asset.SoldOn)
+        {
+            throw error(strFmt("%1 is sold already", _assetId));
+        }
+        select firstonly done
+            where done.AssetId == _assetId
+                && done.Kind == FaKind::Depreciation
+                && done.PostedOn >= _date;
+        if (!done)
+        {
+            FaService::depreciate(asset, mkDate(1, 1, year(_date)), _date);
+        }
+        book = asset.bookValue();
+        FaPosting::post(_assetId, _date, FaKind::Disposal, -book);
+        FaPosting::post(_assetId, _date, FaKind::Sale, _price);
+        FaPosting::post(_assetId, _date, FaKind::Result, _price - book);
+        asset.SoldOn = _date;
+        asset.update();
+        ttscommit;
+        return _price - book;
+    }
+}
+@file FaReport
+class FaReport
+{
+    public static AmountMST yearSum(int _year, FaKind _kind)
+    {
+        FaTrans trans;
+        TransDate first = mkDate(1, 1, _year);
+        TransDate last = mkDate(31, 12, _year);
+
+        select sum(Amount) from trans
+            where trans.Kind == _kind
+                && trans.PostedOn >= first
+                && trans.PostedOn <= last;
+        return trans.Amount;
+    }
+
+    public static AmountMST sum(FaKind _kind)
+    {
+        FaTrans trans;
+
+        select sum(Amount) from trans
+            where trans.Kind == _kind;
+        return trans.Amount;
+    }
+
+    public static void card(str _assetId)
+    {
+        FaTrans trans;
+        str text;
+
+        while select trans
+            order by PostedOn, RecId
+            where trans.AssetId == _assetId
+        {
+            text += strFmt("; %1 %2 %3", year(trans.PostedOn), trans.Kind, trans.Amount);
+        }
+        info(_assetId + text);
+    }
+}
+@file FaJob
+class FaJob
+{
+    public static void build()
+    {
+        FaService::buy("A", "Van", 12000, 1\7\2024, FaMethod::Linear, 60);
+        FaService::buy("B", "Machine", 10000, 1\1\2024, FaMethod::Declining, 0, 30);
+        FaService::buy("C", "Chairs", 1000, 1\1\2024, FaMethod::Linear, 36);
+    }
+
+    public static void main(Args _args)
+    {
+        int yr;
+        AmountMST left;
+
+        FaJob::build();
+        info(strFmt("2024: %1 assets", FaService::closeYear(2024)));
+        info(strFmt("2024 again: %1 assets", FaService::closeYear(2024)));
+        info(strFmt("2025: %1 assets", FaService::closeYear(2025)));
+        info(strFmt("Van: %1", FaService::sell("A", 31\3\2026, 8000)));
+        info(strFmt("2026: %1 assets", FaService::closeYear(2026)));
+        info(strFmt("Machine: %1", FaService::sell("B", 31\12\2026, 3000)));
+        try
+        {
+            FaService::sell("A", 1\4\2026, 1);
+        }
+        catch (Exception::Error)
+        {
+            info(strFmt("Chairs: %1 left", FaAsset::find("C").bookValue()));
+        }
+        for (yr = 2024; yr <= 2026; yr++)
+        {
+            info(strFmt("%1: %2", yr, -FaReport::yearSum(yr, FaKind::Depreciation)));
+        }
+        FaReport::card("A");
+        FaReport::card("B");
+        left = FaReport::sum(FaKind::Purchase) + FaReport::sum(FaKind::Depreciation);
+        info(strFmt("%1 = %2", left, FaReport::sum(FaKind::Sale) - FaReport::sum(FaKind::Result)));
+    }
+}
+@file FaTest
+class FaTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void aHalfYearIsHalfOfIt()
+    {
+        FaService::buy("D", "Lamp", 1200, 1\7\2025, FaMethod::Declining, 0, 50);
+        FaService::closeYear(2025);
+        this.assertEquals(900.0, FaAsset::find("D").bookValue());
+    }
+
+    [SysTestMethod]
+    public void nothingBeforeThePurchase()
+    {
+        FaService::buy("E", "Desk", 600, 1\1\2026, FaMethod::Linear, 6);
+        this.assertEquals(0, FaService::closeYear(2025));
+        this.assertEquals(1, FaService::closeYear(2026));
+        this.assertEquals(0.0, FaAsset::find("E").bookValue());
+    }
+}
+@run FaJob
+=> 2024: 3 assets
+=> 2024 again: 0 assets
+=> 2025: 3 assets
+=> Van: 200.00
+=> 2026: 2 assets
+=> Machine: -430.00
+=> A is sold already
+=> Chairs: 0.00 left
+=> 2024: 4,533.33
+=> 2025: 4,833.33
+=> 2026: 2,403.34
+=> A; 2024 Purchase 12,000.00; 2024 Depreciation -1,200.00; 2025 Depreciation -2,400.00; 2026 Depreciation -600.00; 2026 Disposal -7,800.00; 2026 Sale 8,000.00; 2026 Result 200.00
+=> B; 2024 Purchase 10,000.00; 2024 Depreciation -3,000.00; 2025 Depreciation -2,100.00; 2026 Depreciation -1,470.00; 2026 Disposal -3,430.00; 2026 Sale 3,000.00; 2026 Result -430.00
+=> 11,230.00 = 11,230.00
+@run FaTest
+=> aHalfYearIsHalfOfIt passed
+=> nothingBeforeThePurchase passed
+=> 2 of 2 tests passed

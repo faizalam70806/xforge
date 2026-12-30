@@ -189,7 +189,7 @@ export const FORMS: Builtin[] = [
     throw new Ask(view(form as Obj, context), null);
   }),
   tool('formButton', [param('_form', FORM), param('_name', STR)], classType('FormButtonControl'), 'Gives a button of a form.', ([form, name], context) =>
-    (form as Obj).f[designOf(form as Obj, context).buttons.find((b) => b.name === name)!.at]),
+    (form as Obj).f[(designOf(form as Obj, context).buttons.find((b) => b.name.toLowerCase() === (name as string).toLowerCase()) ?? unsupported(`controlName for ${name}, which is no button of the form`)).at]),
   tool('formError', [], VOID, 'Says what went wrong in a method of a form.', (_, { program, state, host }) => {
     const caught = state.handlers.findLast((h) => h.caught)?.caught;
     // throw error("...") has said it already.

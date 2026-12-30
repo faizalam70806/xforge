@@ -1,0 +1,338 @@
+# Foreign currency: rates by date, payments, month-end revaluation and its reversal
+# Rates of USD (euros for 100): 92 from 01-01, 93.5 from 02-01, 90 from 02-28, 91 from 03-10, 94 from 03-20, 95 from 03-31.
+# X1 1000.00 USD on 01-15 at 92 = 920.00. X2 500.00 on 02-10 at 93.5 = 467.50.
+# 02-28 at 90: X1 900 - 920 = -20.00, X2 450 - 467.50 = -17.50. Sum -37.50, taken back on 03-01.
+# 03-10 at 91: 300 of X1 are paid: 273 against 276 = loss 3.00. 03-20 at 94: the other 700: 658 against 644 = gain 14.00. Realized 11.00.
+# 03-31 at 95: only X2 is open: 475 - 467.50 = 7.50, taken back on 04-01.
+# Ledger at the end: customer 920 + 467.50 - 276 - 644 = 467.50 (without revaluation), bank 273 + 658 = 931.00, revenue -1387.50, realized -11.00. Together 0.
+# Unrealized: 0 at the end. On 03-31 it is -7.50 in the ledger (a gain), and the customer 475.00. On 02-28: customer 1387.50 - 37.50 = 1350.00.
+# Lines: 2 invoices x 2 + (2 x 2 x 2) + 2 payments x 3 + 1 x 2 x 2 = 4 + 8 + 6 + 4 = 22.
+@table FxRate: Currency CurrencyCode, FromDate FromDate, Rate ExchRate | Currency FromDate
+@table FxInvoice: InvoiceId InvoiceId, Currency CurrencyCode, Amount AmountCur, AmountMST AmountMST, PostedOn TransDate, Paid AmountCur, PaidMST AmountMST | InvoiceId
+@table FxLedger: PostedOn TransDate, Account FxAccount, Amount AmountMST, Text str 60
+@enum FxAccount: Customer, Bank, Revenue, Realized, Unrealized
+@file FxRate.table
+public class FxRate extends common
+{
+    /** The rate that counts on a day is the last one that began until then. */
+    public static ExchRate on(CurrencyCode _currency, TransDate _date)
+    {
+        FxRate rate;
+
+        if (_currency == Ledger::accountingCurrency())
+        {
+            return 100;
+        }
+        select firstonly rate
+            order by FromDate desc
+            where rate.Currency == _currency
+                && rate.FromDate <= _date;
+        if (!rate)
+        {
+            throw error(strFmt("No rate for %1 in %2", _currency, year(_date)));
+        }
+        return rate.Rate;
+    }
+
+    public static AmountMST toMST(CurrencyCode _currency, AmountCur _amount, TransDate _date)
+    {
+        return decRound(_amount * FxRate::on(_currency, _date) / 100, 2);
+    }
+}
+@file FxInvoice.table
+public class FxInvoice extends common
+{
+    public static FxInvoice find(InvoiceId _invoiceId, boolean _forUpdate = false)
+    {
+        FxInvoice invoice;
+
+        invoice.selectForUpdate(_forUpdate);
+        select firstonly invoice
+            where invoice.InvoiceId == _invoiceId;
+        return invoice;
+    }
+
+    public AmountCur open()
+    {
+        return this.Amount - this.Paid;
+    }
+
+    public AmountMST openMST()
+    {
+        return this.AmountMST - this.PaidMST;
+    }
+}
+@file FxVoucher
+/// <summary>
+/// Lines that have to be zero together. They are written in one go or not at all.
+/// </summary>
+class FxVoucher
+{
+    TransDate postedOn;
+    str text;
+    List lines = new List(Types::Container);
+    AmountMST sum;
+
+    public static FxVoucher newOn(TransDate _date, str _text)
+    {
+        FxVoucher voucher = new FxVoucher();
+
+        voucher.init(_date, _text);
+        return voucher;
+    }
+
+    private void init(TransDate _date, str _text)
+    {
+        postedOn = _date;
+        text = _text;
+    }
+
+    public FxVoucher add(FxAccount _account, AmountMST _amount)
+    {
+        if (_amount)
+        {
+            lines.addEnd([_account, _amount]);
+            sum += _amount;
+        }
+        return this;
+    }
+
+    public void post()
+    {
+        RecordInsertList records = new RecordInsertList(tableNum(FxLedger));
+        ListEnumerator e = lines.getEnumerator();
+        FxLedger line;
+
+        if (sum)
+        {
+            throw error(strFmt("%1 is out of balance by %2", text, sum));
+        }
+        ttsbegin;
+        while (e.moveNext())
+        {
+            line.clear();
+            [line.Account, line.Amount] = e.current();
+            line.PostedOn = postedOn;
+            line.Text = text;
+            records.add(line);
+        }
+        records.insertDatabase();
+        ttscommit;
+    }
+}
+@file FxService
+class FxService
+{
+    public static void invoice(InvoiceId _invoiceId, CurrencyCode _currency, AmountCur _amount, TransDate _date)
+    {
+        FxInvoice invoice;
+
+        ttsbegin;
+        invoice.InvoiceId = _invoiceId;
+        invoice.Currency = _currency;
+        invoice.Amount = _amount;
+        invoice.AmountMST = FxRate::toMST(_currency, _amount, _date);
+        invoice.PostedOn = _date;
+        invoice.insert();
+        FxVoucher::newOn(_date, _invoiceId).add(FxAccount::Customer, invoice.AmountMST).add(FxAccount::Revenue, -invoice.AmountMST).post();
+        ttscommit;
+    }
+
+    /** Gives the gain. The last payment takes what is left of the old amount. */
+    public static AmountMST pay(InvoiceId _invoiceId, AmountCur _amount, TransDate _date)
+    {
+        FxInvoice invoice;
+        AmountMST bank, old, gain;
+
+        ttsbegin;
+        invoice = FxInvoice::find(_invoiceId, true);
+        if (_amount > invoice.open())
+        {
+            throw error(strFmt("%1 has only %2 open", _invoiceId, invoice.open()));
+        }
+        bank = FxRate::toMST(invoice.Currency, _amount, _date);
+        old = _amount == invoice.open() ? invoice.openMST() : decRound(invoice.AmountMST * _amount / invoice.Amount, 2);
+        gain = bank - old;
+        invoice.Paid += _amount;
+        invoice.PaidMST += old;
+        invoice.update();
+        FxVoucher::newOn(_date, _invoiceId + " paid").add(FxAccount::Bank, bank).add(FxAccount::Customer, -old).add(FxAccount::Realized, -gain).post();
+        ttscommit;
+        return gain;
+    }
+}
+@file FxRevaluation
+/// <summary>
+/// Values what is open with the rate of the last day of a month. On the next day it is taken back.
+/// </summary>
+class FxRevaluation
+{
+    TransDate day;
+    AmountMST sum;
+    int count;
+
+    public static FxRevaluation runFor(TransDate _dayInMonth)
+    {
+        FxRevaluation revaluation = new FxRevaluation();
+
+        revaluation.run(endMth(_dayInMonth));
+        return revaluation;
+    }
+
+    private void run(TransDate _day)
+    {
+        FxInvoice invoice;
+        AmountMST difference;
+
+        day = _day;
+        ttsbegin;
+        while select invoice
+            order by InvoiceId
+            where invoice.PostedOn <= day
+        {
+            if (invoice.open())
+            {
+                difference = FxRate::toMST(invoice.Currency, invoice.open(), day) - invoice.openMST();
+                this.post(day, difference, invoice.InvoiceId + " new value");
+                this.post(day + 1, -difference, invoice.InvoiceId + " taken back");
+                sum += difference;
+                count++;
+            }
+        }
+        ttscommit;
+    }
+
+    private void post(TransDate _date, AmountMST _amount, str _text)
+    {
+        FxVoucher::newOn(_date, _text).add(FxAccount::Customer, _amount).add(FxAccount::Unrealized, -_amount).post();
+    }
+
+    public str toString()
+    {
+        return strFmt("%1: %2 invoices, %3", date2Str(day, 321, DateDay::Digits2, DateSeparator::Hyphen, DateMonth::Digits2, DateSeparator::Hyphen, DateYear::Digits4), count, sum);
+    }
+}
+@file FxReport
+class FxReport
+{
+    public static AmountMST balance(FxAccount _account, TransDate _until = dateMax())
+    {
+        FxLedger line;
+
+        select sum(Amount) from line
+            where line.Account == _account
+                && line.PostedOn <= _until;
+        return line.Amount;
+    }
+
+    public static str all(TransDate _until)
+    {
+        str text;
+        AmountMST sum;
+        int i;
+
+        for (i = 0; i < enumCnt(FxAccount); i++)
+        {
+            text += strFmt("%1 %2, ", enum2Symbol(enumNum(FxAccount), i), FxReport::balance(i, _until));
+            sum += FxReport::balance(i, _until);
+        }
+        return text + strFmt("together %1", sum);
+    }
+}
+@file FxJob
+class FxJob
+{
+    static void rate(FromDate _from, ExchRate _rate)
+    {
+        FxRate rate;
+
+        rate.Currency = "USD";
+        rate.FromDate = _from;
+        rate.Rate = _rate;
+        rate.insert();
+    }
+
+    public static void rates()
+    {
+        ttsbegin;
+        FxJob::rate(1\1\2026, 92);
+        FxJob::rate(1\2\2026, 93.5);
+        FxJob::rate(28\2\2026, 90);
+        FxJob::rate(10\3\2026, 91);
+        FxJob::rate(20\3\2026, 94);
+        FxJob::rate(31\3\2026, 95);
+        ttscommit;
+    }
+
+    public static void main(Args _args)
+    {
+        FxLedger line;
+        AmountMST realized;
+
+        FxJob::rates();
+        FxService::invoice("X1", "USD", 1000, 15\1\2026);
+        FxService::invoice("X2", "USD", 500, 10\2\2026);
+        info(FxRevaluation::runFor(5\2\2026).toString());
+        realized = FxService::pay("X1", 300, 10\3\2026);
+        info(strFmt("Loss %1", -realized));
+        realized += FxService::pay("X1", 700, 20\3\2026);
+        info(strFmt("Realized %1", realized));
+        info(FxRevaluation::runFor(31\3\2026).toString());
+        info(FxReport::all(28\2\2026));
+        info(FxReport::all(31\3\2026));
+        info(FxReport::all(dateMax()));
+        try
+        {
+            FxService::pay("X2", 500.01, 1\4\2026);
+        }
+        catch (Exception::Error)
+        {
+            select count(RecId) from line;
+            info(strFmt("%1 lines", line.RecId));
+        }
+    }
+}
+@file FxTest
+[SysTestTarget(classStr(FxVoucher), UtilElementType::Class)]
+class FxTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void aRateBeginsOnItsDay()
+    {
+        FxJob::rates();
+        this.assertEquals(93.5, FxRate::on("USD", 27\2\2026));
+        this.assertEquals(90.0, FxRate::on("USD", 28\2\2026));
+        this.assertEquals(100.0, FxRate::on("EUR", 1\1\2020));
+    }
+
+    [SysTestMethod]
+    public void noRateNoInvoice()
+    {
+        this.parmExceptionExpected(true, "No rate for USD in 2026");
+        FxService::invoice("X9", "USD", 1, 1\1\2026);
+    }
+
+    [SysTestMethod]
+    public void aVoucherHasToBeZero()
+    {
+        this.parmExceptionExpected(true, "Test is out of balance by 0.01");
+        FxVoucher::newOn(1\1\2026, "Test").add(FxAccount::Bank, 10).add(FxAccount::Revenue, -9.99).post();
+    }
+}
+@run FxJob
+=> 2026-02-28: 2 invoices, -37.50
+=> Loss 3.00
+=> Realized 11.00
+=> 2026-03-31: 1 invoices, 7.50
+=> Customer 1,350.00, Bank 0.00, Revenue -1,387.50, Realized 0.00, Unrealized 37.50, together 0.00
+=> Customer 475.00, Bank 931.00, Revenue -1,387.50, Realized -11.00, Unrealized -7.50, together 0.00
+=> Customer 467.50, Bank 931.00, Revenue -1,387.50, Realized -11.00, Unrealized 0.00, together 0.00
+=> X2 has only 500.00 open
+=> 22 lines
+@run FxTest
+=> aRateBeginsOnItsDay passed
+=> No rate for USD in 2026
+=> noRateNoInvoice passed
+=> Test is out of balance by 0.01
+=> aVoucherHasToBeZero passed
+=> 3 of 3 tests passed

@@ -1,0 +1,359 @@
+# Approval of purchase requests: levels by amount, delegates, history
+# Up to 1000.00 the manager (anna) decides, up to 5000.00 also the director (ben), above also the head of finance (cleo). Ben is away 03-01 to 03-07, dora decides for him.
+# R1 800: anna -> approved. R2 3000 on 03-03: anna, then dora -> approved. Cleo tries before dora and is refused.
+# R3 9000 on 03-10: anna, ben says no. Sent again with 4500: anna, ben -> approved without cleo. R4 200 by anna herself: skips her, goes to ben.
+# R5 7000: anna, ben, cleo. Then approved ones cannot be decided again.
+# History: R1 submit, approve = 2. R2 3. R3 submit, approve, reject, submit, approve, approve = 6. R4 2. R5 4. Together 17: 6 submits, 10 approvals (1 + 2 + 3 + 1 + 3), 1 rejection.
+@table ApvUser: UserId str 10, Level ApvLevel, DelegateId str 10, AwayFrom FromDate, AwayTo ToDate | UserId
+@table ApvRequest: RequestId str 10, Requester str 10, Amount AmountMST, Status ApvStatus, Level ApvLevel, WaitsFor str 10 | RequestId
+@table ApvHistory: RequestId str 10, UserId str 10, ForUser str 10, Action ApvAction, Note str 60
+@enum ApvLevel: Nobody, Manager, Director, Finance
+@enum ApvStatus: Draft, Waiting, Approved, Rejected
+@enum ApvAction: Submit, Approve, Reject
+@file ApvUser.table
+public class ApvUser extends common
+{
+    public static ApvUser forLevel(ApvLevel _level)
+    {
+        ApvUser user;
+
+        select firstonly user
+            where user.Level == _level;
+        return user;
+    }
+
+    /** Who decides for this user on that day. */
+    public str deputy(TransDate _date)
+    {
+        if (this.DelegateId && this.AwayFrom <= _date && _date <= this.AwayTo)
+        {
+            return this.DelegateId;
+        }
+        return this.UserId;
+    }
+}
+@file ApvRequest.table
+public class ApvRequest extends common
+{
+    public static ApvRequest find(str _requestId, boolean _forUpdate = false)
+    {
+        ApvRequest request;
+
+        request.selectForUpdate(_forUpdate);
+        select firstonly request
+            where request.RequestId == _requestId;
+        if (!request)
+        {
+            throw error(strFmt("Request %1 does not exist", _requestId));
+        }
+        return request;
+    }
+
+    public void insert()
+    {
+        this.Status = ApvStatus::Draft;
+        super();
+    }
+
+    public void delete()
+    {
+        ApvHistory history;
+
+        delete_from history
+            where history.RequestId == this.RequestId;
+        super();
+    }
+}
+@file ApvRule
+class ApvRule
+{
+    /** The highest level that has to agree. */
+    public static ApvLevel lastLevel(AmountMST _amount)
+    {
+        if (_amount <= 1000)
+        {
+            return ApvLevel::Manager;
+        }
+        if (_amount <= 5000)
+        {
+            return ApvLevel::Director;
+        }
+        return ApvLevel::Finance;
+    }
+
+    /** The next level, without the person who asks. Nobody means that all have agreed. */
+    public static ApvLevel nextLevel(ApvRequest _request)
+    {
+        int level = enum2int(_request.Level) + 1;
+        int last = enum2int(ApvRule::lastLevel(_request.Amount));
+
+        while (level <= last || (level <= enum2int(ApvLevel::Finance) && !ApvRule::hasDecision(_request)))
+        {
+            if (ApvUser::forLevel(level).UserId != _request.Requester)
+            {
+                return level;
+            }
+            level++;
+        }
+        return ApvLevel::Nobody;
+    }
+
+    /** At least one other person has to agree. */
+    private static boolean hasDecision(ApvRequest _request)
+    {
+        return _request.Level != ApvLevel::Nobody;
+    }
+}
+@file ApvEngine
+class ApvEngine
+{
+    TransDate today;
+    ApvRequest request;
+
+    public static ApvEngine newOn(TransDate _today)
+    {
+        ApvEngine engine = new ApvEngine();
+
+        engine.parmToday(_today);
+        return engine;
+    }
+
+    public TransDate parmToday(TransDate _today = today)
+    {
+        today = _today;
+        return today;
+    }
+
+    private void write(str _userId, ApvAction _action, str _note = "", str _forUser = "")
+    {
+        ApvHistory history;
+
+        history.RequestId = request.RequestId;
+        history.UserId = _userId;
+        history.ForUser = _forUser;
+        history.Action = _action;
+        history.Note = _note;
+        history.insert();
+    }
+
+    private void forward()
+    {
+        ApvLevel next = ApvRule::nextLevel(request);
+
+        if (next == ApvLevel::Nobody)
+        {
+            request.Status = ApvStatus::Approved;
+            request.WaitsFor = "";
+        }
+        else
+        {
+            request.Level = next;
+            request.WaitsFor = ApvUser::forLevel(next).deputy(today);
+        }
+    }
+
+    public void submit(str _requestId, AmountMST _amount = 0)
+    {
+        ttsbegin;
+        request = ApvRequest::find(_requestId, true);
+        switch (request.Status)
+        {
+            case ApvStatus::Draft, ApvStatus::Rejected:
+                break;
+            default:
+                throw error(strFmt("%1 is %2", _requestId, request.Status));
+        }
+        if (_amount)
+        {
+            request.Amount = _amount;
+        }
+        request.Status = ApvStatus::Waiting;
+        request.Level = ApvLevel::Nobody;
+        this.write(request.Requester, ApvAction::Submit, strFmt("%1", request.Amount));
+        this.forward();
+        request.update();
+        ttscommit;
+    }
+
+    public void decide(str _requestId, str _userId, boolean _agrees, str _note = "")
+    {
+        str asked;
+
+        ttsbegin;
+        request = ApvRequest::find(_requestId, true);
+        if (request.Status != ApvStatus::Waiting)
+        {
+            throw error(strFmt("%1 is %2", _requestId, request.Status));
+        }
+        if (request.WaitsFor != _userId)
+        {
+            throw error(strFmt("%1 waits for %2, not for %3", _requestId, request.WaitsFor, _userId));
+        }
+        asked = ApvUser::forLevel(request.Level).UserId;
+        this.write(_userId, _agrees ? ApvAction::Approve : ApvAction::Reject, _note, asked == _userId ? "" : asked);
+        if (_agrees)
+        {
+            this.forward();
+        }
+        else
+        {
+            request.Status = ApvStatus::Rejected;
+            request.WaitsFor = request.Requester;
+        }
+        request.update();
+        ttscommit;
+    }
+}
+@file ApvJob
+class ApvJob
+{
+    static void user(str _userId, ApvLevel _level, str _delegateId = "", FromDate _from = dateNull(), ToDate _to = dateNull())
+    {
+        ApvUser user;
+
+        user.UserId = _userId;
+        user.Level = _level;
+        user.DelegateId = _delegateId;
+        user.AwayFrom = _from;
+        user.AwayTo = _to;
+        user.insert();
+    }
+
+    static void request(str _requestId, str _requester, AmountMST _amount)
+    {
+        ApvRequest request;
+
+        request.RequestId = _requestId;
+        request.Requester = _requester;
+        request.Amount = _amount;
+        request.insert();
+    }
+
+    public static void build()
+    {
+        ttsbegin;
+        ApvJob::user("anna", ApvLevel::Manager);
+        ApvJob::user("ben", ApvLevel::Director, "dora", 1\3\2026, 7\3\2026);
+        ApvJob::user("cleo", ApvLevel::Finance);
+        ApvJob::user("dora", ApvLevel::Nobody);
+        ttscommit;
+    }
+
+    static void show(str _requestId)
+    {
+        ApvHistory history;
+        ApvRequest request = ApvRequest::find(_requestId);
+        str text;
+
+        while select history
+            order by RecId
+            where history.RequestId == _requestId
+        {
+            text += strFmt(", %1 %2%3", history.UserId, history.Action, history.ForUser ? " for " + history.ForUser : "");
+        }
+        info(strFmt("%1 %2%3", _requestId, request.Status, text));
+    }
+
+    static void tries(ApvEngine _engine, str _requestId, str _userId)
+    {
+        try
+        {
+            _engine.decide(_requestId, _userId, true);
+        }
+        catch (Exception::Error)
+        {
+            return;
+        }
+    }
+
+    public static void main(Args _args)
+    {
+        ApvEngine engine = ApvEngine::newOn(3\3\2026);
+        ApvHistory history;
+
+        ApvJob::build();
+        ttsbegin;
+        ApvJob::request("R1", "emil", 800);
+        ApvJob::request("R2", "emil", 3000);
+        ApvJob::request("R3", "emil", 9000);
+        ApvJob::request("R4", "anna", 200);
+        ApvJob::request("R5", "emil", 7000);
+        ttscommit;
+
+        engine.submit("R1");
+        engine.decide("R1", "anna", true);
+        engine.submit("R2");
+        engine.decide("R2", "anna", true);
+        ApvJob::tries(engine, "R2", "cleo");
+        engine.decide("R2", "dora", true);
+
+        engine.parmToday(10\3\2026);
+        engine.submit("R3");
+        engine.decide("R3", "anna", true);
+        engine.decide("R3", "ben", false, "Too much");
+        engine.submit("R3", 4500);
+        engine.decide("R3", "anna", true);
+        engine.decide("R3", "ben", true);
+        engine.submit("R4");
+        engine.decide("R4", "ben", true);
+        engine.submit("R5");
+        engine.decide("R5", "anna", true);
+        engine.decide("R5", "ben", true);
+        engine.decide("R5", "cleo", true);
+        ApvJob::tries(engine, "R5", "cleo");
+
+        ApvJob::show("R1");
+        ApvJob::show("R2");
+        ApvJob::show("R3");
+        ApvJob::show("R4");
+        ApvJob::show("R5");
+        while select count(RecId) from history
+            group by Action
+        {
+            info(strFmt("%1: %2", history.Action, history.RecId));
+        }
+        ttsbegin;
+        ApvRequest::find("R3", true).delete();
+        ttscommit;
+        select count(RecId) from history;
+        info(strFmt("%1 lines without R3", history.RecId));
+    }
+}
+@file ApvTest
+class ApvTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void theBordersBelongToTheLowerLevel()
+    {
+        this.assertEquals(ApvLevel::Manager, ApvRule::lastLevel(1000));
+        this.assertEquals(ApvLevel::Director, ApvRule::lastLevel(1000.01));
+        this.assertEquals(ApvLevel::Director, ApvRule::lastLevel(5000));
+        this.assertEquals(ApvLevel::Finance, ApvRule::lastLevel(5000.01));
+    }
+
+    [SysTestMethod]
+    public void theDeputyIsThereOnBothEnds()
+    {
+        ApvJob::build();
+        this.assertEquals("ben", ApvUser::forLevel(ApvLevel::Director).deputy(28\2\2026));
+        this.assertEquals("dora", ApvUser::forLevel(ApvLevel::Director).deputy(1\3\2026));
+        this.assertEquals("dora", ApvUser::forLevel(ApvLevel::Director).deputy(7\3\2026));
+        this.assertEquals("ben", ApvUser::forLevel(ApvLevel::Director).deputy(8\3\2026));
+    }
+}
+@run ApvJob
+=> R2 waits for dora, not for cleo
+=> R5 is Approved
+=> R1 Approved, emil Submit, anna Approve
+=> R2 Approved, emil Submit, anna Approve, dora Approve for ben
+=> R3 Approved, emil Submit, anna Approve, ben Reject, emil Submit, anna Approve, ben Approve
+=> R4 Approved, anna Submit, ben Approve
+=> R5 Approved, emil Submit, anna Approve, ben Approve, cleo Approve
+=> Submit: 6
+=> Approve: 10
+=> Reject: 1
+=> 11 lines without R3
+@run ApvTest
+=> theBordersBelongToTheLowerLevel passed
+=> theDeputyIsThereOnBothEnds passed
+=> 2 of 2 tests passed

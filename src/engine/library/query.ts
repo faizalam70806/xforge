@@ -3,10 +3,10 @@
 import { fetch, fieldNumber, fieldType, openCursor, rangeTest, type Aggregate, type JoinKind, type QueryPlan, type Term } from '../data/query.ts';
 import { decToText, type Dec } from '../decimal.ts';
 import { SYSTEM_ENUM } from '../enums.ts';
-import { enumInfo, kindOf, RunError, there, unsupported, type Box, type Con, type Context, type Cursor, type Obj, type Rec, type Value } from '../runtime.ts';
+import { aKind, enumInfo, isCon, isObj, kindOf, RunError, there, unsupported, type Box, type Con, type Context, type Cursor, type Obj, type Rec, type Value } from '../runtime.ts';
 import { RELATIONS } from '../practice/relations.ts';
 import { fieldId, RECID, type TableCode } from '../tables.ts';
-import { ANYTYPE, BOOLEAN, DATE, INT, INT64, STR, UTCDATETIME, type Type } from '../types.ts';
+import { ANYTYPE, BOOLEAN, CONTAINER, DATE, INT, INT64, STR, UTCDATETIME, type Type } from '../types.ts';
 import { inParts, params, type Builtin } from './builtin.ts';
 import { classType, create, method, VOID } from './objects.ts';
 import { recordOf, theTable } from './records.ts';
@@ -39,8 +39,35 @@ function numbered(list: Obj[], n: Value, what: string): Obj {
   return list[(n as number) - 1] ?? unsupported(`${what} with the number ${n}`);
 }
 
+/**
+ * The container of pack has no form that a source describes, so only a new Query or QueryRun can read it.
+ * Inside there are plain values: the place of a data source stands for the source itself.
+ */
+function packQuery(query: Obj, owner: 'Query' | 'QueryRun'): Con {
+  const list = items(query.f[0]);
+  const flat = (v: Value): Value => (typeof v === 'object' && v !== null && 'items' in v ? { items: v.items.map(flat) } : v);
+  const sources = list.map(({ f }) => ({ items: f.map((v, i) => (i === 2 ? { items: items(v).map((r) => ({ items: r.f.slice() })) } : i === 4 ? (v === null ? -1 : list.indexOf(v as Obj)) : i === 9 ? null : flat(v))) }));
+  return { items: [{ cls: owner, f: [query.f[1], flat(query.f[2]), { items: sources }] }], packed: owner };
+}
+
+function unpackQuery(c: Con, owner: 'Query' | 'QueryRun'): Obj {
+  if (c.packed !== owner) unsupported(`new ${owner} with a container that does not come from ${owner}.pack`);
+  const [crossCompany, moments, sources] = (c.items[0] as Obj).f;
+  const flat = (v: Value): Value => (typeof v === 'object' && v !== null && 'items' in v ? { items: v.items.map(flat) } : v);
+  const query: Obj = { cls: 'Query', f: [empty(), crossCompany, flat(moments)] };
+  const list = items(query.f[0]);
+  for (const entry of (sources as Con).items) {
+    const f = (entry as Con).items.map((v, i) => (i === 2 ? { items: (v as Con).items.map((r): Obj => ({ cls: 'QueryBuildRange', f: (r as Con).items.slice() })) as Value[] } : flat(v)));
+    f[4] = f[4] === -1 ? null : list[f[4] as number];
+    f[9] = query;
+    list.push({ cls: 'QueryBuildDataSource', f });
+  }
+  return query;
+}
+
 const QUERY: Builtin[] = [
-  create('Query', [], 'A search that the program puts together.', () => [empty(), false, null]),
+  create('Query', params(['_packed?', CONTAINER]), 'A search that the program puts together. With the container of pack, it is the same search again.', ([packed]) => (packed === undefined ? [empty(), false, null] : unpackQuery(packed as Con, 'Query').f)),
+  { ...method('Query', 'pack', [], CONTAINER, 'Puts the query into a container that new Query(...) can read.', () => null), run: ([self]) => packQuery(there(self), 'Query') },
   { ...method('Query', 'addDataSource', params(['_table', INT], ['_name?', STR]), DATASOURCE, 'Adds a table: query.addDataSource(tableNum(CustTable)).', () => null), run: ([self, table, name], context) => {
     if (items((self as Obj).f[0]).length) unsupported('a second data source beside the first one. Use addDataSource of the first one');
     return source(self as Obj, table, name, null, context);
@@ -233,10 +260,13 @@ function rangeValue(v: Value, { program }: Context): string {
 }
 
 const RUN: Builtin[] = [
-  create('QueryRun', [{ name: '_query', type: classType('Query') }], 'Runs a query: while (queryRun.next())', ([query]) => {
+  create('QueryRun', [{ name: '_query' }], 'Runs a query: while (queryRun.next()). The container of pack gives the same query again.', ([query]) => {
     if (query === null) throw new RunError('QueryRun needs a query, but this one is null.');
+    if (isCon(query)) return [unpackQuery(query, 'QueryRun'), null, null];
+    if (!isObj(query) || query.cls !== 'Query') unsupported(`new QueryRun with ${aKind(query)}. Give it a Query or the container of QueryRun.pack`);
     return [query, null, null];
   }),
+  method('QueryRun', 'pack', [], CONTAINER, 'Puts the query into a container that new QueryRun(...) can read.', (f) => packQuery(f[0] as Obj, 'QueryRun')),
   inParts(method('QueryRun', 'next', [], BOOLEAN, 'Reads the next record.', () => null), function* ([self], context) {
     const { f } = there(self);
     if (f[1] === null) {
@@ -307,6 +337,15 @@ export const QUERIES: Builtin[] = [
   {
     name: 'queryRangeConcat', global: true, params: params(['_range', STR], ['_value', ANYTYPE]), returns: STR, help: 'Adds a value to a range: 10,20',
     run: ([range, v], context) => (range === '' ? rangeValue(v, context) : `${range},${rangeValue(v, context)}`),
+  },
+  {
+    name: 'isPackedOk', cls: 'SysQuery', params: params(['_packed', CONTAINER]), returns: BOOLEAN, help: 'Says whether a container holds a packed query.',
+    run: ([c]) => {
+      const { packed, items: list } = c as Con;
+      if (packed === 'Query' || packed === 'QueryRun') return true;
+      // The programs of XppTools use it to find out whether there is a packed query at all.
+      return list.length === 0 ? false : unsupported('SysQuery::isPackedOk with a container that holds something else');
+    },
   },
   helper('valueEmptyString', [], 'Gives the range for an empty text.', () => '""'),
 ];

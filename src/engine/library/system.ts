@@ -3,7 +3,7 @@
 import { SYSTEM_ENUM } from '../enums.ts';
 import { cutMessages, say, unsupported, type Box, type Con, type Context, type LogLevel, type Value } from '../runtime.ts';
 import { BOOLEAN, CONTAINER, INT, STR, type Type } from '../types.ts';
-import { params, type Builtin } from './builtin.ts';
+import { inParts, params, type Builtin } from './builtin.ts';
 
 const EXCEPTION: Type = { k: 'enum', name: 'Exception' };
 const text = (v: Value): string => v as string;
@@ -49,6 +49,14 @@ export const SYSTEM: Builtin[] = [
     help: 'Shows a warning in the Infolog and gives back false.',
     run: ([t], context) => (say(context, 'warning', text(t)), false),
   },
+  inParts({ name: 'sleep', params: params(['_duration', INT]), returns: INT, help: 'Waits for so many milliseconds, and gives back how long it was.' }, function* ([duration], { state }) {
+    if ((duration as number) < 0) unsupported('sleep with a negative number');
+    const from = performance.now();
+    state.sleeps = from + (duration as number);
+    while (performance.now() < state.sleeps) yield;
+    state.sleeps = undefined;
+    return Math.floor(performance.now() - from);
+  }),
   {
     name: 'infologLine',
     global: true,

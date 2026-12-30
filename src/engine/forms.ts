@@ -3,7 +3,7 @@
 
 import type { ClassDecl, FieldDecl, TypeRef } from './ast.ts';
 import type { ProjectSymbols } from './checker.ts';
-import { findField, objectFields, type ClassSymbol } from './classes.ts';
+import { findAttribute, findField, nameArgument, objectFields, type ClassSymbol } from './classes.ts';
 import { endOfLine, fieldDecl, isOff, RECID, splitFile, writeFile, type TableKind } from './tables.ts';
 import { tokenize } from './lexer.ts';
 import { DiagnosticBag, type SourceFile } from './source.ts';
@@ -123,7 +123,7 @@ export function parseForm(file: SourceFile, bag: DiagnosticBag): FormInfo {
 const isNamed = (decl: ClassDecl, attribute: string): boolean => decl.attributes.some((a) => a.name.toLowerCase().replace(/attribute$/, '') === attribute);
 
 /** The classes of a form file: the form with its variables for the record, the data source and the buttons, and one class for each class inside. */
-export function formDecls(file: SourceFile, form: FormInfo, classes: ClassDecl[], bag: DiagnosticBag): ClassDecl[] {
+export function formDecls(file: SourceFile, form: FormInfo, classes: ClassDecl[], bag: DiagnosticBag, extended: ReadonlySet<string> = new Set()): ClassDecl[] {
   const [decl, second] = classes;
   const { settingsAt } = form;
   const at = { start: settingsAt, end: endOfLine(file.text, settingsAt) };
@@ -140,6 +140,11 @@ export function formDecls(file: SourceFile, form: FormInfo, classes: ClassDecl[]
     if (!named) continue;
     if (inner.has(named)) bag.add('name', `The form has the class ${c.name} already.`, c.nameStart, c.nameEnd);
     else inner.set(named, c);
+  }
+  // An extension needs a class to extend, also when the form has none for this part.
+  for (const name of [form.table, ...form.buttons.map((b) => b.name)]) {
+    if (!name || inner.has(name.toLowerCase()) || !extended.has(`${file.name}.${name}`.toLowerCase())) continue;
+    inner.set(name.toLowerCase(), { name, nameStart: at.start, nameEnd: at.end, modifiers: ['public'], isInterface: false, attributes: [], interfaces: [], fields: [], methods: [], ...at });
   }
   const hidden = (name: string): TypeRef => ({ name, isHidden: true, ...at });
   const variable = (name: string, type: string): FieldDecl => ({ ...fieldDecl(name, at.start, at.end), type: hidden(type) });
@@ -188,6 +193,13 @@ function insideOf(file: SourceFile, form: FormInfo, c: ClassDecl, bag: Diagnosti
   return key;
 }
 
+/** The part of a form that [ExtensionOf(formDataSourceStr(Form, CustTable))] names, such as form.custtable. */
+export function extendedPart(decl: ClassDecl): string | undefined {
+  const argument = findAttribute(decl.attributes, 'ExtensionOf')?.args[0];
+  const [form, part] = [nameArgument(argument), nameArgument(argument, 1)];
+  return form && part && /^form(datasource|control)str$/.test(form.by) ? `${form.name}.${part.name}`.toLowerCase() : undefined;
+}
+
 const HAVE_ROWS: TableKind = 'Regular';
 
 /** The table of the design and its fields. */
@@ -230,11 +242,14 @@ export function formCode(symbols: ProjectSymbols, cls: ClassSymbol): FormCode | 
 
 /** The variable of the form with this name, for the code of a class inside of it. */
 export function outerField(symbols: ProjectSymbols, cls: ClassSymbol | undefined, key: string): { form: ClassSymbol; field?: ReturnType<typeof findField>; link: number } | undefined {
-  const form = cls?.decl.outer ? symbols.classes.get(cls.decl.outer.toLowerCase()) : undefined;
+  // An extension of a data source or button reaches the form through element only (Microsoft's page about Chain of Command).
+  if (cls?.target && key !== 'element') return undefined;
+  const part = cls?.target ?? cls;
+  const form = part?.decl.outer ? symbols.classes.get(part.decl.outer.toLowerCase()) : undefined;
   if (!form) return undefined;
   const field = key === 'element' ? undefined : findField(form, key);
   if (key !== 'element' && !field) return undefined;
-  return { form, field, link: objectFields(cls!).findIndex((f) => f.name === 'playgroundForm') };
+  return { form, field, link: objectFields(part!).findIndex((f) => f.name === 'playgroundForm') };
 }
 
 /** The places in the code of a form that name its table: the record, the class of the data source, and the word in front of _ds. */

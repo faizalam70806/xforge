@@ -1,0 +1,330 @@
+# Batch job that goes on where it stopped, with a real conflict
+# Ten rows: 10, 20 ... 100, together 550. The job adds 10 % and commits after 3 rows. It stops after 2 parts (6 rows).
+# Another connection changes row 5 from 50 to 80 while part 2 reads it: the update conflict takes part 2 back, the retry reads 80 -> 88.
+# Row 5 stands between 4 and 6: part 1 is 11 22 33, part 2 is 44 88 66. The packed job goes on after row 6: 77 88 99, then 110. 4 parts.
+# Sum: 550 x 1.1 = 605. With 80 for 50 it is 580 x 1.1 = 638. After part 2: 11+22+33+44+88+66 = 264, and 70+80+90+100 = 340: 604. Conflicts: 1. Log: 1-3, 4-6, 7-9, 10-10.
+# A third run with the same packed state of the finished job finds nothing. A range 1..4 on fresh data: 100 -> 110, the other six stay at 450. 560.
+@table JobRow: RowNum int, Amount AmountMST, IsDone NoYes | RowNum
+@table JobLog: Part int, FirstRow int, LastRow int
+@file JobRow.table
+public class JobRow extends common
+{
+    public static void fill(int _count)
+    {
+        JobRow row;
+        int i;
+
+        ttsbegin;
+        for (i = 1; i <= _count; i++)
+        {
+            row.clear();
+            row.RowNum = i;
+            row.Amount = i * 10;
+            row.insert();
+        }
+        ttscommit;
+    }
+
+    public static AmountMST total()
+    {
+        JobRow row;
+
+        select sum(Amount) from row;
+        return row.Amount;
+    }
+}
+@file RaiseContract
+[DataContractAttribute]
+class RaiseContract
+{
+    Percent percent;
+    int partSize;
+
+    [DataMemberAttribute]
+    public Percent parmPercent(Percent _percent = percent)
+    {
+        percent = _percent;
+        return percent;
+    }
+
+    [DataMemberAttribute]
+    public int parmPartSize(int _partSize = partSize)
+    {
+        partSize = _partSize;
+        return partSize;
+    }
+}
+@file RaiseObserver
+/// <summary>
+/// Somebody else who works at the same time. The job calls it after it has read a row.
+/// </summary>
+class RaiseObserver
+{
+    int rowNum;
+    AmountMST amount;
+
+    public static RaiseObserver newFor(int _rowNum, AmountMST _amount)
+    {
+        RaiseObserver observer = new RaiseObserver();
+
+        observer.set(_rowNum, _amount);
+        return observer;
+    }
+
+    private void set(int _rowNum, AmountMST _amount)
+    {
+        rowNum = _rowNum;
+        amount = _amount;
+    }
+
+    public void onRead(JobRow _row)
+    {
+        UserConnection connection;
+        JobRow row;
+
+        if (_row.RowNum != rowNum)
+        {
+            return;
+        }
+        rowNum = 0;
+        connection = new UserConnection();
+        row.setConnection(connection);
+        connection.ttsbegin();
+        select firstonly forupdate row
+            where row.RowNum == _row.RowNum;
+        row.Amount = amount;
+        row.update();
+        connection.ttscommit();
+        connection.finalize();
+    }
+}
+@file RaiseJob
+/// <summary>
+/// Raises all amounts. A part is one transaction, and after each part the job knows where it is.
+/// </summary>
+class RaiseJob extends RunBaseBatch
+{
+    QueryRun queryRun;
+    Percent percent;
+    int partSize;
+    int lastRow, parts, conflicts;
+    int stopAfter;
+    RaiseObserver observer;
+
+    #define.CurrentVersion(2)
+    #define.MaxRetry(3)
+    #localmacro.CurrentList
+        percent, partSize, lastRow, parts, conflicts
+    #endmacro
+
+    public void new()
+    {
+        Query query = new Query();
+        QueryBuildDataSource dataSource = query.addDataSource(tableNum(JobRow));
+
+        super();
+        dataSource.addSortField(fieldNum(JobRow, RowNum));
+        queryRun = new QueryRun(query);
+    }
+
+    public static RaiseJob newFromContract(RaiseContract _contract)
+    {
+        RaiseJob job = new RaiseJob();
+
+        job.fromContract(_contract);
+        return job;
+    }
+
+    private void fromContract(RaiseContract _contract)
+    {
+        percent = _contract.parmPercent();
+        partSize = _contract.parmPartSize();
+    }
+
+    public QueryRun queryRun()
+    {
+        return queryRun;
+    }
+
+    public RaiseObserver parmObserver(RaiseObserver _observer = observer)
+    {
+        observer = _observer;
+        return observer;
+    }
+
+    public int parmStopAfter(int _stopAfter = stopAfter)
+    {
+        stopAfter = _stopAfter;
+        return stopAfter;
+    }
+
+    public container pack()
+    {
+        return [#CurrentVersion, #CurrentList, queryRun.pack()];
+    }
+
+    public boolean unpack(container _packed)
+    {
+        int version = RunBase::getVersion(_packed);
+        container packedQuery;
+
+        switch (version)
+        {
+            case #CurrentVersion:
+                [version, #CurrentList, packedQuery] = _packed;
+                queryRun = new QueryRun(packedQuery);
+                return true;
+        }
+        return false;
+    }
+
+    /** One part. Gives the number of the last row, or 0 when nothing was left. */
+    private int part()
+    {
+        JobRow found, row;
+        JobLog log;
+        int count;
+
+        // The query starts again with each part, because a part that was taken back has to be read again.
+        queryRun = new QueryRun(queryRun.query());
+        ttsbegin;
+        while (count < partSize && queryRun.next())
+        {
+            found = queryRun.get(tableNum(JobRow));
+            if (found.RowNum <= lastRow)
+            {
+                continue;
+            }
+            select firstonly forupdate row
+                where row.RecId == found.RecId;
+            if (observer)
+            {
+                observer.onRead(row);
+            }
+            row.Amount = row.Amount * (1 + percent / 100);
+            row.IsDone = NoYes::Yes;
+            row.update();
+            count++;
+            log.FirstRow = log.FirstRow ? log.FirstRow : row.RowNum;
+            log.LastRow = row.RowNum;
+        }
+        if (count)
+        {
+            log.Part = parts + 1;
+            log.insert();
+        }
+        ttscommit;
+        return log.LastRow;
+    }
+
+    public void run()
+    {
+        int reached;
+        int partsNow;
+
+        do
+        {
+            try
+            {
+                reached = this.part();
+                if (reached)
+                {
+                    lastRow = reached;
+                    parts++;
+                    partsNow++;
+                }
+            }
+            catch (Exception::UpdateConflict)
+            {
+                conflicts++;
+                if (xSession::currentRetryCount() >= #MaxRetry)
+                {
+                    throw Exception::UpdateConflictNotRecovered;
+                }
+                retry;
+            }
+        } while (reached && (!stopAfter || partsNow < stopAfter));
+        info(strFmt("%1 parts, at row %2, %3 conflicts, sum %4", parts, lastRow, conflicts, JobRow::total()));
+    }
+}
+@file BatchJob
+class BatchJob
+{
+    public static RaiseContract contract()
+    {
+        RaiseContract contract = new RaiseContract();
+
+        contract.parmPercent(10);
+        contract.parmPartSize(3);
+        return contract;
+    }
+
+    public static void main(Args _args)
+    {
+        RaiseJob job = RaiseJob::newFromContract(BatchJob::contract());
+        RaiseJob second = new RaiseJob();
+        JobLog log;
+        JobRow row;
+        container state;
+        str text;
+
+        JobRow::fill(10);
+        info(strFmt("Before: %1", JobRow::total()));
+        job.parmStopAfter(2);
+        job.parmObserver(RaiseObserver::newFor(5, 80));
+        job.run();
+        state = job.pack();
+        info(second.unpack([1, 2, 3]) ? "old version" : "refused");
+        if (second.unpack(state))
+        {
+            second.run();
+        }
+        while select log
+            order by Part
+        {
+            text += strFmt("%1: %2-%3 ", log.Part, log.FirstRow, log.LastRow);
+        }
+        info(text);
+        second.run();
+        select firstonly row
+            where row.RowNum == 5;
+        info(strFmt("Row 5: %1", row.Amount));
+    }
+}
+@file BatchTest
+class BatchTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void theRangeGoesWithThePackedJob()
+    {
+        RaiseJob job = RaiseJob::newFromContract(BatchJob::contract());
+        RaiseJob copy = new RaiseJob();
+
+        JobRow::fill(10);
+        job.queryRun().query().dataSourceTable(tableNum(JobRow)).addRange(fieldNum(JobRow, RowNum)).value(queryRange(1, 4));
+        this.assertTrue(copy.unpack(job.pack()));
+        copy.run();
+        this.assertEquals(560.0, JobRow::total());
+    }
+
+    [SysTestMethod]
+    public void anEmptyTableIsNoError()
+    {
+        RaiseJob::newFromContract(BatchJob::contract()).run();
+        this.assertEquals(0.0, JobRow::total());
+    }
+}
+@run BatchJob
+=> Before: 550.00
+=> 2 parts, at row 6, 1 conflicts, sum 604.00
+=> refused
+=> 4 parts, at row 10, 1 conflicts, sum 638.00
+=> 1: 1-3 2: 4-6 3: 7-9 4: 10-10 
+=> 4 parts, at row 10, 1 conflicts, sum 638.00
+=> Row 5: 88.00
+@run BatchTest
+=> 2 parts, at row 4, 0 conflicts, sum 560.00
+=> theRangeGoesWithThePackedJob passed
+=> 0 parts, at row 0, 0 conflicts, sum 0.00
+=> anEmptyTableIsNoError passed
+=> 2 of 2 tests passed

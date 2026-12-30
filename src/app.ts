@@ -4,6 +4,7 @@ import { Debugger } from './debugger.ts';
 import type { Diagnostic, Fix, SourceFile } from './engine/source.ts';
 import type { Go, Stop, StoredData } from './engine/engine.ts';
 import { readForm } from './engine/forms.ts';
+import { BUSINESS_NAMES, BUSINESS_TABLES } from './engine/practice/business.ts';
 import { PRACTICE_NAMES, PRACTICE_TABLES } from './engine/practice/tables.ts';
 import { withoutRows } from './engine/sql/stored.ts';
 import type { SqlStore } from './engine/sql/tables.ts';
@@ -45,6 +46,8 @@ import type { LogItem, Outcome } from './worker/protocol.ts';
 type RunMode = 'usual' | 'step' | 'plain';
 
 const CHECK_DELAY = 250;
+/** A program with this statement pauses there, so it needs the debugger. */
+const hasBreakpoint = (f: { text: string }): boolean => /\bbreakpoint\s*;/i.test(f.text);
 const THEMES: { theme: Theme; name: string; sign: 'sun' | 'moon' | 'flame' | 'anchor' }[] = [
   { theme: 'light', name: 'White', sign: 'sun' }, { theme: 'dark', name: 'Dark', sign: 'moon' }, { theme: 'red', name: 'Red', sign: 'flame' }, { theme: 'navy', name: 'Navy', sign: 'anchor' },
 ];
@@ -803,7 +806,7 @@ export class App {
       },
       paused: (stop) => this.paused(stop),
       finished: (outcome, changes) => this.finished(outcome, changes),
-    }, mode === 'step' || breaks.length ? { step: mode === 'step', breaks } : undefined);
+    }, mode === 'step' || breaks.length || (mode !== 'plain' && files.some(hasBreakpoint)) ? { step: mode === 'step', breaks } : undefined);
   }
 
   /** The program stands at a line. Somebody looks at its variables and lets it go on. */
@@ -860,7 +863,7 @@ export class App {
   /** The names of the changed tables as somebody wrote them. */
   private tableNames(changes?: StoredData): string[] {
     const keys = Object.keys(changes?.tables ?? {});
-    const names = [...this.ownTables(), ...PRACTICE_NAMES];
+    const names = [...this.ownTables(), ...PRACTICE_NAMES, ...BUSINESS_NAMES];
     return keys.map((key) => names.find((n) => n.toLowerCase() === key) ?? 'DirPartyTable');
   }
 
@@ -1018,7 +1021,7 @@ export class App {
       const design = f.kind === 'table' && readDesign(splitTableFile(f.text!).design);
       return design ? [{ name: f.name, design }] : [];
     });
-    return [...choices(project ? this.workspace.files(project.id) : []), ...choices(PRACTICE_TABLES).filter((t) => withPractice ? PRACTICE_NAMES.includes(t.name) || t.name === 'DirPartyTable' : relationOf(t.design))];
+    return [...choices(project ? this.workspace.files(project.id) : []), ...(withPractice ? choices(BUSINESS_TABLES) : []), ...choices(PRACTICE_TABLES).filter((t) => withPractice ? PRACTICE_NAMES.includes(t.name) || t.name === 'DirPartyTable' : relationOf(t.design))];
   }
 
   private makeBase(name: string): void {
@@ -1073,7 +1076,7 @@ export class App {
 
   private async tables(): Promise<{ label: string; names: string[] }[]> {
     const sqlNames = Object.values((await this.rows.sql(this.dataProject))?.tables ?? {}).map((t) => t.name);
-    return [{ label: 'Tables of this project', names: this.ownTables() }, { label: 'Tables made with SQL', names: sqlNames }, { label: 'Practice tables', names: PRACTICE_NAMES }];
+    return [{ label: 'Tables of this project', names: this.ownTables() }, { label: 'Tables made with SQL', names: sqlNames }, { label: 'Practice tables', names: PRACTICE_NAMES }, { label: 'Stock, invoices, journals', names: BUSINESS_NAMES }];
   }
 
   private async resetRows(): Promise<void> {

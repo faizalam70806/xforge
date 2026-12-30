@@ -189,8 +189,8 @@ export function dispatchTable(cls: ClassSymbol): Record<string, number> {
 
 const ATTRIBUTES = new Map(
   [
-    'DataContract', 'DataMember', 'ExtensionOf', 'Hookable', 'Replaceable', 'SubscribesTo', 'SysEntryPoint', 'SysObsolete', 'SysTestMethod', 'Wrappable',
-    'DataEventHandler', 'PreHandlerFor', 'PostHandlerFor', 'SysOperationLabel', 'SysOperationHelpText', 'SysOperationDisplayOrder',
+    'DataContract', 'DataMember', 'DataCollection', 'SRSReportParameter', 'SRSReportDataSet', 'ExtensionOf', 'Hookable', 'Replaceable', 'SubscribesTo', 'SysEntryPoint', 'SysObsolete', 'SysTestMethod', 'Wrappable',
+    'DataEventHandler', 'PreHandlerFor', 'PostHandlerFor', 'FormEventHandler', 'FormDataSourceEventHandler', 'FormControlEventHandler', 'SysOperationLabel', 'SysOperationHelpText', 'SysOperationDisplayOrder',
     // These say something to parts of F&O that the playground does not have, so they change nothing here.
     'SysClientCacheDataMethod', 'SysClientAccessibleDataMethod', 'SysObsoleteAttribute', 'SysTestTarget', 'SysTestGranularity', 'SysTestCategory', 'SysTestPriority', 'SuppressBPWarning', 'Hidden', 'SysCodeOwner',
   ].map(

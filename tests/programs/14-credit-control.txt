@@ -1,0 +1,313 @@
+# Credit control with Chain of Command and events of a table
+# Open amounts of the practice rows: C0001 200.00 + 931.00 = 1131.00 of 5000, C0003 809.50 of 20000, C0006 75.25 of 800. C0004 has no limit, C0009 is on hold.
+# Large customers (group 20) get 10 % more: 22000 for C0003.
+# K1 C0006 700.00: 775.25 <= 800. K2 C0006 30.00: 805.25, 5.25 too much. K3 C0003 21000.00: 21809.50. K4 C0003 200.00: 22009.50, 9.50 too much.
+# K5 C0004 99999.00: no limit. K6 C0009: on hold. Then C0006 gets 900: K2 goes on by itself, 805.25 of 900 are used.
+# K1 is delivered (closed): 105.25. 5 orders exist, because K6 is never written. Events: 5 inserted, updates are K2 released and K1 closed.
+@table CreditOrder: OrderId str 10, CustAccount CustAccount, Amount AmountCur, Status CreditStatus, Reason str 60 | OrderId
+@enum CreditStatus: New, Free, OnHold, Closed
+@file CreditOrder.table
+public class CreditOrder extends common
+{
+    public static CreditOrder find(str _orderId, boolean _forUpdate = false)
+    {
+        CreditOrder creditOrder;
+
+        creditOrder.selectForUpdate(_forUpdate);
+        select firstonly creditOrder
+            where creditOrder.OrderId == _orderId;
+        return creditOrder;
+    }
+
+    public boolean validateWrite()
+    {
+        boolean ret = super();
+
+        if (!this.Amount)
+        {
+            ret = checkFailed("An order needs an amount");
+        }
+        return ret;
+    }
+}
+@file CreditLimit
+/// <summary>
+/// How much a customer may owe, and how much it is now.
+/// </summary>
+class CreditLimit
+{
+    CustTable customer;
+
+    public static CreditLimit newFromCustomer(CustTable _customer)
+    {
+        CreditLimit limit = new CreditLimit();
+
+        limit.parmCustomer(_customer);
+        return limit;
+    }
+
+    public CustTable parmCustomer(CustTable _customer = customer)
+    {
+        customer = _customer;
+        return customer;
+    }
+
+    /** 0 means that there is no limit. */
+    public AmountMST maximum()
+    {
+        return customer.CreditMax;
+    }
+
+    public AmountMST used(str _withoutOrder = "")
+    {
+        CustTrans trans;
+        CreditOrder open;
+
+        select sum(AmountMST), sum(SettleAmountMST) from trans
+            where trans.AccountNum == customer.AccountNum;
+        select sum(Amount) from open
+            where open.CustAccount == customer.AccountNum
+                && open.Status == CreditStatus::Free
+                && open.OrderId != _withoutOrder;
+        return trans.AmountMST - trans.SettleAmountMST + open.Amount;
+    }
+
+    /** What an order would go over the limit. */
+    public AmountMST excess(CreditOrder _order)
+    {
+        AmountMST maximum = this.maximum();
+
+        return maximum ? max(this.used(_order.OrderId) + _order.Amount - maximum, 0.0) : 0;
+    }
+}
+@file CreditLimitLarge_Extension
+/// <summary>
+/// Large customers may owe 10 % more.
+/// </summary>
+[ExtensionOf(classStr(CreditLimit))]
+final class CreditLimitLarge_Extension
+{
+    public AmountMST maximum()
+    {
+        AmountMST ret = next maximum();
+
+        if (customer.CustGroup == "20")
+        {
+            ret = ret * 1.1;
+        }
+        return ret;
+    }
+}
+@file CreditOrderCheck_Extension
+[ExtensionOf(tableStr(CreditOrder))]
+final class CreditOrderCheck_Extension
+{
+    public boolean validateWrite()
+    {
+        boolean ret = next validateWrite();
+
+        if (ret && CustTable::find(this.CustAccount).Blocked == CustVendorBlocked::All)
+        {
+            ret = checkFailed(strFmt("%1 is on hold", this.CustAccount));
+        }
+        return ret;
+    }
+
+    public void insert()
+    {
+        this.checkCredit();
+        next insert();
+    }
+
+    public void checkCredit()
+    {
+        AmountMST excess = CreditLimit::newFromCustomer(CustTable::find(this.CustAccount)).excess(this);
+
+        this.Status = excess ? CreditStatus::OnHold : CreditStatus::Free;
+        this.Reason = excess ? strFmt("%1 over the limit", excess) : "";
+    }
+}
+@file CreditEvents
+class CreditEvents
+{
+    static int inserted, updated;
+    static container newLimits;
+
+    [DataEventHandler(tableStr(CreditOrder), DataEventType::Inserted)]
+    public static void CreditOrder_onInserted(Common sender, DataEventArgs e)
+    {
+        CreditOrder creditOrder = sender as CreditOrder;
+
+        inserted++;
+        info(strFmt("%1 %2: %3%4", creditOrder.OrderId, creditOrder.CustAccount, creditOrder.Status, creditOrder.Reason ? ", " + creditOrder.Reason : ""));
+    }
+
+    [DataEventHandler(tableStr(CreditOrder), DataEventType::Updated)]
+    public static void CreditOrder_onUpdated(Common sender, DataEventArgs e)
+    {
+        updated++;
+    }
+
+    /** The old values are only sure before the update, so this one remembers who has a new limit. */
+    [DataEventHandler(tableStr(CustTable), DataEventType::Updating)]
+    public static void CustTable_onUpdating(Common sender, DataEventArgs e)
+    {
+        CustTable customer = sender as CustTable;
+
+        if (customer.CreditMax != customer.orig().CreditMax)
+        {
+            newLimits = conIns(newLimits, 1, customer.AccountNum);
+        }
+    }
+
+    /** A higher limit lets orders go that waited, the oldest first. */
+    [DataEventHandler(tableStr(CustTable), DataEventType::Updated)]
+    public static void CustTable_onUpdated(Common sender, DataEventArgs e)
+    {
+        CustTable customer = sender as CustTable;
+        CreditOrder waiting;
+        int at = conFind(newLimits, customer.AccountNum);
+
+        if (!at)
+        {
+            return;
+        }
+        newLimits = conDel(newLimits, at, 1);
+        while select forupdate waiting
+            order by OrderId
+            where waiting.CustAccount == customer.AccountNum
+                && waiting.Status == CreditStatus::OnHold
+        {
+            waiting.checkCredit();
+            if (waiting.Status == CreditStatus::Free)
+            {
+                waiting.update();
+                info(strFmt("%1 may go on", waiting.OrderId));
+            }
+        }
+    }
+
+    public static str counts()
+    {
+        return strFmt("%1 inserted, %2 updated", inserted, updated);
+    }
+}
+@file CreditJob
+class CreditJob
+{
+    public static boolean place(str _orderId, CustAccount _account, AmountCur _amount)
+    {
+        CreditOrder creditOrder;
+
+        creditOrder.OrderId = _orderId;
+        creditOrder.CustAccount = _account;
+        creditOrder.Amount = _amount;
+        if (!creditOrder.validateWrite())
+        {
+            return false;
+        }
+        ttsbegin;
+        creditOrder.insert();
+        ttscommit;
+        return true;
+    }
+
+    public static void setLimit(CustAccount _account, AmountMST _limit)
+    {
+        CustTable customer;
+
+        ttsbegin;
+        customer = CustTable::find(_account, true);
+        customer.CreditMax = _limit;
+        customer.update();
+        ttscommit;
+    }
+
+    public static void close(str _orderId)
+    {
+        CreditOrder creditOrder;
+
+        ttsbegin;
+        creditOrder = CreditOrder::find(_orderId, true);
+        creditOrder.Status = CreditStatus::Closed;
+        creditOrder.update();
+        ttscommit;
+    }
+
+    static str used(CustAccount _account)
+    {
+        CreditLimit limit = CreditLimit::newFromCustomer(CustTable::find(_account));
+
+        return strFmt("%1 uses %2 of %3", _account, limit.used(), limit.maximum());
+    }
+
+    public static void main(Args _args)
+    {
+        CreditOrder creditOrder;
+        CustTable customer;
+
+        info(CreditJob::used("C0001"));
+        CreditJob::place("K1", "C0006", 700);
+        CreditJob::place("K2", "C0006", 30);
+        CreditJob::place("K3", "C0003", 21000);
+        CreditJob::place("K4", "C0003", 200);
+        CreditJob::place("K5", "C0004", 99999);
+        CreditJob::place("K6", "C0009", 1);
+        CreditJob::place("K7", "C0001", 0);
+        info(CreditJob::used("C0003"));
+
+        // A change of something else wakes nobody up.
+        ttsbegin;
+        customer = CustTable::find("C0006", true);
+        customer.PaymTermId = "D30";
+        customer.update();
+        ttscommit;
+        CreditJob::setLimit("C0006", 900);
+        info(CreditJob::used("C0006"));
+        CreditJob::close("K1");
+        info(CreditJob::used("C0006"));
+        select count(RecId) from creditOrder;
+        info(strFmt("%1 orders, %2", creditOrder.RecId, CreditEvents::counts()));
+    }
+}
+@file CreditTest
+[SysTestTarget(classStr(CreditLimit), UtilElementType::Class)]
+class CreditTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void exactlyTheLimitIsFine()
+    {
+        this.assertTrue(CreditJob::place("T1", "C0006", 724.75));
+        this.assertEquals(CreditStatus::Free, CreditOrder::find("T1").Status);
+        CreditJob::place("T2", "C0006", 0.01);
+        this.assertEquals(CreditStatus::OnHold, CreditOrder::find("T2").Status);
+    }
+
+    [SysTestMethod]
+    public void aCustomerOnHoldGetsNothing()
+    {
+        this.assertFalse(CreditJob::place("T3", "C0009", 1));
+        this.assertEquals("", CreditOrder::find("T3").OrderId);
+    }
+}
+@run CreditJob
+=> C0001 uses 1,131.00 of 5,000.00
+=> K1 C0006: Free
+=> K2 C0006: OnHold, 5.25 over the limit
+=> K3 C0003: Free
+=> K4 C0003: OnHold, 9.50 over the limit
+=> K5 C0004: Free
+=> C0009 is on hold
+=> An order needs an amount
+=> C0003 uses 21,809.50 of 22,000.00
+=> K2 may go on
+=> C0006 uses 805.25 of 900.00
+=> C0006 uses 105.25 of 900.00
+=> 5 orders, 5 inserted, 2 updated
+@run CreditTest
+=> T1 C0006: Free
+=> T2 C0006: OnHold, 0.01 over the limit
+=> exactlyTheLimitIsFine passed
+=> C0009 is on hold
+=> aCustomerOnHoldGetsNothing passed
+=> 2 of 2 tests passed

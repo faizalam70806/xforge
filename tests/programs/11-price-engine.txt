@@ -1,0 +1,330 @@
+# Price engine: the discount class of a customer group comes from an attribute
+# Prices of A200: 45.50 until 2026-03-31, 47.00 from 2026-04-01. A300: 58.00 in all of 2026.
+# Shops (10): 5 % from 10 pieces on. Large customers (20): 3 % for each full 10 pieces, 15 % at most. Online (30): 1.00 less for a piece. No group: list price.
+# 12 pieces on 03-31 and 04-01: C0001 546.00 - 27.30 = 518.70 and 564.00 - 28.20 = 535.80. C0003 3 %: 16.38 -> 529.62 and 16.92 -> 547.08.
+# C0006 534.00 and 552.00. C0010 546.00 and 564.00. 9 pieces for C0001: 409.50. 60 for C0003: 6 x 3 = 18 -> 15 %: 2730.00 - 409.50 = 2320.50.
+# Four customers: the factory makes three objects, and for the empty group newFromGroup makes the default one. 4 objects.
+@table PriceRow: ItemId ItemId, FromDate FromDate, ToDate ToDate, Price Price | ItemId FromDate
+@file PriceRow.table
+public class PriceRow extends common
+{
+    public boolean validateWrite()
+    {
+        PriceRow other;
+        boolean ret = super();
+
+        select firstonly other
+            where other.ItemId == this.ItemId
+                && other.RecId != this.RecId
+                && other.FromDate <= this.ToDate
+                && other.ToDate >= this.FromDate;
+        if (other)
+        {
+            ret = checkFailed(strFmt("%1 has a price in this time already: %2", this.ItemId, other.Price));
+        }
+        if (this.ToDate < this.FromDate)
+        {
+            ret = checkFailed("The time ends before it begins");
+        }
+        return ret;
+    }
+
+    public static Price priceOn(ItemId _itemId, TransDate _date)
+    {
+        PriceRow row;
+
+        select firstonly row
+            where row.ItemId == _itemId
+                && row.FromDate <= _date
+                && row.ToDate >= _date;
+        if (!row)
+        {
+            throw error(strFmt("No price for %1 on %2", _itemId, date2Str(_date, 321, DateDay::Digits2, DateSeparator::Hyphen, DateMonth::Digits2, DateSeparator::Hyphen, DateYear::Digits4)));
+        }
+        return row.Price;
+    }
+
+    public static void add(ItemId _itemId, FromDate _from, ToDate _to, Price _price)
+    {
+        PriceRow row;
+
+        row.ItemId = _itemId;
+        row.FromDate = _from;
+        row.ToDate = _to;
+        row.Price = _price;
+        if (row.validateWrite())
+        {
+            row.insert();
+        }
+    }
+}
+@file PriceGroupAttribute
+/// <summary>
+/// Says for which customer group a discount class is made.
+/// </summary>
+class PriceGroupAttribute extends SysAttribute implements SysExtensionIAttribute
+{
+    CustGroupId custGroup;
+
+    public void new(CustGroupId _custGroup)
+    {
+        super();
+        custGroup = _custGroup;
+    }
+
+    public str parmCacheKey()
+    {
+        return classStr(PriceGroupAttribute) + ";" + custGroup;
+    }
+
+    public boolean useSingleton()
+    {
+        return false;
+    }
+}
+@file PriceQuote
+/// <summary>
+/// The question and, step by step, the answer.
+/// </summary>
+class PriceQuote
+{
+    CustAccount account;
+    ItemId itemId;
+    InventQty qty;
+    Price price;
+    DiscPct percent;
+
+    public static PriceQuote newFor(CustAccount _account, ItemId _itemId, InventQty _qty, TransDate _date)
+    {
+        PriceQuote quote = new PriceQuote();
+
+        quote.init(_account, _itemId, _qty, PriceRow::priceOn(_itemId, _date));
+        return quote;
+    }
+
+    private void init(CustAccount _account, ItemId _itemId, InventQty _qty, Price _price)
+    {
+        account = _account;
+        itemId = _itemId;
+        qty = _qty;
+        price = _price;
+    }
+
+    public CustAccount account()
+    {
+        return account;
+    }
+
+    public InventQty qty()
+    {
+        return qty;
+    }
+
+    public Price parmPrice(Price _price = price)
+    {
+        price = _price;
+        return price;
+    }
+
+    public DiscPct parmPercent(DiscPct _percent = percent)
+    {
+        percent = _percent;
+        return percent;
+    }
+
+    public AmountCur amount()
+    {
+        AmountCur gross = decRound(qty * price, 2);
+
+        return gross - decRound(gross * percent / 100, 2);
+    }
+}
+@file PriceDiscount
+/// <summary>
+/// Changes a quote for one customer group. The default does nothing.
+/// </summary>
+class PriceDiscount
+{
+    static int made;
+
+    protected void new()
+    {
+        made++;
+    }
+
+    public void apply(PriceQuote _quote)
+    {
+    }
+
+    public str name()
+    {
+        return "list price";
+    }
+
+    public static int made()
+    {
+        return made;
+    }
+
+    public static PriceDiscount newFromGroup(CustGroupId _custGroup)
+    {
+        PriceDiscount discount = SysExtensionAppClassFactory::getClassFromSysAttribute(classStr(PriceDiscount), new PriceGroupAttribute(_custGroup));
+
+        return discount ? discount : new PriceDiscount();
+    }
+}
+@file PriceDiscountShops
+[PriceGroupAttribute("10")]
+class PriceDiscountShops extends PriceDiscount
+{
+    public void apply(PriceQuote _quote)
+    {
+        if (_quote.qty() >= 10)
+        {
+            _quote.parmPercent(5);
+        }
+    }
+
+    public str name()
+    {
+        return "shops";
+    }
+}
+@file PriceDiscountLarge
+[PriceGroupAttribute("20")]
+class PriceDiscountLarge extends PriceDiscount
+{
+    public void apply(PriceQuote _quote)
+    {
+        int steps = any2Int(_quote.qty()) div 10;
+
+        _quote.parmPercent(min(steps * 3, 15));
+    }
+
+    public str name()
+    {
+        return "large customers";
+    }
+}
+@file PriceDiscountOnline
+[PriceGroupAttribute("30")]
+class PriceDiscountOnline extends PriceDiscount
+{
+    public void apply(PriceQuote _quote)
+    {
+        _quote.parmPrice(max(_quote.parmPrice() - 1, 0.0));
+    }
+
+    public str name()
+    {
+        return "online";
+    }
+}
+@file PriceEngine
+class PriceEngine
+{
+    Map discounts = new Map(Types::String, Types::Class);
+
+    private PriceDiscount discountFor(CustAccount _account)
+    {
+        CustGroupId custGroup = CustTable::find(_account).CustGroup;
+
+        if (!discounts.exists(custGroup))
+        {
+            discounts.insert(custGroup, PriceDiscount::newFromGroup(custGroup));
+        }
+        return discounts.lookup(custGroup);
+    }
+
+    public AmountCur amount(CustAccount _account, ItemId _itemId, InventQty _qty, TransDate _date)
+    {
+        PriceQuote quote = PriceQuote::newFor(_account, _itemId, _qty, _date);
+
+        this.discountFor(_account).apply(quote);
+        return quote.amount();
+    }
+
+    public str name(CustAccount _account)
+    {
+        return this.discountFor(_account).name();
+    }
+}
+@file PriceJob
+class PriceJob
+{
+    public static void build()
+    {
+        ttsbegin;
+        PriceRow::add("A200", 1\1\2026, 31\3\2026, 45.5);
+        PriceRow::add("A200", 1\4\2026, dateMax(), 47);
+        PriceRow::add("A300", 1\1\2026, 31\12\2026, 58);
+        ttscommit;
+    }
+
+    public static void main(Args _args)
+    {
+        PriceEngine engine = new PriceEngine();
+        CustTable customer;
+        container accounts = ["C0001", "C0003", "C0006", "C0010"];
+        int i;
+
+        PriceJob::build();
+        PriceRow::add("A200", 15\3\2026, 15\4\2026, 1);
+        PriceRow::add("A220", 2\1\2026, 1\1\2026, 1);
+        while select AccountNum from customer
+            order by AccountNum
+        {
+            if (conFind(accounts, customer.AccountNum))
+            {
+                info(strFmt("%1 (%2): %3 and %4", customer.AccountNum, engine.name(customer.AccountNum),
+                    engine.amount(customer.AccountNum, "A200", 12, 31\3\2026), engine.amount(customer.AccountNum, "A200", 12, 1\4\2026)));
+            }
+        }
+        info(strFmt("9 for C0001: %1", engine.amount("C0001", "A200", 9, 1\2\2026)));
+        info(strFmt("60 for C0003: %1", engine.amount("C0003", "A200", 60, 1\2\2026)));
+        try
+        {
+            engine.amount("C0001", "A300", 1, 31\12\2025);
+        }
+        catch (Exception::Error)
+        {
+            i = PriceDiscount::made();
+            info(strFmt("%1 objects", i));
+        }
+    }
+}
+@file PriceTest
+[SysTestTarget(classStr(PriceDiscount), UtilElementType::Class)]
+class PriceTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void theFactoryFindsTheClass()
+    {
+        this.assertTrue(PriceDiscount::newFromGroup("20") is PriceDiscountLarge);
+        this.assertFalse(PriceDiscount::newFromGroup("40") is PriceDiscountLarge);
+        this.assertEquals("list price", PriceDiscount::newFromGroup("40").name());
+    }
+
+    [SysTestMethod]
+    public void theBordersOfTheTimeBelongToIt()
+    {
+        PriceJob::build();
+        this.assertEquals(45.5, PriceRow::priceOn("A200", 31\3\2026));
+        this.assertEquals(47.0, PriceRow::priceOn("A200", 1\4\2026));
+    }
+}
+@run PriceJob
+=> A200 has a price in this time already: 45.50
+=> The time ends before it begins
+=> C0001 (shops): 518.70 and 535.80
+=> C0003 (large customers): 529.62 and 547.08
+=> C0006 (online): 534.00 and 552.00
+=> C0010 (list price): 546.00 and 564.00
+=> 9 for C0001: 409.50
+=> 60 for C0003: 2,320.50
+=> No price for A300 on 2025-12-31
+=> 4 objects
+@run PriceTest
+=> theFactoryFindsTheClass passed
+=> theBordersOfTheTimeBelongToIt passed
+=> 2 of 2 tests passed

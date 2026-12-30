@@ -1,0 +1,329 @@
+# One pick list for several orders, in the order of the way through the warehouse
+# The way goes up aisle A and down aisle B: A-01-1, A-01-2, A-02-3, B-02-1, B-01-1.
+# Stock: A200 10 in A-01-1 and 40 in B-01-1, A210 8 in A-02-3 and 30 in B-02-1, A220 5 in A-01-2.
+# W1: A200 6, A210 10. W2: A200 7, A220 3. W3: A200 2, A220 4. Together A200 15, A210 10, A220 7 (2 are missing).
+# A200: 10 + 5 from B-01-1. A210: 8 + 2 from B-02-1. A220: 5. The orders get their pieces in their own order, so W3 gets 2 of 4 A220.
+# After it: A200 0 and 35, A210 0 and 28, A220 0. 5 stops, 30 pieces. 15 + 10 + 7 - 2 = 30.
+@table PickOrderLine: OrderId str 10, ItemId ItemId, Qty InventQty, Picked InventQty | OrderId ItemId
+@table PickListLine: LineNum int, LocationId WMSLocationId, ItemId ItemId, Qty InventQty | LineNum
+@file PickLocation
+/// <summary>
+/// Reads a location such as B-02-1: aisle, rack, level.
+/// </summary>
+class PickLocation
+{
+    str aisle;
+    int rack, level;
+
+    public static PickLocation newFromId(WMSLocationId _id)
+    {
+        PickLocation location = new PickLocation();
+
+        location.read(_id);
+        return location;
+    }
+
+    private void read(WMSLocationId _id)
+    {
+        List parts = strSplit(_id, "-");
+        ListEnumerator e = parts.getEnumerator();
+
+        if (parts.elements() != 3)
+        {
+            throw error(strFmt("%1 is no location", _id));
+        }
+        e.moveNext();
+        aisle = e.current();
+        e.moveNext();
+        rack = str2Int(e.current());
+        e.moveNext();
+        level = str2Int(e.current());
+    }
+
+    /** The first aisle goes up, the next one down, so nobody walks back empty. */
+    public str sortKey()
+    {
+        int number = char2Num(aisle, 1) - char2Num("A", 1);
+        int way = number mod 2 ? 99 - rack : rack;
+
+        return strFmt("%1%2%3", aisle, PickLocation::two(way), PickLocation::two(level));
+    }
+
+    private static str two(int _number)
+    {
+        str text = int2Str(_number);
+
+        return strLen(text) < 2 ? "0" + text : text;
+    }
+}
+@file PickStock
+class PickStock
+{
+    public static void put(ItemId _itemId, WMSLocationId _location, InventQty _qty)
+    {
+        InventDim dim;
+        InventSum sum;
+
+        dim.InventSiteId = "1";
+        dim.InventLocationId = "11";
+        dim.wMSLocationId = _location;
+        dim = InventDim::findOrCreate(dim);
+        sum.ItemId = _itemId;
+        sum.InventDimId = dim.inventDimId;
+        sum.InventSiteId = dim.InventSiteId;
+        sum.InventLocationId = dim.InventLocationId;
+        sum.wMSLocationId = _location;
+        sum.PhysicalInvent = _qty;
+        sum.AvailPhysical = _qty;
+        sum.insert();
+    }
+
+    /** The places with this item, in the order of the way. */
+    public static List places(ItemId _itemId)
+    {
+        InventSum sum;
+        InventDim dim;
+        Map sorted = new Map(Types::String, Types::String);
+        MapEnumerator e;
+        List list = new List(Types::String);
+
+        while select dim
+            where dim.InventLocationId == "11"
+                && dim.wMSLocationId != ""
+            join sum
+            where sum.InventDimId == dim.inventDimId
+                && sum.ItemId == _itemId
+                && sum.AvailPhysical > 0
+        {
+            sorted.insert(PickLocation::newFromId(dim.wMSLocationId).sortKey(), dim.inventDimId);
+        }
+        e = sorted.getEnumerator();
+        while (e.moveNext())
+        {
+            list.addEnd(e.currentValue());
+        }
+        return list;
+    }
+
+    public static InventQty take(ItemId _itemId, InventDimId _dimId, InventQty _wanted)
+    {
+        InventSum sum = InventSum::find(_itemId, _dimId, true);
+        InventQty qty = min(sum.AvailPhysical, _wanted);
+
+        sum.PhysicalInvent -= qty;
+        sum.AvailPhysical -= qty;
+        sum.update();
+        return qty;
+    }
+
+    public static str show(ItemId _itemId)
+    {
+        InventSum sum;
+        str text = _itemId;
+
+        while select sum
+            order by wMSLocationId
+            where sum.ItemId == _itemId
+                && sum.wMSLocationId != ""
+        {
+            text += strFmt(" %1:%2", sum.wMSLocationId, any2Int(sum.PhysicalInvent));
+        }
+        return text;
+    }
+}
+@file PickWave
+/// <summary>
+/// Several orders that somebody picks in one go.
+/// </summary>
+class PickWave
+{
+    Map needs = new Map(Types::String, Types::Real);
+    Map stops = new Map(Types::String, Types::Container);
+    int stopCount;
+
+    private void collect()
+    {
+        PickOrderLine line;
+
+        while select sum(Qty) from line
+            group by ItemId
+        {
+            needs.insert(line.ItemId, line.Qty);
+        }
+    }
+
+    private void plan()
+    {
+        MapEnumerator e = needs.getEnumerator();
+        ListEnumerator places;
+        ItemId itemId;
+        InventQty left, qty;
+        InventDim dim;
+
+        while (e.moveNext())
+        {
+            itemId = e.currentKey();
+            left = e.currentValue();
+            places = PickStock::places(itemId).getEnumerator();
+            while (left > 0 && places.moveNext())
+            {
+                dim = InventDim::find(places.current());
+                qty = PickStock::take(itemId, dim.inventDimId, left);
+                stops.insert(PickLocation::newFromId(dim.wMSLocationId).sortKey() + itemId, [dim.wMSLocationId, itemId, qty]);
+                left -= qty;
+            }
+            if (left)
+            {
+                warning(strFmt("%1: %2 are missing", itemId, any2Int(left)));
+            }
+            needs.insert(itemId, needs.lookup(itemId) - left);
+        }
+    }
+
+    private void writeList()
+    {
+        MapEnumerator e = stops.getEnumerator();
+        PickListLine line;
+
+        while (e.moveNext())
+        {
+            stopCount++;
+            line.clear();
+            line.LineNum = stopCount;
+            [line.LocationId, line.ItemId, line.Qty] = e.currentValue();
+            line.insert();
+        }
+    }
+
+    /** Whoever ordered first gets the pieces first. */
+    private void distribute()
+    {
+        PickOrderLine line;
+        InventQty there;
+
+        while select forupdate line
+            order by OrderId, ItemId
+        {
+            there = needs.lookup(line.ItemId);
+            line.Picked = min(there, line.Qty);
+            line.update();
+            needs.insert(line.ItemId, there - line.Picked);
+        }
+    }
+
+    public int run()
+    {
+        ttsbegin;
+        this.collect();
+        this.plan();
+        this.writeList();
+        this.distribute();
+        ttscommit;
+        return stopCount;
+    }
+}
+@file PickJob
+class PickJob
+{
+    static void need(str _orderId, ItemId _itemId, InventQty _qty)
+    {
+        PickOrderLine line;
+
+        line.OrderId = _orderId;
+        line.ItemId = _itemId;
+        line.Qty = _qty;
+        line.insert();
+    }
+
+    public static void main(Args _args)
+    {
+        PickListLine stop;
+        PickOrderLine line, open;
+        int count;
+
+        ttsbegin;
+        PickStock::put("A200", "A-01-1", 10);
+        PickStock::put("A200", "B-01-1", 40);
+        PickStock::put("A210", "A-02-3", 8);
+        PickStock::put("A210", "B-02-1", 30);
+        PickStock::put("A220", "A-01-2", 5);
+        PickJob::need("W1", "A200", 6);
+        PickJob::need("W1", "A210", 10);
+        PickJob::need("W2", "A200", 7);
+        PickJob::need("W2", "A220", 3);
+        PickJob::need("W3", "A200", 2);
+        PickJob::need("W3", "A220", 4);
+        ttscommit;
+        count = new PickWave().run();
+        while select stop
+            order by LineNum
+        {
+            info(strFmt("%1. %2 %3 x %4", stop.LineNum, stop.LocationId, any2Int(stop.Qty), stop.ItemId));
+        }
+        select sum(Qty) from stop;
+        info(strFmt("%1 stops, %2 pieces", count, any2Int(stop.Qty)));
+        while select OrderId from line
+            group by OrderId
+            notexists join open
+            where open.OrderId == line.OrderId
+                && open.Picked < open.Qty
+        {
+            info(strFmt("%1 is complete", line.OrderId));
+        }
+        while select line
+            where line.Picked < line.Qty
+        {
+            info(strFmt("%1 gets %2 of %3 %4", line.OrderId, any2Int(line.Picked), any2Int(line.Qty), line.ItemId));
+        }
+        info(PickStock::show("A200"));
+        info(PickStock::show("A210"));
+        info(PickStock::show("A220"));
+    }
+}
+@file PickTest
+[SysTestTarget(classStr(PickLocation), UtilElementType::Class)]
+class PickTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void theSecondAisleGoesDown()
+    {
+        this.assertEquals("A0203", PickLocation::newFromId("A-02-3").sortKey());
+        this.assertEquals("B9701", PickLocation::newFromId("B-02-1").sortKey());
+        this.assertTrue(strCmp(PickLocation::newFromId("B-02-1").sortKey(), PickLocation::newFromId("B-01-1").sortKey()) < 0);
+    }
+
+    [SysTestMethod]
+    public void aWrongLocationIsRefused()
+    {
+        str said = "nothing";
+
+        try
+        {
+            PickLocation::newFromId("A-1");
+        }
+        catch (Exception::Error)
+        {
+            said = "refused";
+        }
+        this.assertEquals("refused", said);
+    }
+}
+@run PickJob
+=> A220: 2 are missing
+=> 1. A-01-1 10 x A200
+=> 2. A-01-2 5 x A220
+=> 3. A-02-3 8 x A210
+=> 4. B-02-1 2 x A210
+=> 5. B-01-1 5 x A200
+=> 5 stops, 30 pieces
+=> W1 is complete
+=> W2 is complete
+=> W3 gets 2 of 4 A220
+=> A200 A-01-1:0 B-01-1:35
+=> A210 A-02-3:0 B-02-1:28
+=> A220 A-01-2:0
+@run PickTest
+=> theSecondAisleGoesDown passed
+=> A-1 is no location
+=> aWrongLocationIsRefused passed
+=> 2 of 2 tests passed

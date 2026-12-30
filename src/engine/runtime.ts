@@ -65,6 +65,8 @@ export interface Buffer {
   forUpdate?: boolean;
   /** The key of its rows, for a temporary table. */
   temp?: string;
+  /** The key of its connection, for a record with setConnection. */
+  link?: string;
   /** Where next goes on. */
   cursor?: Cursor;
   /** The records that the last statement for many records changed. */
@@ -90,6 +92,8 @@ export interface Cursor {
   /** The fields that each variable gets. Missing for all. */
   fields: (number[] | undefined)[];
   update: boolean;
+  /** join forupdate: the variables that are read for update alone. */
+  updates?: boolean[];
   pessimistic: boolean;
 }
 
@@ -362,6 +366,7 @@ export function there(o: Value): Obj {
 export function enumLabel(program: Program, name: string, value: number): string {
   const element = enumInfo(program, name).elements.find((e) => e.value === value);
   if (!element) return unsupported(`the text of the value ${value}, which ${name} has no element for`);
+  if (element.labelUnknown) unsupported(`the label of ${name}::${element.name}. Use enum2Symbol for its name`);
   return element.label;
 }
 
@@ -519,6 +524,14 @@ export function anyToText(v: Value, program: Program): string {
     default:
       return unsupported(`${aKind(v)} as the value of a str`);
   }
+}
+
+/** ? : with an anytype and a value with a type. No source tells which type the result has, so both must have the same one. */
+export function mustHold(v: Value, key: string): void {
+  const [kind, name] = key.split(':');
+  const held = kindOf(v);
+  if (held === kind && (kind !== 'enum' || (v as Box).e === name)) return;
+  unsupported(`? : with an anytype that holds ${held === 'null' ? 'nothing' : aKind(v)}, beside the type ${name || kind}. Put the anytype into a variable with a type first`);
 }
 
 export function truthOf(v: Value): boolean {

@@ -4,7 +4,7 @@ import { parseLabels } from './labels.ts';
 import type { ClassDecl, MethodDecl } from './ast.ts';
 import { sourceOffset, type ClassInfo, type FunctionCode, type Program } from './bytecode.ts';
 import { checkProject, type FieldSymbol, type FileUnit, type ProjectSymbols } from './checker.ts';
-import { ancestors, derivesFrom, dispatchTable, findAttribute, findField, findMethod, isTestClass, objectFields, testMethods, type ClassSymbol } from './classes.ts';
+import { ancestors, derivesFrom, dispatchTable, findAttribute, findField, findMethod, isTestClass, nameArgument, objectFields, testMethods, type ClassSymbol } from './classes.ts';
 import { arrayStart, calculation, constantValue, defaultValue, formStarter, generate, maker, pastedStarter, starter, staticsOf, testStarter } from './codegen.ts';
 import { showTable, type TableView } from './data/show.ts';
 import { Inspector, placeBreaks, stopLines, type Breakpoint, type Debugging, type Go, type OpenCall, type Shown, type Stop } from './debug.ts';
@@ -14,6 +14,8 @@ import { tableId } from './ids.ts';
 import type { Answer, Question } from './library/dialogs.ts';
 import { parseFile } from './parser.ts';
 import { namePasted, noteFor, nothingFor, pastedIn, startOf, type Note } from './pasted.ts';
+import { businessTables, isBusiness } from './practice/business.ts';
+import { withBusinessRows } from './practice/business-rows.ts';
 import { CACHED, PRACTICE_TABLES } from './practice/tables.ts';
 import { formatValue, type Host, type Value } from './runtime.ts';
 import type { Suggestion } from './complete.ts';
@@ -22,10 +24,11 @@ import { openSession, sessions } from './sql/run.ts';
 import { checkSql, type SqlHost } from './sql/session.ts';
 import { formCode, parseForm } from './forms.ts';
 import { DiagnosticBag, positionAt, type Diagnostic, type Fix, type SourceFile } from './source.ts';
+import { EXTENSION_FILE, writeExtensions } from './system/extensions.ts';
 import { isSystemFile, systemFiles } from './system/files.ts';
 import { eventsOf, HANDLER_FILE, writeHandlers } from './system/handlers.ts';
 import { fieldId, parseTable, relationOf, SYSTEM_FIELDS, TABLEID, type TableCode, type TableInfo } from './tables.ts';
-import { isExtended, typeKey } from './types.ts';
+import { isExtended, typeKey, type Type } from './types.ts';
 import { periodCode } from './periods.ts';
 import { viewCode } from './views.ts';
 import { answer, goOn, runSlice, startState, type Frame, type StartOptions, type VmState } from './vm.ts';
@@ -38,7 +41,7 @@ export interface Compilation {
 }
 
 /** Is this a file of the project, and not one of the playground? */
-const isOwnFile = (id: string): boolean => !isSystemFile(id) && !PRACTICE_TABLES.some((p) => p.id === id);
+const isOwnFile = (id: string): boolean => !isSystemFile(id) && !isBusiness(id) && !PRACTICE_TABLES.some((p) => p.id === id);
 
 /** Reads and checks all files of a project together. */
 export function compile(all: SourceFile[]): Compilation {
@@ -50,7 +53,7 @@ export function compile(all: SourceFile[]): Compilation {
     const isEnum = file.kind === 'enum';
     const isLabel = file.kind === 'label';
     const table = file.kind === 'table' ? parseTable(file, bag) : undefined;
-    const practice = PRACTICE_TABLES.includes(file);
+    const practice = PRACTICE_TABLES.includes(file) || isBusiness(file.id);
     return {
       id: file.id,
       name: file.name,
@@ -64,13 +67,16 @@ export function compile(all: SourceFile[]): Compilation {
       uses: new Set(),
     };
   };
-  const units: FileUnit[] = [...files, ...PRACTICE_TABLES].map(read);
+  const units: FileUnit[] = [...files, ...PRACTICE_TABLES, ...businessTables(all)].map(read);
   namePasted(units);
   const handlers = writeHandlers(units);
-  units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' || f.kind === 'label' ? [] : f.kind === 'form' ? [f.text, 'FormRun'] : [f.text])), handlers?.file.text ?? '']).map(read));
+  const extensions = writeExtensions(units);
+  units.push(...systemFiles([...files.flatMap((f) => (f.kind === 'enum' || f.kind === 'label' ? [] : f.kind === 'form' ? [f.text, 'FormRun'] : [f.text])), handlers?.file.text ?? '', extensions?.file.text ?? '']).map(read));
+  if (extensions) units.push(read(extensions.file));
   if (handlers) units.push(read(handlers.file));
   const symbols = checkProject(units);
   handlers?.report(units.at(-1)!.bag);
+  extensions?.report(units.find((u) => u.id === EXTENSION_FILE)!.bag);
   // Whoever uses a class or table with handlers also runs the handlers.
   if (handlers) for (const cls of symbols.classes.values()) {
     if (cls.file === HANDLER_FILE || !symbols.classes.has(eventsOf(cls.name).toLowerCase())) continue;
@@ -100,7 +106,7 @@ export function viewTable({ symbols }: Compilation, name: string, stored: Stored
   const cls = symbols.classes.get(name.toLowerCase());
   const unit = cls?.table && symbols.units.find((u) => u.id === cls.file);
   if (!cls && stored.sql?.tables[name.toLowerCase()]) return viewSqlTable(symbols, name, stored, limit);
-  return unit && !unit.bag.items.length ? showTable(link(symbols, new Set()), name, stored, limit) : undefined;
+  return unit && !unit.bag.items.length ? showTable(link(symbols, new Set()), name, withRows(symbols, stored), limit) : undefined;
 }
 
 /** SELECT * also works out the computed columns. */
@@ -142,7 +148,7 @@ export interface ScriptRun {
 
 export function startScript({ symbols }: Compilation, text: string, stored: StoredData, host: SqlHost): ScriptRun {
   const program = link(symbols, new Set());
-  const data = loadData(program, stored);
+  const data = loadData(program, withRows(symbols, stored));
   const session = openSession(program, data, host);
   return {
     steps: session.script(text),
@@ -178,6 +184,9 @@ export type StartPoint = { cls: string; method: string } | undefined;
 export const neededFiles = ({ symbols }: Compilation, file: string): string[] => withDependencies(symbols, file).filter((u) => isOwnFile(u.id)).map((u) => u.id);
 
 /** The rows of a project together with its text files, which a program can read and write. */
+/** The rows of a project know nothing of the business tables until a program changes one of them. */
+const withRows = ({ units }: ProjectSymbols, data: StoredData): StoredData => withBusinessRows(data, units.filter((u) => isBusiness(u.id)).map((u) => u.name));
+
 export const withFiles = (data: StoredData, files: SourceFile[]): StoredData => ({ ...data, files: Object.fromEntries(files.filter((f) => f.kind === 'text').map((f) => [f.name, f.text])) });
 
 /** Prepares a file to run: main(Args _args) of a class, or loose statements. */
@@ -189,6 +198,7 @@ export function start(compilation: Compilation, file: string, host: Host, entry?
 
 function prepare(compilation: Compilation, file: string, host: Host, entry?: StartPoint, options?: StartOptions): StartResult {
   const { symbols } = compilation;
+  if (options?.data) options = { ...options, data: withRows(symbols, options.data) };
   const used = withDependencies(symbols, file);
   const diagnostics = used.flatMap((unit) => unit.bag.items);
   if (diagnostics.length) return { ok: false, diagnostics };
@@ -328,6 +338,8 @@ function eventFunctions(symbols: ProjectSymbols, table: ClassSymbol): Record<str
   return raises && Object.fromEntries([...raises.methods].map(([name, m]) => [name, m.info!.index]));
 }
 
+const JSON_TYPES: Partial<Record<Type['k'], string>> = { str: 'String', int: 'Integer', int64: 'Int64', real: 'Real', utcdatetime: 'UtcDateTime' };
+
 /** What a program can ask about a class while it runs. */
 function aboutClass(cls: ClassSymbol): ClassInfo {
   const text = (method: MethodDecl, name: string): string => {
@@ -337,6 +349,7 @@ function aboutClass(cls: ClassSymbol): ClassInfo {
   };
   const parameters: ClassInfo['parameters'] = {};
   const members: (ClassInfo['members'][number] & { order: number })[] = [];
+  const json: ClassInfo['json'] = [];
   for (let c: ClassSymbol | undefined = cls; c; c = c.base) {
     for (const [key, method] of c.methods) {
       if (key in parameters || !method.info!.self) continue;
@@ -347,10 +360,16 @@ function aboutClass(cls: ClassSymbol): ClassInfo {
         method: method.name, type: type.name, label: text(method, 'SysOperationLabel') || text(method, 'DataMember') || method.name, help: text(method, 'SysOperationHelpText'),
         order: Number(text(method, 'SysOperationDisplayOrder') || 0),
       });
+      const elements = findAttribute(method.attributes, 'DataCollection')?.args;
+      const value = method.info!.params[0];
+      const member = { method: method.name, name: text(method, 'DataMember') || undefined };
+      if (value.k !== 'class') json.push({ ...member, type: JSON_TYPES[value.k] ?? value.k });
+      else if (value.name !== 'List') json.push({ ...member, type: 'Class', cls: value.name });
+      else json.push({ ...member, type: 'List', of: elements?.[0]?.k === 'staticMember' ? elements[0].name : undefined, cls: nameArgument(elements?.[1])?.name });
     }
   }
   return {
-    isAbstract: cls.decl.modifiers.includes('abstract'), base: cls.base?.index, parameters,
+    isAbstract: cls.decl.modifiers.includes('abstract'), base: cls.base?.index, parameters, json, isContract: findAttribute(cls.decl.attributes, 'DataContract') !== undefined,
     members: members.map((m, i) => ({ m, i })).sort((a, b) => a.m.order - b.m.order || a.i - b.i).map(({ m: { order: _, ...rest } }) => rest),
   };
 }
@@ -455,6 +474,8 @@ export class Execution {
   /** Messages of all tests so far, and those of the tests that are done. */
   private shown = 0;
   private before = 0;
+  /** The errors that the test method has shown. */
+  private errors: string[] = [];
 
   constructor(symbols: ProjectSymbols, program: Program, host: Host, options?: StartOptions, tests?: { first: number; names: string[] }) {
     this.symbols = symbols;
@@ -466,7 +487,11 @@ export class Execution {
       this.tests = { ...tests, at: 0, passed: 0, steps: 0 };
       this.host = {
         ...host,
-        log: (...message) => (this.shown++, host.log(...message)),
+        log: (...message) => {
+          this.shown++;
+          if (message[0] === 'error') this.errors.push(message[1]);
+          host.log(...message);
+        },
         cutLog: (count) => host.cutLog?.((this.shown = this.before + count)),
       };
     }
@@ -527,11 +552,16 @@ export class Execution {
   private nextTest(tests: NonNullable<Execution['tests']>): VmState['status'] {
     const name = tests.names[tests.at];
     const { failure } = this;
-    if (failure) this.host.log('error', `${name} failed: ${failure.message}`, failure);
+    const said = this.errors.at(-1);
+    const { expects } = this.state;
+    const isExpected = expects && failure?.kind === 'error' && [said, failure.message, undefined].includes(expects.message || undefined);
+    if (expects && !failure) this.host.log('error', `${name} failed: it expected an exception, but there was none`);
+    else if (failure && !isExpected) this.host.log('error', `${name} failed: ${failure.message}${expects?.message && failure.kind === 'error' ? `, but it expected "${expects.message}"` : ''}`, failure);
     else {
       tests.passed++;
       this.host.log('info', `${name} passed`);
     }
+    this.errors = [];
     tests.at++;
     const { steps } = this.state;
     tests.steps += steps;
@@ -562,6 +592,11 @@ export class Execution {
 
   answer(given: Answer): void {
     answer(this.state, given);
+  }
+
+  /** So many milliseconds the program still sleeps. */
+  get rest(): number {
+    return this.state.sleeps === undefined ? 0 : Math.max(0, this.state.sleeps - performance.now());
   }
 
   /**

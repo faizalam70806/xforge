@@ -1,0 +1,420 @@
+# Vendor payment run with a limit of the bank
+# Open at the start (practice rows and three invoices of the program), in euros:
+#   V001 SF-5521 1916.00 due 02-04 and SF-5600 300.00 due 03-10 = 2216.00. V002 CL-900 240.00 less the credit note 40.00, due 03-05 = 200.00.
+#   V003 TT-17 510 USD at 92 = 469.20 due 03-16. V004 QC-3009 38.00 due 02-12. V005 GT-77 120.50 due 03-22, on hold for everything. All: 3043.70.
+# A vendor is paid whole or not at all, the oldest due date first.
+# Run 1, due until 03-15, limit 2300: V001 2216 -> 84 left, V004 38 -> 46 left, V002 200 does not fit. 2254.00.
+# Run 2, due until 03-20, limit 1000: V002 200, V003 469.20. 669.20. Run 3 until 03-31: only V005, on hold. 3043.70 - 2254.00 - 669.20 = 120.50.
+@table PayFile: RunId int, LineNum int, VendAccount VendAccount, Amount AmountMST, Text str 100 | RunId LineNum
+@file PaymentTotal
+/// <summary>
+/// What one vendor gets in a run.
+/// </summary>
+class PaymentTotal
+{
+    VendAccount account;
+    AmountMST amount;
+    DueDate oldest;
+    Set transactions;
+    str invoices;
+
+    protected void new()
+    {
+        transactions = new Set(Types::Int64);
+    }
+
+    public static PaymentTotal newFromAccount(VendAccount _account)
+    {
+        PaymentTotal total = new PaymentTotal();
+
+        total.setAccount(_account);
+        return total;
+    }
+
+    private void setAccount(VendAccount _account)
+    {
+        account = _account;
+    }
+
+    /** Amounts of vendors are negative in the ledger of the vendor, so a credit note makes the payment smaller. */
+    public void add(VendTrans _trans)
+    {
+        if (!transactions.add(_trans.RecId))
+        {
+            throw error(strFmt("Voucher %1 is there twice", _trans.Voucher));
+        }
+        amount -= _trans.openMST();
+        if (!oldest || _trans.DueDate < oldest)
+        {
+            oldest = _trans.DueDate;
+        }
+        invoices += (invoices ? "," : "") + _trans.Invoice;
+    }
+
+    public VendAccount account()
+    {
+        return account;
+    }
+
+    public AmountMST amount()
+    {
+        return amount;
+    }
+
+    public DueDate oldest()
+    {
+        return oldest;
+    }
+
+    public str invoices()
+    {
+        return invoices;
+    }
+
+    public SetEnumerator transactions()
+    {
+        return transactions.getEnumerator();
+    }
+}
+@file VendTransPay_Extension
+[ExtensionOf(tableStr(VendTrans))]
+final class VendTransPay_Extension
+{
+    public AmountMST openMST()
+    {
+        return this.AmountMST - this.SettleAmountMST;
+    }
+
+    public void close(TransDate _date)
+    {
+        this.SettleAmountCur = this.AmountCur;
+        this.SettleAmountMST = this.AmountMST;
+        this.Closed = _date;
+        this.update();
+    }
+}
+@file PaymentProposal
+/// <summary>
+/// Collects what is due, one total for each vendor, the oldest due date first.
+/// </summary>
+class PaymentProposal
+{
+    Map totals;
+    DueDate until;
+
+    public static PaymentProposal newUntil(DueDate _until)
+    {
+        PaymentProposal proposal = new PaymentProposal();
+
+        proposal.collect(_until);
+        return proposal;
+    }
+
+    private void collect(DueDate _until)
+    {
+        VendTrans trans;
+        PaymentTotal total;
+
+        until = _until;
+        totals = new Map(Types::String, Types::Class);
+        while select trans
+            order by AccountNum, DueDate, Invoice
+            where trans.Closed == dateNull()
+                && trans.TransType == LedgerTransType::Purch
+                && trans.DueDate <= until
+        {
+            if (!totals.exists(trans.AccountNum))
+            {
+                totals.insert(trans.AccountNum, PaymentTotal::newFromAccount(trans.AccountNum));
+            }
+            total = totals.lookup(trans.AccountNum);
+            total.add(trans);
+        }
+    }
+
+    /** A map gives its keys in order. The due date comes first in the key, so the oldest one does too. */
+    public List inOrder()
+    {
+        Map sorted = new Map(Types::String, Types::Class);
+        MapEnumerator e = totals.getEnumerator();
+        List list = new List(Types::Class);
+        PaymentTotal total;
+
+        while (e.moveNext())
+        {
+            total = e.currentValue();
+            sorted.insert(strFmt("%1 %2", date2Str(total.oldest(), 321, DateDay::Digits2, DateSeparator::Hyphen, DateMonth::Digits2, DateSeparator::Hyphen, DateYear::Digits4), total.account()), total);
+        }
+        e = sorted.getEnumerator();
+        while (e.moveNext())
+        {
+            list.addEnd(e.currentValue());
+        }
+        return list;
+    }
+}
+@file PaymentRun
+class PaymentRun extends RunBase
+{
+    TransDate payDate;
+    DueDate dueUntil;
+    AmountMST limit;
+    AmountMST paid;
+    int runId, lineNum;
+
+    #define.CurrentVersion(1)
+    #localmacro.CurrentList
+        payDate, dueUntil, limit
+    #endmacro
+
+    public static PaymentRun construct()
+    {
+        return new PaymentRun();
+    }
+
+    public container pack()
+    {
+        return [#CurrentVersion, #CurrentList];
+    }
+
+    public boolean unpack(container _packed)
+    {
+        int version = RunBase::getVersion(_packed);
+
+        switch (version)
+        {
+            case #CurrentVersion:
+                [version, #CurrentList] = _packed;
+                return true;
+        }
+        return false;
+    }
+
+    public void set(TransDate _payDate, DueDate _dueUntil, AmountMST _limit)
+    {
+        payDate = _payDate;
+        dueUntil = _dueUntil;
+        limit = _limit;
+    }
+
+    public boolean validate(Object _calledFrom = null)
+    {
+        boolean ret = super(_calledFrom);
+
+        if (limit <= 0)
+        {
+            ret = checkFailed("The bank needs a limit");
+        }
+        if (dueUntil < payDate)
+        {
+            ret = checkFailed("The due date is before the payment");
+        }
+        return ret;
+    }
+
+    private void pay(PaymentTotal _total)
+    {
+        SetEnumerator e = _total.transactions();
+        VendTrans trans;
+        VendTrans payment;
+        PayFile line;
+
+        while (e.moveNext())
+        {
+            trans = VendTrans::find(e.current(), true);
+            trans.close(payDate);
+        }
+        payment.AccountNum = _total.account();
+        payment.TransDate = payDate;
+        payment.TransType = LedgerTransType::Payment;
+        payment.Voucher = strFmt("PAY-%1-%2", runId, _total.account());
+        payment.CurrencyCode = Ledger::accountingCurrency();
+        payment.ExchRate = 100;
+        payment.AmountCur = _total.amount();
+        payment.AmountMST = _total.amount();
+        payment.SettleAmountCur = payment.AmountCur;
+        payment.SettleAmountMST = payment.AmountMST;
+        payment.Closed = payDate;
+        payment.insert();
+
+        lineNum++;
+        line.RunId = runId;
+        line.LineNum = lineNum;
+        line.VendAccount = _total.account();
+        line.Amount = _total.amount();
+        line.Text = _total.invoices();
+        line.insert();
+        paid += _total.amount();
+    }
+
+    public void run()
+    {
+        ListEnumerator e;
+        PaymentTotal total;
+        PayFile last;
+
+        if (!this.validate())
+        {
+            return;
+        }
+        select maxof(RunId) from last;
+        runId = last.RunId + 1;
+        lineNum = 0;
+        paid = 0;
+        ttsbegin;
+        e = PaymentProposal::newUntil(dueUntil).inOrder().getEnumerator();
+        while (e.moveNext())
+        {
+            total = e.current();
+            if (VendTable::find(total.account()).Blocked == CustVendorBlocked::All)
+            {
+                warning(strFmt("%1 is on hold", total.account()));
+            }
+            else if (total.amount() <= 0)
+            {
+                warning(strFmt("%1 gets nothing", total.account()));
+            }
+            else if (paid + total.amount() > limit)
+            {
+                warning(strFmt("%1 waits: %2 are left, %3 are needed", total.account(), limit - paid, total.amount()));
+            }
+            else
+            {
+                this.pay(total);
+            }
+        }
+        ttscommit;
+        this.report();
+    }
+
+    private void report()
+    {
+        PayFile line;
+
+        while select line
+            order by LineNum
+            where line.RunId == runId
+        {
+            info(strFmt("%1;%2;%3", line.VendAccount, line.Amount, line.Text));
+        }
+        info(strFmt("Run %1: %2 payments, %3", runId, lineNum, paid));
+    }
+}
+@file PaymentJob
+class PaymentJob
+{
+    static void invoice(VendAccount _account, InvoiceId _invoice, AmountCur _amount, DueDate _due)
+    {
+        VendTrans trans;
+
+        trans.AccountNum = _account;
+        trans.TransDate = _due - 30;
+        trans.Invoice = _invoice;
+        trans.Voucher = "V-" + _invoice;
+        trans.TransType = LedgerTransType::Purch;
+        trans.CurrencyCode = "EUR";
+        trans.ExchRate = 100;
+        trans.AmountCur = -_amount;
+        trans.AmountMST = -_amount;
+        trans.DueDate = _due;
+        trans.insert();
+    }
+
+    static AmountMST open()
+    {
+        VendTrans trans;
+
+        select sum(AmountMST), sum(SettleAmountMST) from trans;
+        return trans.SettleAmountMST - trans.AmountMST;
+    }
+
+    public static void main(Args _args)
+    {
+        PaymentRun first = PaymentRun::construct();
+        PaymentRun again = PaymentRun::construct();
+
+        ttsbegin;
+        PaymentJob::invoice("V001", "SF-5600", 300, 10\3\2026);
+        PaymentJob::invoice("V002", "CL-900", 240, 5\3\2026);
+        PaymentJob::invoice("V002", "CL-901", -40, 5\3\2026);
+        ttscommit;
+        info(strFmt("Open %1", PaymentJob::open()));
+        first.set(10\3\2026, 1\3\2026, 0);
+        first.run();
+        first.set(10\3\2026, 15\3\2026, 2300);
+        first.run();
+        info(strFmt("Open %1", PaymentJob::open()));
+        first.set(11\3\2026, 20\3\2026, 1000);
+        // The second run gets its values from the packed first one, as a batch does.
+        if (again.unpack(first.pack()))
+        {
+            again.run();
+        }
+        info(strFmt("Open %1", PaymentJob::open()));
+        again.set(12\3\2026, 31\3\2026, 1000);
+        again.run();
+        info(again.unpack([99]) ? "unpacked" : "wrong version");
+    }
+}
+@file PaymentTest
+[SysTestTarget(classStr(PaymentProposal), UtilElementType::Class)]
+class PaymentTest extends SysTestCase
+{
+    [SysTestMethod]
+    public void theOldestComesFirst()
+    {
+        ListEnumerator e = PaymentProposal::newUntil(31\3\2026).inOrder().getEnumerator();
+        PaymentTotal total;
+        str order;
+
+        while (e.moveNext())
+        {
+            total = e.current();
+            order += total.account() + " ";
+        }
+        this.assertEquals("V001 V004 V003 V005 ", order);
+    }
+
+    [SysTestMethod]
+    public void theSameVoucherCountsOnce()
+    {
+        PaymentTotal total = PaymentTotal::newFromAccount("V004");
+        VendTrans trans;
+        boolean stopped;
+
+        select firstonly trans
+            where trans.Invoice == "QC-3009";
+        total.add(trans);
+        try
+        {
+            total.add(trans);
+        }
+        catch (Exception::Error)
+        {
+            stopped = true;
+        }
+        this.assertTrue(stopped);
+        this.assertEquals(38.0, total.amount());
+    }
+}
+@run PaymentJob
+=> Open 3,043.70
+=> The bank needs a limit
+=> The due date is before the payment
+=> V002 waits: 46.00 are left, 200.00 are needed
+=> V001;2,216.00;SF-5521,SF-5600
+=> V004;38.00;QC-3009
+=> Run 1: 2 payments, 2,254.00
+=> Open 789.70
+=> V002;200.00;CL-900,CL-901
+=> V003;469.20;TT-17
+=> Run 2: 2 payments, 669.20
+=> Open 120.50
+=> V005 is on hold
+=> Run 3: 0 payments, 0.00
+=> wrong version
+@run PaymentTest
+=> theOldestComesFirst passed
+=> Voucher V-VI-0004 is there twice
+=> theSameVoucherCountsOnce passed
+=> 2 of 2 tests passed

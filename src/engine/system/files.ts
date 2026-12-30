@@ -2,9 +2,38 @@
 // and methods come from Dynamics 365. A file takes part when the project, or another one of these files, names its class.
 
 import type { SourceFile } from '../source.ts';
+import { EXTENSION_SOURCES } from './extensions.ts';
 import { FORM_SOURCES } from './forms.ts';
+import { JSON_SOURCES } from './json.ts';
+import { NUMBER_SOURCES } from './numbers.ts';
+import { SYSDA_SOURCES } from './sysda.ts';
 
 const SOURCES: Record<string, string> = {
+  // The report itself does not exist here. A program can fill the tables of the class and read them, as a test of such a class does.
+  SRSReportDataProviderBase: `public abstract class SRSReportDataProviderBase
+{
+    Object playgroundContract;
+    Query playgroundQuery;
+
+    /** Fills the tables of the report. */
+    public void processReport()
+    {
+    }
+
+    /** Gives the contract with the parameters of the report, or sets it. */
+    public Object parmDataContract(Object _dataContract = playgroundContract)
+    {
+        playgroundContract = _dataContract;
+        return playgroundContract;
+    }
+
+    public Query parmQuery(Query _query = playgroundQuery)
+    {
+        playgroundQuery = _query;
+        return playgroundQuery;
+    }
+}
+`,
   RunBase: `public abstract class RunBase
 {
     DialogRunbase playgroundDialog;
@@ -763,7 +792,7 @@ const SOURCES: Record<string, string> = {
 `,
 };
 
-Object.assign(SOURCES, FORM_SOURCES);
+Object.assign(SOURCES, FORM_SOURCES, SYSDA_SOURCES, NUMBER_SOURCES, EXTENSION_SOURCES, JSON_SOURCES);
 
 const FILES = new Map(Object.entries(SOURCES).map(([name, text]) => [name.toLowerCase(), { id: `system:${name}`, name, text } as SourceFile]));
 

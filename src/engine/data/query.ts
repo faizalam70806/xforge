@@ -10,7 +10,7 @@ import {
 } from '../runtime.ts';
 import { DATAAREAID, fieldAt, RECID, RECVERSION, TABLEID, type TableCode } from '../tables.ts';
 import { currentMoment, isValid } from './periods.ts';
-import { classOfTable, clearRecord, declaredOf, isKind, isTemporary, newRecord, PART, realTable, rowsOf, rowsWith, sameValue, type Row, type Rows } from './store.ts';
+import { classOfTable, clearRecord, declaredOf, isKind, isTemporary, newRecord, PART, realTable, rowsWith, sameValue, transactionOf, visibleRows, type Row, type Rows } from './store.ts';
 
 /** A calculation over the rows of a search. Types are those of typeKey, without the length of a text. */
 export type Term =
@@ -18,7 +18,7 @@ export type Term =
   | { k: 'field'; source: number; at: number }
   /** A field whose number is a parameter. Its value has the form of an anytype. */
   | { k: 'byId'; source: number; id: number }
-  | { k: 'math'; op: '+' | '-' | '*' | 'div'; type: string; left: Term; right: Term }
+  | { k: 'math'; op: '+' | '-' | '*' | 'div' | 'mod'; type: string; left: Term; right: Term }
   | { k: 'minus'; type: string; x: Term }
   | { k: 'compare'; op: BinaryOp; type: string; left: Term; right: Term }
   | { k: 'logic'; op: '&&' | '||'; left: Term; right: Term }
@@ -40,7 +40,7 @@ export interface PlanField {
 }
 
 export interface QueryPlan {
-  sources: { join: JoinKind; /** The class of the variable, for a table of an inheritance. */ table?: number; /** The fields that the program reads. Missing for all. */ fields?: number[]; where?: Term }[];
+  sources: { join: JoinKind; /** The class of the variable, for a table of an inheritance. */ table?: number; /** The fields that the program reads. Missing for all. */ fields?: number[]; where?: Term; /** join forupdate */ forUpdate?: boolean }[];
   aggregates: (PlanField & { fn: Aggregate })[];
   group: PlanField[];
   order: (PlanField & { desc: boolean })[];
@@ -125,14 +125,16 @@ function prepare(term: Term, params: Value[], tables: TableCode[], program: Prog
       const [a, b] = [make(term.left), make(term.right)];
       if (type === 'str') return (rows) => (a(rows) as string) + (b(rows) as string);
       if (type === 'real') {
-        const by = { '+': decAdd, '-': decSub, '*': decMul, div: decDiv }[op];
+        const by = op === 'mod' ? unsupported('mod with a real in a where') : { '+': decAdd, '-': decSub, '*': decMul, div: decDiv }[op];
         return (rows) => by(a(rows) as Dec, b(rows) as Dec);
       }
       return (rows) => {
         // A calculation with numbers of the type int64 works like one with the type int.
         const [x, y] = [a(rows) as number, b(rows) as number];
-        if (op === 'div') {
+        if (op === 'div' || op === 'mod') {
           if (Number(y) === 0) throw new RunError('A where divides by zero.');
+          // The rest has the sign of the first number, in SQL as in X++.
+          if (op === 'mod') return (typeof x === 'bigint' ? x % (y as unknown as bigint) : (x % y) + 0) as Value;
           return typeof x === 'bigint' ? x / (y as unknown as bigint) : Math.trunc(x / y);
         }
         return whole(op === '+' ? x + y : op === '-' ? x - y : x * y, type);
@@ -338,7 +340,7 @@ export function* search(plan: QueryPlan, params: Value[], buffers: Rec[], contex
   for (const [i, { join, where }] of plan.sources.entries()) {
     const table = tables[i];
     const isView = table.view !== undefined && !isTemporary(program, buffers[i]);
-    const rows = isView ? yield* viewRows(table, context) : rowsOf(context, buffers[i]);
+    const rows = isView ? yield* viewRows(table, context) : visibleRows(context, buffers[i]);
     const takes: ((row: Row) => boolean)[] = [];
     if (table.kinds) takes.push((row) => isKind(table, row));
     const { periods } = table;
@@ -589,14 +591,15 @@ export function* openCursor(plan: QueryPlan, params: Value[], buffers: Rec[], co
   const cursor: Cursor = {
     rows: yield* search(plan, params, buffers, context), at: 0, buffers,
     fields: plan.aggregates.length || plan.group.length ? buffers.map(() => undefined) : plan.sources.map((s) => s.fields),
-    update: plan.forUpdate, pessimistic: plan.pessimistic,
+    update: plan.forUpdate, pessimistic: plan.pessimistic, ...(plan.sources.some((s) => s.forUpdate) ? { updates: plan.sources.map((s) => s.forUpdate ?? false) } : {}),
   };
   buffers[0].b.cursor = cursor;
   return cursor;
 }
 
 /** Puts the next record into its variables, or empties them when there is none. */
-export function fetch(cursor: Cursor, { program, state }: Context): boolean {
+export function fetch(cursor: Cursor, context: Context): boolean {
+  const { program } = context;
   const tuple = cursor.rows[cursor.at++];
   cursor.buffers.forEach((rec, i) => {
     const row = tuple?.[i];
@@ -615,8 +618,8 @@ export function fetch(cursor: Cursor, { program, state }: Context): boolean {
       if (fields) for (const at of [RECID, TABLEID, DATAAREAID, RECVERSION, ...fields]) rec.f[at] = row[at];
       else rec.f = row.slice();
       rec.b.orig = rec.f.slice();
-      if (cursor.update || rec.b.forUpdate) {
-        rec.b.update = state.data.transaction;
+      if (cursor.update || cursor.updates?.[i] || rec.b.forUpdate) {
+        rec.b.update = transactionOf(context, rec).transaction;
         if (cursor.pessimistic) rec.b.pessimistic = true;
         if (fields) rec.b.partial = true;
       }
