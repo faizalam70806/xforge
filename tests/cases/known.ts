@@ -1,11 +1,12 @@
 // Programs with an answer that is known from mathematics, from a standard, or worked out by hand. They are in known.txt and business.txt,
-// and the 20 long ones with several classes, tables and unit tests are in tests/programs.
+// those whose answer comes from Python are in python.txt, and the 20 long ones with several classes, tables and unit tests are in tests/programs.
 
 import { readFileSync } from 'node:fs';
 import { writeTableFile } from '../../src/engine/tables.ts';
 import { practiceData } from '../../src/engine/practice/rows.ts';
 import { bigPrograms, runProgram, type BigProgram } from '../programs/read.ts';
 import { compare, type Case, type Kind, type Verdict } from './case.ts';
+import { pythonCases } from './python.ts';
 
 /** "@table Name: Field type, Field type | Field Field" is a table with a unique index over the fields at the end. */
 export function tablesOf(code: string): Record<string, string> {
@@ -41,10 +42,11 @@ function checkBig(program: BigProgram): Verdict {
 }
 
 const kind: Kind = {
-  title: 'complex programs with an answer from mathematics or by hand',
+  title: 'programs with an answer from mathematics, Python or by hand',
   goal: 400,
   cases: () => [
     ...knownPrograms().map(({ expected, ...c }) => ({ ...c, check: () => compare(withoutTables(c.code), expected, { others: tablesOf(c.code) }) })),
+    ...pythonCases(),
     ...bigPrograms().map((p) => ({ id: p.id, source: `by hand, see the head of tests/programs/${p.id}.txt`, code: Object.values(p.files).join('\n'), check: () => checkBig(p) })),
   ],
 };

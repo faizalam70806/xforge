@@ -24,13 +24,13 @@ const outside = (code: string, change: (part: string) => string): string => code
 /** A text in quotes is a str of X++, so a member of System.String needs the help of a method. */
 const toXpp = (code: string): string => outside(
   code.split(/("(?:[^"\\]|\\.)*")/).map((part, i, all) => (i % 2 && all[i + 1].startsWith('.') ? `NetCase::text(${part})` : part)).join(''),
-  (c) => c.replace(/\b(\d+(?:\.\d+)?)d\b/g, '$1').replace(/\bout (\w+)/g, 'byref $1'),
+  (c) => c.replace(/\b(\d+(?:\.\d+)?)d\b/g, '$1').replace(/\b(?:out|ref) (\w+)/g, 'byref $1'),
 );
 const toCSharp = (code: string): string =>
   outside(code, (c) => c.replaceAll('::', '.').replaceAll(' mod ', ' % ').replaceAll(' div ', ' / ').replace(/(\d+\.\d+)(?![\dd])/g, '$1m').replace(/(new [\w.]+\[[-\d,]+\])\(\)/g, '$1').replace(/\bnew System\.Int32\[-1\]/, 'new System.Int32[int.Parse("-1")]'))
     .replaceAll('TryParse(null', 'TryParse((string)null')
     .replace(/\.get_(?:Item|Chars)\(((?:"[^"]*"|[^()])*)\)/g, '[$1]')
-    .replace(/\.set_Item\(((?:"[^"]*"|[^(),])*), ((?:"[^"]*"|[^()])*)\)/g, '[$1] = $2');
+    .replace(/\.set_(?:Item|Chars)\(((?:"[^"]*"|[^(),])*), ((?:"[^"]*"|[^()])*)\)/g, '[$1] = $2');
 
 /** One line for each result. An exception shows only its type: other versions of .NET have other messages. */
 const show = (text: string): string => text.replace(/[\\\r\n\t]/g, (c) => ({ '\\': '\\\\', '\r': '\\r', '\n': '\\n', '\t': '\\t' })[c]!);
@@ -38,11 +38,14 @@ const show = (text: string): string => text.replace(/[\\\r\n\t]/g, (c) => ({ '\\
 /** What the playground gives. */
 export function runHere(line: string): { result: string; message?: string } {
   const [statements, value] = split(toXpp(line));
+  // X++ catches with a variable, C# with the name of the type.
+  const caught: string[] = [];
+  const xpp = statements.replace(/catch \((System\.[\w.]+)\)/g, (_, type: string) => `catch (caught${caught.push(type) - 1})`);
   const text = `class NetCase {
   static System.String text(System.String _text) { return _text; }
   public static str run() {
     System.Exception thrown;
-    try { ${statements}CLRObject o = ${value}; if (o == null) { return '(null)'; } return o.ToString(); }
+    ${caught.map((type, i) => `${type} caught${i}; `).join('')}try { ${xpp}CLRObject o = ${value}; if (o == null) { return '(null)'; } return o.ToString(); }
     catch (thrown) { return '!' + thrown.GetType().Name + '!' + thrown.Message; }
   }
 }`;
@@ -63,7 +66,7 @@ function runThere(lines: string[]): { result: string; message?: string }[] {
     const [statements, value] = split(toCSharp(line));
     return `  static object C${i}() { ${statements}return ${value}; }`;
   });
-  writeFileSync(join(folder, 'cases.csproj'), '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><Nullable>disable</Nullable><NoWarn>$(NoWarn);CS0219;CS0251;CS8632;CS1718</NoWarn></PropertyGroup></Project>');
+  writeFileSync(join(folder, 'cases.csproj'), '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><Nullable>disable</Nullable><NoWarn>$(NoWarn);CS0162;CS0219;CS0251;CS8632;CS1718</NoWarn></PropertyGroup></Project>');
   writeFileSync(join(folder, 'Program.cs'), `using System.Globalization;
 static class Program {
 ${methods.join('\n')}

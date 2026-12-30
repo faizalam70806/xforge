@@ -31,6 +31,10 @@ export interface ExceptionData {
   inner: Clr | null;
   /** The name behind "Parameter name:". */
   param?: string;
+  /** Source and HelpLink, when the program gave them, and the name of the file that was not there. */
+  source?: string;
+  helpLink?: string;
+  file?: string;
   /** It went through a throw, so its text also names methods. */
   thrown?: boolean;
   /** An error of the program for which no source names the .NET exception. */

@@ -15,7 +15,8 @@
     "cases": "node tests/cases/run.ts",
     "compatibility": "node tests/compatibility.ts",
     "learn": "node tests/learn.ts",
-    "stress": "node tests/stress.ts"
+    "stress": "node tests/stress.ts",
+    "repeat": "node tests/repeat.ts"
   },
   "dependencies": {
     "@fontsource-variable/atkinson-hyperlegible-mono": "5.3.1",

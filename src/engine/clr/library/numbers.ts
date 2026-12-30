@@ -168,7 +168,7 @@ const math: Members = {
   'static double Pow(double x, double y)': ([x, y]) => (x === 1 || y === 0 ? unsureNan(x, y, 1) : x ** y),
   'static double Log(double a, double newBase)': ([a, b]) => Math.log(a) / Math.log(b),
   'static double Atan2(double y, double x)': ([y, x]) => Math.atan2(y, x),
-  'static double IEEERemainder(double x, double y)': null,
+  'static double IEEERemainder(double x, double y)': ([x, y]) => nearRemainder(x, y),
   'static int DivRem(int a, int b, out int result)': (given) => {
     const [a, b] = given;
     if (b === 0) fail('DivideByZeroException', 'Attempted to divide by zero.');
@@ -183,6 +183,14 @@ const math: Members = {
   },
   'static long BigMul(int a, int b)': ([a, b]) => BigInt(a) * BigInt(b),
 };
+/** What is left after the nearest whole number of times, and after the even one in the middle. */
+function nearRemainder(x: number, y: number): number {
+  const rest = x % y;
+  if (Number.isNaN(rest) || rest === 0) return rest;
+  const other = rest - Math.abs(y) * Math.sign(x);
+  if (Math.abs(other) !== Math.abs(rest)) return Math.abs(other) < Math.abs(rest) ? other : rest;
+  return Math.trunc(x / y) % 2 === 0 ? rest : other;
+}
 const unsureNan = (x: number, y: number, value: number): number => (Number.isNaN(x) || Number.isNaN(y) ? unsupported('Pow with NaN') : value);
 for (const name of ['Sqrt', 'Exp', 'Log', 'Log10', 'Sin', 'Cos', 'Tan', 'Asin', 'Acos', 'Atan', 'Sinh', 'Cosh', 'Tanh'] as const) {
   const run = Math[name.toLowerCase() as 'sqrt'];
@@ -192,7 +200,7 @@ for (const type of [...WHOLE, ...REAL]) {
   const t = type.slice(7);
   const isSmaller = (a: Data, b: Data): boolean => (type === 'System.Decimal' ? decCompare(a, b) < 0 : a < b);
   math[`static ${t} Max(${t} val1, ${t} val2)`] = ([a, b]) => (Number.isNaN(a) ? a : isSmaller(a, b) || Number.isNaN(b) ? b : a);
-  math[`static ${t} Min(${t} val1, ${t} val2)`] = ([a, b]) => (Number.isNaN(a) ? a : isSmaller(b, a) || Number.isNaN(b) ? b : a);
+  math[`static ${t} Min(${t} val1, ${t} val2)`] = ([a, b]) => (Number.isNaN(a) ? a : isSmaller(b, a) || Number.isNaN(b) || (type === 'System.Decimal' && !isSmaller(a, b)) ? b : a);
   if (/^U|^Byte/.test(t)) continue;
   math[`static ${t} Abs(${t} value)`] = ([v]) => {
     if (type === 'System.Decimal') return abs(v);

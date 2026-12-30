@@ -329,6 +329,14 @@ define(BUILDER, {
     'new(int capacity)': ([n]) => (n < 0 ? ofRange('capacity', "'capacity' must be greater than zero.") : builder('', n || 16)),
     'new(string value)': ([s]) => builder(s ?? '', Math.max(16, s?.length ?? 0)),
     'new(string value, int capacity)': ([s, n]) => (n < 0 ? ofRange('capacity', "'capacity' must be greater than zero.") : builder(s ?? '', Math.max(n || 16, s?.length ?? 0))),
+    'new(string value, int startIndex, int length, int capacity)': ([s, from, n, capacity]) => {
+      if (capacity < 0) ofRange('capacity', "'capacity' must be greater than zero.");
+      if (n < 0) ofRange('length', "'length' must be non-negative.");
+      if (from < 0) ofRange('startIndex', 'StartIndex cannot be less than zero.');
+      if (from + n > (s ?? '').length) ofRange('length', 'Index and length must refer to a location within the string.');
+      return builder((s ?? '').slice(from, from + n), Math.max(capacity || 16, n));
+    },
+    'new(int capacity, int maxCapacity)': null,
     'int Length { get; set; }': {
       get: ([o]) => o.v.s.length,
       set: ([o, n]) => {
@@ -407,6 +415,7 @@ define(BUILDER, {
 
 const ENCODINGS: Record<string, { name: string; web: string; page: number }> = {
   UTF8: { name: 'Unicode (UTF-8)', web: 'utf-8', page: 65001 }, ASCII: { name: 'US-ASCII', web: 'us-ascii', page: 20127 }, Unicode: { name: 'Unicode', web: 'utf-16', page: 1200 },
+  BigEndianUnicode: { name: 'Unicode (Big-Endian)', web: 'utf-16BE', page: 1201 }, UTF32: { name: 'Unicode (UTF-32)', web: 'utf-32', page: 12000 }, Latin1: { name: 'Western European (ISO)', web: 'iso-8859-1', page: 28591 },
 };
 const ENCODING = 'System.Text.Encoding';
 const encoding = (key: string): Clr => ({ c: ENCODING, v: { key } });
@@ -415,6 +424,14 @@ export function encode(text: string, e: Clr): number[] {
   switch (e.v.key) {
     case 'UTF8': return Array.from(new TextEncoder().encode(text));
     case 'ASCII': return Array.from({ length: text.length }, (_, i) => (text.charCodeAt(i) < 128 ? text.charCodeAt(i) : 63));
+    // A letter outside of the 256 becomes one that looks like it, and no source has the list.
+    case 'Latin1': return Array.from({ length: text.length }, (_, i) => (text.charCodeAt(i) < 256 ? text.charCodeAt(i) : unsupported(`the character ${text[i]} in the encoding iso-8859-1`)));
+    case 'UTF32': return Array.from(text, (c) => {
+      const n = c.codePointAt(0)!;
+      const code = n >= 0xd800 && n < 0xe000 ? 0xfffd : n;
+      return [code & 255, (code >> 8) & 255, code >> 16, 0];
+    }).flat();
+    case 'BigEndianUnicode': return Array.from({ length: text.length }, (_, i) => [text.charCodeAt(i) >> 8, text.charCodeAt(i) & 255]).flat();
     default: return Array.from({ length: text.length }, (_, i) => [text.charCodeAt(i) & 255, text.charCodeAt(i) >> 8]).flat();
   }
 }
@@ -423,12 +440,21 @@ export function decode(list: number[], e: Clr): string {
     // GetString keeps the mark at the start of a file, and TextDecoder would take it away.
     case 'UTF8': return new TextDecoder('utf-8', { ignoreBOM: true }).decode(Uint8Array.from(list));
     case 'ASCII': return list.map((b) => (b < 128 ? String.fromCharCode(b) : '?')).join('');
+    case 'Latin1': return list.map((b) => String.fromCharCode(b)).join('');
+    case 'UTF32': {
+      if (list.length % 4) unsupported('half a character in the encoding utf-32');
+      return Array.from({ length: list.length / 4 }, (_, i) => {
+        const code = list[i * 4] + list[i * 4 + 1] * 256 + list[i * 4 + 2] * 65_536 + list[i * 4 + 3] * 16_777_216;
+        return String.fromCodePoint(code > 0x10ffff || (code >= 0xd800 && code < 0xe000) ? 0xfffd : code);
+      }).join('');
+    }
+    case 'BigEndianUnicode': return new TextDecoder('utf-16be', { ignoreBOM: true }).decode(Uint8Array.from(list));
     default: return new TextDecoder('utf-16le', { ignoreBOM: true }).decode(Uint8Array.from(list));
   }
 }
 const byName = (name: string | null): Clr => {
   if (name === null) return missing('name');
-  const known: Record<string, string> = { 'utf-8': 'UTF8', 'us-ascii': 'ASCII', ascii: 'ASCII', 'utf-16': 'Unicode', unicode: 'Unicode' };
+  const known: Record<string, string> = { 'utf-8': 'UTF8', 'us-ascii': 'ASCII', ascii: 'ASCII', 'utf-16': 'Unicode', unicode: 'Unicode', 'utf-16be': 'BigEndianUnicode', 'utf-32': 'UTF32', 'iso-8859-1': 'Latin1' };
   return encoding(known[name.toLowerCase()] ?? unsupported(`the encoding ${name}`));
 };
 define(ENCODING, {
@@ -439,8 +465,8 @@ define(ENCODING, {
     'static Encoding Unicode { get; }': () => encoding('Unicode'),
     'static Encoding Default { get; }': null,
     'static Encoding UTF7 { get; }': null,
-    'static Encoding UTF32 { get; }': null,
-    'static Encoding BigEndianUnicode { get; }': null,
+    'static Encoding UTF32 { get; }': () => encoding('UTF32'),
+    'static Encoding BigEndianUnicode { get; }': () => encoding('BigEndianUnicode'),
     'static Encoding GetEncoding(string name)': ([name]) => byName(name),
     'static Encoding GetEncoding(int codepage)': ([page]) => encoding(Object.keys(ENCODINGS).find((k) => ENCODINGS[k].page === page) ?? unsupported(`the encoding with the number ${page}`)),
     'string WebName { get; }': ([e]) => ENCODINGS[e.v.key].web,

@@ -91,6 +91,8 @@ export function linkClasses(symbols: ProjectSymbols): void {
     const isStatic = decl.modifiers.includes('static');
     if (isStatic && /_Extension$/i.test(decl.name)) {
       for (const [name, method] of cls.methods) {
+        // Learn, "Classes and methods": every method of a static extension class is static.
+        if (!method.modifiers.includes('static')) unit.bag.add('name', `${decl.name} is a static class with extension methods, so ${method.name} must be static.`, method.nameStart, method.nameEnd);
         const open = method.modifiers.includes('static') && !method.modifiers.some((w) => w === 'private' || w === 'protected');
         if (open && method.params.length) symbols.staticExtensions.set(name, [...(symbols.staticExtensions.get(name) ?? []), { method, owner: cls }]);
       }
@@ -223,7 +225,7 @@ export function checkMembers(symbols: ProjectSymbols): void {
     for (const method of decl.methods) {
       const report = (message: string): void => bag.add('name', message, method.nameStart, method.nameEnd);
       const key = method.name.toLowerCase();
-      attributes(symbols, unit, method.attributes);
+      attributes(symbols, unit, method.attributes, cls.fields);
       subscribe(symbols, unit, cls, method);
       if (method.modifiers.includes('abstract')) {
         if (!isAbstract) report(`${method.name} is abstract, so the class ${name} must be abstract too.`);
@@ -363,8 +365,13 @@ function callsNext(method: MethodDecl, bag: FileUnit['bag']): void {
   if (!found) bag.add('name', `This method wraps ${method.name}, so it must call next ${method.name}(...).`, method.nameStart, method.nameEnd);
 }
 
-function attributes(symbols: ProjectSymbols, { bag, uses }: FileUnit, list: MethodDecl['attributes']): void {
+function attributes(symbols: ProjectSymbols, { bag, uses }: FileUnit, list: MethodDecl['attributes'], fields?: ClassSymbol['fields']): void {
   for (const a of list) {
+    // Learn, "Attribute classes": the values are literals, because the compiler stores them and makes no object.
+    for (const v of a.args) {
+      const field = v.k === 'name' ? fields?.get(v.name.toLowerCase()) : undefined;
+      if (field && !field.decl.modifiers.includes('const')) bag.add('type', `An attribute takes fixed values, and ${field.name} is a variable.`, v.start, v.end);
+    }
     if (systemAttribute(a.name)) continue;
     const key = a.name.toLowerCase();
     const cls = symbols.classes.get(key) ?? symbols.classes.get(`${key}attribute`);

@@ -1193,3 +1193,1009 @@ a = "text";
 info(strFmt("%1 %2", typeOf(a), a));
 => Integer
 => String text
+
+# -- Methods, constructors and access
+
+### abstract-with-new-class | xpp-classes-methods: abstract methods stand only in abstract classes
+class Shape
+{
+    abstract real area() { } //! real area() { return 0; }
+}
+
+### abstract-called-by-super | xpp-syntax: an abstract method has no code that super could call
+abstract class Shape
+{
+    abstract real area() { }
+}
+class Square extends Shape
+{
+    real area()
+    {
+        return super(); //! return 4;
+    }
+}
+
+### private-new | xpp-classes-methods: a private constructor is for its own class
+class Counter
+{
+    private void new() { }
+    public static Counter construct() { return new Counter(); }
+}
+Counter c = new Counter(); //! Counter c = Counter::construct();
+
+### protected-new | xpp-classes-methods: a protected constructor is for the class and those below it
+class Counter
+{
+    protected void new() { }
+    public static Counter construct() { return new Counter(); }
+}
+Counter c = new Counter(); //! Counter c = Counter::construct();
+
+### two-constructors | xpp-classes-methods: a class has one method new
+class Counter
+{
+    int n;
+    void new() { n = 1; }
+    void new(int _n) { n = _n; } //! void set(int _n) { n = _n; }
+}
+
+### override-public-protected | xpp-classes-methods: a public method is only overridden by a public one
+class Upper
+{
+    public int size() { return 1; }
+}
+class Lower extends Upper
+{
+    protected int size() { return 2; } //! public int size() { return 2; }
+}
+
+### this-field-in-static | xpp-classes-methods: this is no word for a static method, also not for a field
+class Counter
+{
+    int n;
+    static void clear(Counter _c)
+    {
+        this.n = 0; //! _c.n = 0;
+    }
+}
+
+### private-static-outside | xpp-classes-methods: a private static method is for its class only
+class Tool
+{
+    private static int secret() { return 1; }
+    public static int open() { return Tool::secret(); }
+}
+info(int2Str(Tool::secret())); //! info(int2Str(Tool::open()));
+
+### local-function-of-other-method | xpp-classes-methods: only the method that declares a local function calls it
+class Tool
+{
+    int one()
+    {
+        int half(int n) { return n div 2; }
+        return half(4);
+    }
+    int two()
+    {
+        return half(8); //! return 8;
+    }
+}
+
+### local-function-later-variable | xpp-classes-methods: a local function sees the variables that are declared before it
+int first = 1;
+void show()
+{
+    info(int2Str(later)); //! info(int2Str(first));
+}
+int later = 2;
+show();
+
+### value-of-other-type | xpp-classes-methods: the value of a call fits its parameter
+int twice(int _n)
+{
+    return _n * 2;
+}
+info(int2Str(twice("two"))); //! info(int2Str(twice(2)));
+
+### record-as-number | xpp-classes-methods: a record is no number for a parameter
+int twice(int _n)
+{
+    return _n * 2;
+}
+CustTable cust;
+info(int2Str(twice(cust))); //! info(int2Str(twice(3)));
+
+### return-type-class | xpp-classes-methods: a method gives an object of its own type
+class Red { }
+class Blue { }
+class Maker
+{
+    static Red make()
+    {
+        return new Blue(); //! return new Red();
+    }
+}
+
+### void-returns-object | xpp-classes-methods: a constructor gives nothing
+class Red
+{
+    int n;
+    void new()
+    {
+        return 1; //! n = 1;
+    }
+}
+
+### int-as-object | xpp-classes-methods: a number has no methods
+int n = 3;
+n.show(); //! info(int2Str(n));
+
+### array-as-object | xpp-data-composite: an array has no methods
+int n[3];
+info(int2Str(n.length())); //! info(int2Str(dimOf(n)));
+
+### construct-with-word-new | xpp-classes-methods: new takes the name of a class
+int n = new int(); //! int n = 0;
+
+### new-of-function | xpp-classes-methods: only a class makes objects
+int size() { return 1; }
+Object o = new size(); //! Object o = new List(Types::Integer);
+
+### super-without-parent-method | xpp-inheritance: super needs the same method above
+class Upper
+{
+    void one() { }
+}
+class Lower extends Upper
+{
+    void two()
+    {
+        super(); //! this.one();
+    }
+}
+
+### super-with-values | xpp-inheritance: super takes the values of the method above
+class Upper
+{
+    int add(int _a, int _b) { return _a + _b; }
+}
+class Lower extends Upper
+{
+    int add(int _a, int _b)
+    {
+        return super(_a); //! return super(_a, _b);
+    }
+}
+
+### override-new-super-values | xpp-inheritance: the constructor above needs its values
+class Upper
+{
+    void new(int _n) { }
+}
+class Lower extends Upper
+{
+    void new()
+    {
+        super(); //! super(1);
+    }
+}
+
+### static-overrides | xpp-inheritance: a static method below does not become an instance method
+class Upper
+{
+    static int size() { return 1; }
+}
+class Lower extends Upper
+{
+    int size() { return 2; } //! static int size() { return 2; }
+}
+
+### override-other-type | xpp-inheritance: the parameters keep their types
+class Upper
+{
+    void set(int _n) { }
+}
+class Lower extends Upper
+{
+    void set(str _n) { } //! void set(int _n) { }
+}
+
+# -- Interfaces
+
+### interface-by-class | xpp-interfaces: a class extends no interface
+interface IRun
+{
+    void run() { }
+}
+class Horse extends IRun //! class Horse implements IRun
+{
+    public void run() { }
+}
+
+### interface-second-missing | xpp-interfaces: a class has the methods of all its interfaces
+interface IRun
+{
+    void run() { }
+}
+interface ISwim
+{
+    void swim() { }
+}
+class Dog implements IRun, ISwim //! class Dog implements IRun
+{
+    public void run() { }
+}
+
+### interface-of-parent-missing | xpp-interfaces: also the methods of the interface above it are needed
+interface IMove
+{
+    void move() { }
+}
+interface IRun extends IMove
+{
+    void run() { }
+}
+class Dog implements IRun //! abstract class Dog
+{
+    public void run() { }
+}
+
+### interface-result | xpp-interfaces: the method has the type that the interface says
+interface ISize
+{
+    int size() { }
+}
+class Box2 implements ISize
+{
+    public str size() { return "1"; } //! public int size() { return 1; }
+}
+
+### interface-variable-method | xpp-interfaces: a variable of an interface knows the methods of the interface
+interface ISize
+{
+    int size() { }
+}
+class Crate implements ISize
+{
+    public int size() { return 1; }
+    public int weight() { return 2; }
+}
+ISize s = new Crate();
+info(int2Str(s.weight())); //! info(int2Str(s.size()));
+
+### interface-other-object | xpp-interfaces: an object of a class without the interface does not fit
+interface ISize
+{
+    int size() { }
+}
+class Stone { }
+class Crate implements ISize
+{
+    public int size() { return 1; }
+}
+ISize s = new Stone(); //! ISize s = new Crate();
+
+### interface-private | xpp-interfaces: a method for an interface cannot be private
+interface ISize
+{
+    int size() { }
+}
+class Crate implements ISize
+{
+    private int size() { return 1; } //! public int size() { return 1; }
+}
+
+### interface-method-missing | xpp-interfaces: a class cannot implement an interface that is not there
+class Crate implements INothing //! class Crate
+{
+}
+
+# -- Extensions
+
+### extension-not-static-method | xpp-classes-methods: a method of a static extension class is static
+class Point2
+{
+    public int x;
+}
+static class Point2_Extension
+{
+    public int twice(Point2 _p) { return _p.x * 2; } //! public static int twice(Point2 _p) { return _p.x * 2; }
+}
+
+### extension-with-object | xpp-classes-methods: the caller does not give the first value
+class Point2
+{
+    public int x;
+}
+static class Point2_Extension
+{
+    public static int twice(Point2 _p) { return _p.x * 2; }
+}
+Point2 p = new Point2();
+info(int2Str(p.twice(p))); //! info(int2Str(p.twice()));
+
+### extension-private-of-target | xpp-classes-methods: an extension cannot reach private fields
+class Point2
+{
+    private int x;
+    public int y;
+}
+[ExtensionOf(classStr(Point2))]
+final class Point2_Extension
+{
+    public int twice()
+    {
+        return x * 2; //! return y * 2;
+    }
+}
+
+### extension-of-nothing | xpp-classes-methods: ExtensionOf names something that is there
+class Point2
+{
+}
+[ExtensionOf(classStr(Point3))] //! [ExtensionOf(classStr(Point2))]
+final class Point2_Extension
+{
+}
+
+### extension-protected-by-static | xpp-classes-methods: a static extension reaches only public members
+class Point2
+{
+    protected int x;
+    public int y;
+}
+static class Point2_Extension
+{
+    public static int twice(Point2 _p)
+    {
+        return _p.x * 2; //! return _p.y * 2;
+    }
+}
+
+# -- var, types and scopes
+
+### var-as-parameter | xpp-variables-data-types: var is for local variables with a value
+void show(var _n) //! void show(int _n)
+{
+    info("x");
+}
+
+### var-as-field | xpp-variables-data-types: var is for local variables only
+class Counter
+{
+    var n = 1; //! int n = 1;
+}
+
+### var-keeps-type | xpp-variables-data-types: a variable of var has one type
+var n = 1;
+n = "one"; //! n = 2;
+
+### var-as-result | xpp-variables-data-types: var is no type of a method
+var size() //! int size()
+{
+    return 1;
+}
+
+### object-to-string-values | xpp-variables-data-types: toString of an Object takes no value
+Object o = new List(Types::Integer);
+info(o.toString(45)); //! info(o.toString());
+
+### generic-parent | xpp-variables-data-types: no class of X++ stands below a generic class of .NET
+class Numbers extends System.Collections.Generic.List<int> //! class Numbers
+{
+}
+
+### text-as-number | xpp-data-primitive: a text is no int
+int n = "5"; //! int n = str2Int("5");
+
+### number-as-text | xpp-data-primitive: an int is no text
+str s = 5; //! str s = int2Str(5);
+
+### real-as-text | xpp-data-primitive: a real is no text
+str s = 1.5; //! str s = num2Str(1.5, 0, 1, 1, 0);
+
+### date-as-text | xpp-data-primitive: a date is no text
+str s = 1\2\2026; //! str s = date2Str(1\2\2026, 321, 2, 3, 2, 3, 4);
+
+### text-as-date | xpp-data-primitive: a text is no date
+date d = "1/2/2026"; //! date d = str2Date("1/2/2026", 123);
+
+### container-as-text | xpp-data-composite: a container is no text
+str s = [1, 2]; //! str s = con2Str([1, 2]);
+
+### text-to-enum | xpp-data-primitive: a text is no enum value
+NoYes answer = "Yes"; //! NoYes answer = NoYes::Yes;
+
+### list-as-map | xpp-variables-data-types: a List is not above or below a Map
+Map m = new List(Types::Integer); //! Map m = new Map(Types::Integer, Types::Integer);
+
+### record-of-other-table | xpp-data-composite: a record of one table is none of another
+CustTable cust;
+VendTable vend;
+cust = vend; //! cust = null;
+
+### record-from-new | xpp-data-composite: a program makes no room for a record, it is there
+CustTable cust = new CustTable(); //! CustTable cust;
+
+### plus-text-and-number | xpp-operators: + has no meaning for a text and a number
+info("Total: " + 5); //! info("Total: " + int2Str(5));
+
+### minus-text | xpp-operators: - is for numbers
+info("abc" - "c"); //! info("abc" + "c");
+
+### times-text | xpp-operators: * is for numbers
+str s = "ab" * 3; //! str s = strRep("ab", 3);
+
+### bits-of-real | xpp-operators: ~ works on whole numbers
+info(num2Str(~1.5, 0, 1, 1, 0)); //! info(int2Str(~1));
+
+### bits-of-text | xpp-operators: & works on whole numbers
+info(int2Str("a" & "b")); //! info(int2Str(1 & 3));
+
+### shift-of-text | xpp-operators: << works on whole numbers
+info(int2Str("a" << 2)); //! info(int2Str(1 << 2));
+
+### is-with-number | xpp-operators: is looks at objects and records
+int n = 1;
+info(n is List ? "a" : "b"); //! info(n == 1 ? "a" : "b");
+
+### as-other-class | xpp-operators: as needs classes above or below each other
+class Red { }
+class Blue { }
+Red r = new Red();
+Blue b = r as Blue; //! Red b = r as Red;
+
+### is-no-type | xpp-operators: is needs the name of a class
+List l = new List(Types::Integer);
+info(l is Nothing ? "a" : "b"); //! info(l is List ? "a" : "b");
+
+### ternary-without-else | xpp-conditional: ? needs a second value behind :
+int n = 1;
+str s = n > 0 ? "plus"; //! str s = n > 0 ? "plus" : "minus";
+
+### switch-value-type | xpp-conditional: the value of a case fits the switch
+int n = 1;
+switch (n)
+{
+    case "one": info("a"); break; //! case 1: info("a"); break;
+}
+
+### assign-to-function | xpp-operators: a value needs a variable on the left
+int size() { return 1; }
+size() = 5; //! size();
+
+### assign-to-number | xpp-operators: a value needs a variable on the left
+5 = 6; //! int n = 6;
+
+### array-without-index | xpp-data-composite: the elements of an array get their values one by one
+int n[3];
+n = 5; //! n[1] = 5;
+
+### index-of-number | xpp-data-composite: only an array has places
+int n = 3;
+info(int2Str(n[1])); //! info(int2Str(n));
+
+### container-with-index | xpp-data-composite: a container is read with conPeek
+container c = [1, 2];
+info(int2Str(c[1])); //! info(int2Str(conPeek(c, 1)));
+
+### unpack-into-value | xpp-data-composite: the left side of [ ] = has variables
+int a;
+[a, 5] = [1, 2]; //! [a] = [1, 2];
+
+### unpack-number | xpp-data-composite: the right side of [ ] = is a container
+int a, b;
+[a, b] = 5; //! [a, b] = [5, 6];
+
+# -- Statements
+
+### for-without-parts | xpp-loops: for has three parts
+int i;
+for (i = 1; i < 3) //! for (i = 1; i < 3; i++)
+{
+    info("x");
+}
+
+### else-twice | xpp-conditional: an if has one else
+if (true) info("a");
+else info("b");
+else info("c"); //! info("c");
+
+### switch-without-braces | xpp-conditional: the cases stand in { }
+int n = 1;
+switch (n) case 1: info("a"); //! if (n == 1) info("a");
+
+### case-without-colon | xpp-conditional: : stands behind a case
+int n = 1;
+switch (n)
+{
+    case 1 info("a"); break; //! case 1: info("a"); break;
+}
+
+### while-without-condition | xpp-loops: while has a condition
+while () //! while (false)
+{
+    info("x");
+}
+
+### break-in-function | xpp-loops: a loop does not end from inside a local function
+void leave()
+{
+    break; //! return;
+}
+while (true) { leave(); break; }
+
+### catch-unknown | xpp-exceptions: catch needs a value of Exception
+try
+{
+    throw Exception::Error;
+}
+catch (Exception::Trouble) //! catch (Exception::Error)
+{
+    info("x");
+}
+
+### catch-class | xpp-exceptions: catch needs a type of exception
+try
+{
+    throw Exception::Error;
+}
+catch (List) //! catch
+{
+    info("x");
+}
+
+### finally-first | xpp-exceptions: finally stands behind the catches
+try { info("a"); }
+finally { info("b"); }
+catch { info("c"); } //! info("c");
+
+### finally-twice | xpp-exceptions: a try has one finally
+try { info("a"); }
+finally { info("b"); }
+finally { info("c"); } //! info("c");
+
+### throw-object | xpp-exceptions: only exceptions can be thrown
+throw new List(Types::Integer); //! throw Exception::Error;
+
+### retry-in-finally | xpp-exceptions: retry is a word for a catch
+int n;
+try { n++; }
+finally
+{
+    retry; //! n++;
+}
+
+### using-not-disposable | xpp-variables-data-types: using needs an object that can be disposed
+using (System.Text.StringBuilder b = new System.Text.StringBuilder()) //! using (System.IO.StringReader b = new System.IO.StringReader("a"))
+{
+    info("x");
+}
+
+# -- Events and attributes
+
+### delegate-with-access | xpp-cs-comparison: a delegate has no word for access
+class Sender
+{
+    public delegate void sent(str _text) { } //! delegate void sent(str _text) { }
+}
+
+### delegate-without-event-handler | xpp-cs-comparison: += needs eventHandler
+class Sender
+{
+    delegate void sent(str _text) { }
+}
+class Reader2
+{
+    public static void read(str _text) { info(_text); }
+}
+Sender s = new Sender();
+s.sent += Reader2::read; //! s.sent += eventHandler(Reader2::read);
+
+### delegate-unknown-handler | xpp-events: the method of eventHandler must be there
+class Sender
+{
+    delegate void sent(str _text) { }
+}
+class Reader2
+{
+    public static void read(str _text) { info(_text); }
+}
+Sender s = new Sender();
+s.sent += eventHandler(Reader2::write); //! s.sent += eventHandler(Reader2::read);
+
+### delegate-call-values | xpp-events: a call gives the values of the delegate
+class Sender
+{
+    delegate void sent(str _text) { }
+    public void go()
+    {
+        this.sent(5); //! this.sent("5");
+    }
+}
+
+### attribute-abstract | xpp-attribute-classes: SysAttribute itself is no attribute
+[SysAttribute] //! [Practice]
+class Marked
+{
+}
+class PracticeAttribute extends SysAttribute
+{
+}
+
+### attribute-with-variable | xpp-attribute-classes: the values of an attribute are literals
+class PracticeAttribute extends SysAttribute
+{
+    public void new(int _n) { }
+}
+class Marked
+{
+    int n;
+    [Practice(n)] //! [Practice(5)]
+    public void run() { }
+}
+
+### attribute-unknown | xpp-attribute-classes: the class of an attribute must be there
+[Nothing(1)] //! [Practice(1)]
+class Marked
+{
+}
+class PracticeAttribute extends SysAttribute
+{
+    public void new(int _n) { }
+}
+
+### attribute-no-attribute | xpp-attribute-classes: an attribute extends SysAttribute
+class Plain
+{
+}
+class PracticeAttribute extends SysAttribute
+{
+}
+[Plain] //! [Practice]
+class Marked
+{
+}
+
+# -- Tables
+
+### delete-inner-join | xpp-data/xpp-delete: delete_from has no plain join
+CustTable cust;
+CustTrans trans;
+delete_from cust join trans where trans.AccountNum == cust.AccountNum; //! delete_from cust exists join trans where trans.AccountNum == cust.AccountNum;
+
+### insert-literal | xpp-data/xpp-insert: the rows of insert_recordset hold no fixed values
+@table Goal: Name str 20, Amount real
+Goal goal;
+CustTable cust;
+insert_recordset goal (Name, Amount) select AccountNum, 128 from cust; //! insert_recordset goal (Name) select AccountNum from cust;
+
+### insert-field-count | xpp-data/xpp-insert: both lists have the same fields
+@table Goal: Name str 20, Group str 20
+Goal goal;
+CustTable cust;
+insert_recordset goal (Name, Group) select AccountNum from cust; //! insert_recordset goal (Name, Group) select AccountNum, CustGroup from cust;
+
+### insert-field-type | xpp-data/xpp-insert: the fields fit each other
+@table Goal: Name str 20, Amount real
+Goal goal;
+CustTable cust;
+insert_recordset goal (Amount) select AccountNum from cust; //! insert_recordset goal (Name) select AccountNum from cust;
+
+### update-unknown-field | xpp-data/xpp-update: setting names a field of the table
+CustTable cust;
+ttsbegin;
+update_recordset cust setting Nothing = "a"; //! update_recordset cust setting CustGroup = "10";
+ttscommit;
+
+### update-field-type | xpp-data/xpp-update: the new value fits the field
+CustTable cust;
+ttsbegin;
+update_recordset cust setting CreditMax = "much"; //! update_recordset cust setting CreditMax = 5;
+ttscommit;
+
+### expression-select-buffer | xpp-data/xpp-select-expression: a select in an expression takes the name of a table
+CustTable cust;
+info((select AccountNum from cust).AccountNum); //! info((select AccountNum from CustTable).AccountNum);
+
+### expression-select-join | xpp-data/xpp-select-expression: a select in an expression has no join
+info((select AccountNum from CustTable join CustTrans where CustTrans.AccountNum == CustTable.AccountNum).AccountNum); //! info((select AccountNum from CustTable).AccountNum);
+
+### expression-select-field | xpp-data/xpp-select-expression: the field behind the bracket belongs to the table
+info((select AccountNum from CustTable).Nothing); //! info((select AccountNum from CustTable).AccountNum);
+
+### while-select-no-table | xpp-data/xpp-while-select: while select needs a variable of a table
+int n;
+while select n //! while (n > 0)
+{
+    n--;
+}
+
+### next-of-number | xpp-data/xpp-select-statement: next takes the next record of a table variable
+int n;
+next n; //! n++;
+
+### group-unknown | xpp-data/xpp-select-statement: group by names a field
+CustTable cust;
+select count(RecId) from cust group by Nothing; //! select count(RecId) from cust group by CustGroup;
+
+### firstonly-behind | xpp-data/xpp-select-statement: the words for the search stand before the table
+CustTable cust;
+select cust firstonly; //! select firstonly cust;
+
+### where-before-order | xpp-cs-comparison: order by stands before where
+CustTable cust;
+select cust where cust.CustGroup == "10" order by AccountNum; //! select cust order by AccountNum where cust.CustGroup == "10";
+
+### join-without-table | xpp-data/xpp-select-statement: a join needs a table variable
+CustTable cust;
+select cust join Nothing; //! select cust;
+
+### field-with-text | xpp-data-composite: the value fits the field
+CustTable cust;
+cust.CreditMax = "much"; //! cust.CreditMax = 100;
+
+### count-of-unknown | xpp-data/xpp-select-statement: count takes a field of the table
+CustTable cust;
+select count(Nothing) from cust; //! select count(RecId) from cust;
+
+### columns-of-join | xpp-cs-comparison: the fields before from belong to the table behind from
+CustTable cust;
+CustTrans trans;
+select Voucher from cust join trans where trans.AccountNum == cust.AccountNum; //! select AccountNum from cust join trans where trans.AccountNum == cust.AccountNum;
+
+# -- Names that the compiler looks for
+
+### intrinsic-static-method | xpp-compile-time-functions: staticMethodStr needs a static method of the class
+class Tool
+{
+    static void one() { }
+}
+info(staticMethodStr(Tool, two)); //! info(staticMethodStr(Tool, one));
+
+### intrinsic-enum | xpp-compile-time-functions: enumStr needs an enum
+info(enumStr(Nothing)); //! info(enumStr(NoYes));
+
+### intrinsic-field-num | xpp-compile-time-functions: fieldNum needs a field of the table
+info(int2Str(fieldNum(CustTable, Nothing) > 0 ? 1 : 0)); //! info(int2Str(fieldNum(CustTable, AccountNum) > 0 ? 1 : 0));
+
+### intrinsic-table-num | xpp-compile-time-functions: tableNum needs a table
+info(tableNum(Nothing) > 0 ? "a" : "b"); //! info(tableNum(CustTable) > 0 ? "a" : "b");
+
+### intrinsic-class-num | xpp-compile-time-functions: classNum needs a class
+info(classNum(Nothing) > 0 ? "a" : "b"); //! info(classNum(List) > 0 ? "a" : "b");
+
+### intrinsic-delegate | xpp-compile-time-functions: delegateStr needs a delegate of the class
+class Sender
+{
+    delegate void sent(str _text) { }
+}
+info(delegateStr(Sender, gone)); //! info(delegateStr(Sender, sent));
+
+### intrinsic-text | xpp-compile-time-functions: classStr takes a name and no text
+info(classStr("List")); //! info(classStr(List));
+
+# -- Collections and texts
+
+### map-one-type | xpp-cs-comparison: a Map gets the types of its keys and of its values
+Map m = new Map(Types::Integer); //! Map m = new Map(Types::Integer, Types::String);
+
+### list-no-type | xpp-cs-comparison: a List gets the type of its elements
+List l = new List(); //! List l = new List(Types::Integer);
+
+### enumerator-delete | xpp-cs-comparison: a ListEnumerator changes nothing
+List l = new List(Types::Integer);
+ListEnumerator e = l.getEnumerator();
+e.delete(); //! e.reset();
+
+### char-type | xpp-cs-comparison: X++ has no type char
+char c = "a"; //! str 1 c = "a";
+
+### quote-mixed | xpp-cs-comparison: a text ends with the sign that it began with
+info("text'); //! info("text");
+
+### comment-open | xpp-syntax: a comment has an end
+info("a"); /* never closed //! info("a"); /* closed */
+
+### name-with-digit | xpp-syntax: a name does not begin with a digit
+int 2nd = 5; //! int second = 5;
+
+### name-with-sign | xpp-syntax: a name has letters, digits and _
+int a-b = 5; //! int a_b = 5;
+
+### colons-on-object | xpp-syntax: :: does not go with an object
+class Tool
+{
+    public int one() { return 1; }
+}
+Tool t = new Tool();
+info(int2Str(t::one())); //! info(int2Str(t.one()));
+
+### this-in-program | xpp-syntax: this needs an object
+static class Tool
+{
+    static str name()
+    {
+        return this.toString(); //! return "Tool";
+    }
+}
+
+# -- Limits while the program runs
+
+### limit-map-iterator | xpp-data-collection: a new key ends an iterator of a Map
+Map m = new Map(Types::Integer, Types::String);
+m.insert(1, "a");
+m.insert(2, "b");
+MapIterator i = new MapIterator(m);
+info(i.value());
+m.insert(3, "c");
+i.next();
+info(i.value());
+=> a
+=> stops
+
+### limit-map-iterator-same-key | xpp-data-collection: a new value for a known key ends no iterator
+Map m = new Map(Types::Integer, Types::String);
+m.insert(1, "a");
+m.insert(2, "b");
+MapIterator i = new MapIterator(m);
+m.insert(2, "z");
+i.next();
+info(i.value());
+=> z
+
+### limit-guid-dashes | xpp-data-primitive: a guid with its dashes at the wrong places is empty
+guid g = str2Guid("12345678-9012-3456-7890-123456789012");
+guid h = str2Guid("123456-789012-3456-7890-123456789012");
+info(g == h ? "same" : "other");
+info(h == str2Guid("") ? "empty" : "full");
+=> other
+=> empty
+
+### limit-and-order | xpp-operators: && and || have one level, from left to right
+boolean a = true || true && false;
+boolean b = true || (true && false);
+info(strFmt("%1 %2", a ? "yes" : "no", b ? "yes" : "no"));
+=> no yes
+
+### limit-short-and | xpp-operators: the second part of && is left out when the first is false
+List l;
+info(l != null && l.elements() > 0 ? "full" : "empty");
+=> empty
+
+### limit-as-null-method | xpp-operators: as gives null, and null has no methods
+class Animal { }
+class Cat extends Animal { public str say() { return "meow"; } }
+class Dog extends Animal { }
+Animal a = new Dog();
+Cat c = a as Cat;
+info(c == null ? "null" : "cat");
+info(c.say());
+=> null
+=> stops
+
+### limit-while-select-once | xpp-data/xpp-while-select: the condition of while select is tested once
+CustTable cust;
+int limit = 1, n;
+while select firstonly10 cust where limit == 1
+{
+    limit = 2;
+    n++;
+}
+info(n > 1 ? "goes on" : "ends");
+=> goes on
+
+### limit-attribute-not-made | xpp-attribute-classes: marking a class runs no code of the attribute
+class LoudAttribute extends SysAttribute
+{
+    public void new() { throw error("made"); }
+}
+[Loud]
+class Marked
+{
+    public void run() { info("runs"); }
+}
+new Marked().run();
+=> runs
+
+### limit-static-constructor-once | xpp-static-classes: the static constructor runs once, before everything else of its class
+class Tool
+{
+    static int n;
+    static void typenew() { info("first"); n = 5; }
+    static int size() { return n; }
+}
+info(int2Str(Tool::size()));
+info(int2Str(Tool::size()));
+=> first
+=> 5
+=> 5
+
+### limit-dynamic-array | xpp-data-composite: an array without a length grows
+int n[];
+n[5] = 7;
+info(strFmt("%1 %2 %3", dimOf(n) >= 5 ? "grown" : "short", n[5], n[2]));
+=> grown 7 0
+
+### limit-container-copy | xpp-data-composite: a container is copied, so the first one stays
+container a = [1, 2], b = a;
+b += 3;
+b = conPoke(b, 1, 9);
+info(con2Str(a) + " " + con2Str(b));
+=> 1,2 9,2,3
+
+### limit-date-days | xpp-data-primitive: days are added to a date, and two dates give days
+date d = 28\2\2023;
+info(strFmt("%1 %2", d + 1 == 1\3\2023 ? "march" : "other", 1\1\2024 - 1\1\2023));
+=> march 365
+
+### limit-real-to-int | xpp-data-primitive: the largest int fits, the next number does not
+int64 big = 2147483647;
+int n = big;
+info(int2Str(n));
+info(int642Str(big + 1));
+=> 2147483647
+=> 2147483648
+
+### limit-catch-order | xpp-exceptions: the first catch that fits takes the exception
+try
+{
+    throw Exception::Error;
+}
+catch (Exception::Warning) { info("warning"); }
+catch (Exception::Error) { info("error"); }
+catch { info("all"); }
+=> error
+
+### limit-nested-catch | xpp-exceptions: an exception goes to the outer try when the inner one does not catch it
+try
+{
+    try { throw Exception::Error; }
+    catch (Exception::Warning) { info("inner"); }
+    finally { info("finally"); }
+}
+catch (Exception::Error) { info("outer"); }
+=> finally
+=> outer
+
+### limit-delegate-order | xpp-events: the handlers of a delegate run in the order in which they were added
+class Sender
+{
+    delegate void sent(str _text) { }
+    public void go() { this.sent("x"); }
+}
+class One { public static void read(str _text) { info("one " + _text); } }
+class Two { public static void read(str _text) { info("two " + _text); } }
+Sender s = new Sender();
+s.sent += eventHandler(Two::read);
+s.sent += eventHandler(One::read);
+s.go();
+s.sent -= eventHandler(Two::read);
+s.go();
+=> two x
+=> one x
+=> one x
+
+### const-container-of-variable | xpp-variables-data-types: a const container is made of constants
+int second = 2;
+const container Pair = [1, second]; //! const container Pair = [1, 2];
+
+### const-container-changed | xpp-variables-data-types: a const container keeps its value
+const container Pair = [1, 2];
+Pair += 3; //! info(con2Str(Pair));
+
+### const-object | xpp-variables-data-types: the only constant value of an Object is null
+const Object Nothing = new List(Types::Integer); //! const Object Nothing = null;
+
+### limit-const-container | xpp-variables-data-types: a const can be a container of constants, and an Object that is null
+class Fixed
+{
+    public const container Pair = [1, "a", [2, 3]];
+    public const Object Nothing = null;
+}
+const int Two = 2;
+const container Own = [Two, Two + 1];
+info(strFmt("%1 %2 %3", conLen(Fixed::Pair), conPeek(Fixed::Pair, 2), Fixed::Nothing == null ? "null" : "object"));
+info(con2Str(Own));
+=> 3 a null
+=> 2,3

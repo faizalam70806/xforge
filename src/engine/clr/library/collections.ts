@@ -128,8 +128,11 @@ define('System.Collections.IDictionaryEnumerator', {
 define(ENUMERATOR, { kind: 'interface', params: ['T'], interfaces: ['System.Collections.IEnumerator', 'System.IDisposable'], help: 'Goes through a collection: MoveNext goes to the next element, Current reads it.', members: { 'T Current { get; }': current } });
 
 const DONE: Members = { 'void Dispose()': () => undefined };
+/** The enumerators of the generic collections are structs, and a member of a struct gets its data without the object around it. */
+const ofStruct = (run: (g: Clr[]) => Data) => ([w]: Data[]): Data => run([{ c: '$walk', v: w }]);
+const STRUCT_WALKER: Members = { 'bool MoveNext()': ofStruct(step), 'void Reset()': ofStruct(([o]) => void (o.v.at = -1)) };
 const hiddenWalker = (name: string, params: string[], element: string): void =>
-  define(name, { kind: 'struct', params, interfaces: [`${ENUMERATOR}<${element}>`], isNested: true, isHidden: true, zero: null, help: 'Goes through a collection.', members: { ...WALKER, ...DONE, [`${element} Current { get; }`]: current } });
+  define(name, { kind: 'struct', params, interfaces: [`${ENUMERATOR}<${element}>`], isNested: true, isHidden: true, zero: null, help: 'Goes through a collection.', members: { ...STRUCT_WALKER, ...DONE, [`${element} Current { get; }`]: ofStruct(current) } });
 
 // ---- what all of them have
 
@@ -345,7 +348,7 @@ for (const [part, element] of [['KeyCollection', 'K'], ['ValueCollection', 'V']]
     },
   });
 }
-define(`${DICTIONARY}.Enumerator`, { kind: 'struct', params: ['K', 'V'], interfaces: [`${ENUMERATOR}<${PAIR}<K,V>>`], isNested: true, isHidden: true, zero: null, help: 'Goes through a Dictionary.', members: { ...WALKER, ...DONE, [`${PAIR}<K,V> Current { get; }`]: (g) => current(g as Clr[])!.v } });
+define(`${DICTIONARY}.Enumerator`, { kind: 'struct', params: ['K', 'V'], interfaces: [`${ENUMERATOR}<${PAIR}<K,V>>`], isNested: true, isHidden: true, zero: null, help: 'Goes through a Dictionary.', members: { ...STRUCT_WALKER, ...DONE, [`${PAIR}<K,V> Current { get; }`]: (g) => (ofStruct(current)(g) as Clr).v } });
 define(DICTIONARY, {
   params: ['K', 'V'], interfaces: ['System.Collections.Generic.IDictionary<K,V>', 'System.Collections.IDictionary'], help: 'Keeps a value for each key and finds it fast.',
   members: {

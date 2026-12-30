@@ -56,23 +56,24 @@ No other source is as good as this one, and it cannot grow without an F&O enviro
 | Where the right answer comes from | Same result | Left out |
 | --- | --: | --: |
 | The real X++ compiler, see above | 744 | 73 |
-| .NET 8, for the .NET types | 759 | 26 |
-| SQLite, for select, join, group by and changes of many rows | 640 | 0 |
-| A second, simple calculation in the tests: numbers, texts, dates, collections | 576 | 4 |
-| Mathematics, or worked out by hand | 174 | 0 |
+| .NET 8, for the .NET types | 1,005 | 27 |
+| SQLite, for select, join, group by, queries, views, changes of many rows and T-SQL | 1,010 | 0 |
+| A second, simple calculation in the tests: numbers, texts, dates, collections, programs | 1,006 | 4 |
+| Mathematics, the standard library of Python, or worked out by hand | 283 | 0 |
 | The same work written in two ways, or done step by step in the debugger | 429 | 2 |
-| Pages that say what the compiler refuses, and limits | 185 | 5 |
+| Pages that say what the compiler refuses, and limits | 325 | 10 |
 | Results that Microsoft has written on its pages | 236 | 12 |
+| All | 5,038 | 128 |
 
-No case gives a different result. Left out means that the playground says "Not supported yet", or that the source is about another version. These cases show that the engine does what the source says. Only the first line shows what the real compiler does.
+No case gives a different result. Left out means that the playground says "Not supported yet", or that the source is about another version. These cases show that the engine does what the source says. **Only the 744 of the first line were checked against the real compiler.** Every example, exercise and business program also runs 20 times in a random order and must give the same result each time (`npm run repeat`).
 
 The files from Visual Studio were compared with real ones: 89 tables with 112 indexes from [XppTools](https://github.com/TrudAX/XppTools) by Denis Trunin (MIT License). The test fetches them once, they are not part of this repo.
 
 Twenty of the cases are [business programs](tests/programs) of 150 to 390 lines: from a stock reservation to a month-end report, with several classes, tables, transactions, events and unit tests. What they must print was worked out by hand first. Their rules are simple ones of our own, not Microsoft's posting logic.
 
-Whatever these snippets do not cover follows [Microsoft's reference](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference). Of its 438 code examples, 225 run here as they are. Most of the others need tables or classes of F&O, or are only a part of a program. The reference names the messages of 35 of those that run: 29 are the same here, and [each of the other 6 has a reason](tests/learn.ts), such as the day of today. Points that no source answers are listed as [unverified](PROGRESS.md#unverified).
+Whatever these snippets do not cover follows [Microsoft's reference](https://learn.microsoft.com/en-us/dynamics365/fin-ops-core/dev-itpro/dev-ref/xpp-language-reference). Of its 438 code examples, 226 run here as they are. Most of the others need tables or classes of F&O, or are only a part of a program. The reference names the messages of 34 of those that run: 28 are the same here, and [each of the other 6 has a reason](tests/learn.ts), such as the day of today. Points that no source answers are listed as [unverified](PROGRESS.md#unverified).
 
-The .NET types were compared with .NET 8, in [829 small pieces of code](tests/dotnet/cases.txt). F&O runs on the older .NET Framework 4. Where the two differ, the playground follows the documentation of the older one, and [a list](tests/dotnet/differences.ts) names these points.
+The .NET types were compared with .NET 8, in [1,124 small pieces of code](tests/dotnet/cases.txt). F&O runs on the older .NET Framework 4. Where the two differ, the playground follows the documentation of the older one, and [a list](tests/dotnet/differences.ts) names these points.
 
 The T-SQL part was not compared with a real SQL Server. It follows [Microsoft's T-SQL reference](https://learn.microsoft.com/en-us/sql/t-sql/language-reference), and each test run compares random queries with SQLite.
 
@@ -97,6 +98,7 @@ npm run dev
 | `npm run compatibility` | runs all tests and writes COMPATIBILITY.md |
 | `npm run learn` | fetches the code examples of Microsoft's X++ reference, runs them and counts why the others stop |
 | `npm run stress` | runs heavy and endless programs with fixed limits for time and memory |
+| `npm run repeat` | runs every example, exercise and business program 20 times in a random order and compares the results |
 | `npm run build` | builds the page into `dist` |
 
 ## How it is built

@@ -46,6 +46,10 @@ define('System.Type', {
     },
     'bool IsEnum { get; }': ([t]) => clrType(known(t))!.kind === 'enum',
     'bool IsArray { get; }': ([t]) => clrType(known(t))!.element !== undefined,
+    'Type GetElementType()': ([t]) => {
+      const { element } = clrType(known(t))!;
+      return element === undefined ? null : typeObject({ name: element });
+    },
     'bool IsValueType { get; }': ([t]) => isStruct(known(t)),
     'bool IsInterface { get; }': ([t]) => clrType(known(t))!.kind === 'interface',
     'bool IsClass { get; }': ([t]) => !isStruct(known(t)) && clrType(known(t))!.kind !== 'interface',

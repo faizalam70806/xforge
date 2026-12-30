@@ -39,6 +39,27 @@ function addMonths(d: DateData, months: number): DateData {
   return { t: start + (d.t % TICKS_PER_DAY), k: d.k };
 }
 
+/** The days since 30 December 1899, as in Excel. Before that day the hours count forward from the day. */
+const OA_ZERO = 599_264_352_000_000_000n;
+const toOADate = (t: bigint): number => {
+  if (t === 0n) return 0;
+  const ticks = t < DAY ? t + OA_ZERO : t;
+  if (ticks < 31_241_376_000_000_000n) return fail('OverflowException', 'Not a legal OleAut date.');
+  let ms = Number((ticks - OA_ZERO) / MS);
+  if (ms < 0 && ms % 86_400_000 !== 0) ms -= (86_400_000 + (ms % 86_400_000)) * 2;
+  return ms / 86_400_000;
+};
+const fromOADate = (value: number): bigint => {
+  if (!(value < 2_958_466 && value > -657_435)) return fail('ArgumentException', 'Not a legal OleAut date.');
+  let ms = Math.trunc(value * 86_400_000 + (value >= 0 ? 0.5 : -0.5));
+  if (ms < 0) ms -= (ms % 86_400_000) * 2;
+  return OA_ZERO + BigInt(ms) * MS;
+};
+/** Windows counts from the year 1601. */
+const FILE_ZERO = 504_911_232_000_000_000n;
+const NO_FILE_TIME = 'Not a valid Win32 FileTime.';
+const fileTime = ([d]: DateData[]): bigint => (d.t < FILE_ZERO ? ofRange('time', NO_FILE_TIME) : d.t - FILE_ZERO);
+
 const isLeap = (year: number): boolean => (year < 1 || year > 9999 ? ofRange('year', 'Year must be between 1 and 9999.') : year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0));
 const daysIn = (year: number, month: number): number =>
   month < 1 || month > 12 ? ofRange('month', 'Month must be between one and twelve.') : month === 2 ? (isLeap(year) ? 29 : 28) : (isLeap(year), [4, 6, 9, 11].includes(month) ? 30 : 31);
@@ -117,10 +138,12 @@ define('System.DateTime', {
     'string ToLongDateString()': ([d], context) => text(d, context, 'D'),
     'string ToShortTimeString()': ([d], context) => text(d, context, 't'),
     'string ToLongTimeString()': ([d], context) => text(d, context, 'T'),
-    'double ToOADate()': null,
-    'long ToFileTime()': null,
+    'double ToOADate()': ([d]) => toOADate(d.t),
+    'long ToFileTime()': fileTime,
+    'long ToFileTimeUtc()': fileTime,
     'bool IsDaylightSavingTime()': ([d]) => (kindOf(d), false),
-    'static DateTime FromOADate(double d)': null,
+    'static DateTime FromOADate(double d)': ([n]) => ({ t: fromOADate(n), k: UNSPECIFIED }),
+    'static DateTime FromFileTimeUtc(long fileTime)': ([n]) => (n < 0n || n > LAST - FILE_ZERO ? ofRange('fileTime', NO_FILE_TIME) : { t: n + FILE_ZERO, k: UTC }),
     'static int Compare(DateTime t1, DateTime t2)': ([a, b]) => compare(a.t, b.t),
     'static bool Equals(DateTime t1, DateTime t2)': ([a, b]) => a.t === b.t,
     'static int DaysInMonth(int year, int month)': ([year, month]) => daysIn(year, month),
@@ -231,16 +254,25 @@ const offsetText = (d: OffsetData, format: string | null, context: Context, prov
   if (format.length === 1 || /[zK]/.test(format)) return unsupported(`the format ${format} for a DateTimeOffset`);
   return formatDate(d.t + d.o, 0, format, culture);
 };
+const wholeMinutes = (s: { t: bigint }): void => void (s.t % MINUTE !== 0n && fail('ArgumentException', 'Offset must be specified in whole minutes.', 'offset'));
+const offsetAt = (d: DateData, s: { t: bigint }): OffsetData => {
+  if (s.t > 14n * HOUR || s.t < -14n * HOUR) ofRange('offset', 'Offset must be within plus or minus 14 hours.');
+  if (d.t - s.t < FIRST || d.t - s.t > LAST) ofRange('offset', 'The UTC time represented when the offset is applied must be between year 0 and 10,000.');
+  return { t: d.t - s.t, o: s.t };
+};
 const offsetPart = (name: Exclude<keyof DateParts, 'ticks'>) => ([d]: OffsetData[]) => dateParts(d.t + d.o)[name];
 define('System.DateTimeOffset', {
   kind: 'struct', zero: { t: 0n, o: 0n } satisfies OffsetData, interfaces: ['System.IComparable'], help: 'A date with a time and its distance from UTC.',
   members: {
     'new(DateTime dateTime)': ([d]) => offsetOf(d),
     'new(DateTime dateTime, TimeSpan offset)': ([d, s]) => {
-      if (s.t % MINUTE !== 0n) fail('ArgumentException', 'Offset must be specified in whole minutes.', 'offset');
+      wholeMinutes(s);
       if (d.k !== UNSPECIFIED && s.t !== 0n) fail('ArgumentException', d.k === UTC ? 'The UTC Offset for Utc DateTime instances must be 0.' : 'The UTC Offset of the local dateTime parameter does not match the offset argument.', 'offset');
-      if (s.t > 14n * HOUR || s.t < -14n * HOUR) ofRange('offset', 'Offset must be within plus or minus 14 hours.');
-      return { t: d.t - s.t, o: s.t };
+      return offsetAt(d, s);
+    },
+    'new(int year, int month, int day, int hour, int minute, int second, TimeSpan offset)': (given) => {
+      wholeMinutes(given[6]);
+      return offsetAt(make(given.slice(0, 6)), given[6]);
     },
     'static readonly DateTimeOffset MinValue': () => ({ t: FIRST, o: 0n }),
     'static readonly DateTimeOffset MaxValue': () => ({ t: LAST, o: 0n }),
