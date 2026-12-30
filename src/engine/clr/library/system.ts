@@ -49,13 +49,16 @@ define('System.Exception', {
     'Exception InnerException { get; }': ([o]) => dataOf(o).inner,
     'Exception GetBaseException()': ([o]) => innermost(o),
     'string StackTrace { get; }': null,
-    'string Source { get; set; }': null,
-    'string HelpLink { get; set; }': null,
+    'string Source { get; set; }': {
+      get: ([o]) => dataOf(o).source ?? (dataOf(o).thrown || dataOf(o).unsure ? unsupported('the Source of an exception that was thrown, because it is the name of a program file') : null),
+      set: ([o, v]) => void (dataOf(o).source = v ?? undefined),
+    },
+    'string HelpLink { get; set; }': { get: ([o]) => dataOf(o).helpLink ?? null, set: ([o, v]) => void (dataOf(o).helpLink = v ?? undefined) },
     'int HResult { get; }': null,
     'System.Collections.IDictionary Data { get; }': null,
     'string ToString()': ([o], context) => {
       const { message, inner, thrown, unsure } = dataOf(o);
-      if (thrown || unsure || message === undefined) return unsupported('ToString of an exception that was thrown, because .NET also names its methods there. Use Message');
+      if (thrown || unsure || message === undefined || dataOf(o).file !== undefined) return unsupported('ToString of an exception that was thrown, because .NET also names its methods there. Use Message');
       return `${o.c}${message ? `: ${message}` : ''}${inner ? ` ---> ${clrText(inner, context)}\r\n   --- End of inner exception stack trace ---` : ''}`;
     },
   },
@@ -86,7 +89,14 @@ for (const [short, base, text] of EXCEPTIONS) {
     default:
       members['new(string message)'] = ([m]) => makeException(name, m ?? none);
   }
-  if (short === 'IO.FileNotFoundException') members['new(string message, string fileName)'] = null;
+  if (short === 'IO.FileNotFoundException') {
+    members['new(string message, string fileName)'] = ([m, file]) => {
+      const made = makeException(name, m ?? unsupported('a FileNotFoundException without a message'));
+      if (file !== null) dataOf(made).file = file;
+      return made;
+    };
+    members['string FileName { get; }'] = ([o]) => dataOf(o).file ?? null;
+  }
   define(name, { base: `System.${base}`, help: `An error of .NET${text ? `: ${text}` : '.'}`, members });
 }
 define('System.Reflection.TargetInvocationException', {

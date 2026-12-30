@@ -152,18 +152,26 @@ interface Bytes {
   bytes: number[];
   at: number;
   isOpen: boolean;
-  /** Made from an array, which it would share with the program. */
-  isFixed: boolean;
+  /** Made from this array, which it shares with the program. Then "bytes" is empty. */
+  array?: Clr;
   /** A reader took a part of it, and .NET reads ahead. */
   isUnsure?: boolean;
 }
 const MEMORY = 'System.IO.MemoryStream';
 const streamOf = (o: Clr): Bytes => (o.v.isOpen ? o.v : fail('ObjectDisposedException', 'Cannot access a closed Stream.'));
-const stream = (list: number[], isFixed: boolean): Clr => ({ c: MEMORY, v: { bytes: list, at: 0, isOpen: true, isFixed } satisfies Bytes });
+const stream = (array?: Clr): Clr => ({ c: MEMORY, v: { bytes: [], at: 0, isOpen: true, ...(array && { array }) } satisfies Bytes });
+const sizeOf = (s: Bytes): number => (s.array ? s.array.v.items.length : s.bytes.length);
+const sliceOf = (s: Bytes, from = 0, to?: number): number[] => (s.array ? s.array.v.items.slice(from, to).map((b: Clr) => b.v) : s.bytes.slice(from, to));
+const NO_ROOM = 'Memory stream is not expandable.';
 
 function write(o: Clr, list: number[]): void {
   const s = streamOf(o);
-  if (s.isFixed) unsupported('writing into a MemoryStream that was made from an array');
+  if (s.array) {
+    if (s.at + list.length > sizeOf(s)) fail('NotSupportedException', NO_ROOM);
+    replaceIn(s.array.v.items, s.at, list.length, list.map((v) => ({ c: 'System.Byte', v })));
+    s.at += list.length;
+    return;
+  }
   checkLength(s.at + list.length);
   while (s.bytes.length < s.at) s.bytes.push(0);
   list.forEach((b, i) => (s.bytes[s.at + i] = b));
@@ -186,7 +194,7 @@ defineEnum('System.IO.SeekOrigin', { Begin: 0, Current: 1, End: 2 }, 'From where
 define('System.IO.Stream', {
   interfaces: ['System.IDisposable'], help: 'A row of bytes to read and write.',
   members: {
-    'long Length { get; }': ([o]) => BigInt(streamOf(o).bytes.length),
+    'long Length { get; }': ([o]) => BigInt(sizeOf(streamOf(o))),
     'long Position { get; set; }': { get: ([o]) => BigInt(position(streamOf(o))), set: ([o, n]) => void (n < 0n ? ofRange('value', 'Non-negative number required.') : moveTo(streamOf(o), Number(n))) },
     'bool CanRead { get; }': ([o]) => o.v.isOpen,
     'bool CanSeek { get; }': ([o]) => o.v.isOpen,
@@ -194,12 +202,12 @@ define('System.IO.Stream', {
     'int ReadByte()': ([o]) => {
       const s = streamOf(o);
       position(s);
-      return s.at < s.bytes.length ? s.bytes[s.at++] : -1;
+      return s.at < sizeOf(s) ? (s.array ? s.array.v.items[s.at++].v : s.bytes[s.at++]) : -1;
     },
     'int Read(byte[] buffer, int offset, int count)': ([o, buffer, offset, count]) => {
       part(buffer, offset, count);
       const s = streamOf(o);
-      const list = s.bytes.slice(position(s), s.at + count);
+      const list = sliceOf(s, position(s), s.at + count);
       replaceIn(buffer.v.items, offset, list.length, list.map((v) => ({ c: 'System.Byte', v })));
       s.at += list.length;
       return list.length;
@@ -211,13 +219,13 @@ define('System.IO.Stream', {
     },
     'long Seek(long offset, SeekOrigin loc)': ([o, offset, from]) => {
       const s = streamOf(o);
-      const at = Number(offset) + [0, from === 1 ? position(s) : 0, s.bytes.length][from];
+      const at = Number(offset) + [0, from === 1 ? position(s) : 0, sizeOf(s)][from];
       return at < 0 ? fail('IO.IOException', 'An attempt was made to move the position before the beginning of the stream.') : BigInt(moveTo(s, at));
     },
     'void SetLength(long value)': ([o, n]) => {
       const s = streamOf(o);
-      if (s.isFixed) unsupported('the length of a MemoryStream that was made from an array');
       if (n < 0n) ofRange('value', 'Stream length must be non-negative and less than 2^31 - 1 - origin.');
+      if (s.array) return void (Number(n) > sizeOf(s) ? fail('NotSupportedException', NO_ROOM) : Number(n) < sizeOf(s) && unsupported('a shorter MemoryStream that was made from an array'));
       checkLength(Number(n));
       while (s.bytes.length < Number(n)) s.bytes.push(0);
       s.bytes.length = Number(n);
@@ -225,8 +233,8 @@ define('System.IO.Stream', {
     },
     'void CopyTo(Stream destination)': ([o, to]) => {
       const s = streamOf(o);
-      write(present(to, 'destination') as Clr, s.bytes.slice(position(s)));
-      s.at = Math.max(s.at, s.bytes.length);
+      write(present(to, 'destination') as Clr, sliceOf(s, position(s)));
+      s.at = Math.max(s.at, sizeOf(s));
     },
     'void Flush()': () => undefined,
     'void Close()': close,
@@ -236,13 +244,13 @@ define('System.IO.Stream', {
 define(MEMORY, {
   base: 'System.IO.Stream', help: 'A row of bytes in memory, instead of a file.',
   members: {
-    'new()': () => stream([], false),
-    'new(int capacity)': ([n]) => (n < 0 ? ofRange('capacity', 'Capacity must be positive.') : stream([], false)),
-    'new(byte[] buffer)': ([a]) => (a === null ? fail('ArgumentNullException', 'Buffer cannot be null.', 'buffer') : stream(bytesOf(a).slice(), true)),
-    'byte[] ToArray()': ([o]) => bytes(o.v.bytes),
+    'new()': () => stream(),
+    'new(int capacity)': ([n]) => (n < 0 ? ofRange('capacity', 'Capacity must be positive.') : stream()),
+    'new(byte[] buffer)': ([a]) => (a === null ? fail('ArgumentNullException', 'Buffer cannot be null.', 'buffer') : stream(a)),
+    'byte[] ToArray()': ([o]) => bytes(sliceOf(o.v)),
     'byte[] GetBuffer()': null,
     'int Capacity { get; set; }': null,
-    'void WriteTo(Stream stream)': ([o, to]) => write(present(to, 'stream') as Clr, streamOf(o).bytes),
+    'void WriteTo(Stream stream)': ([o, to]) => write(present(to, 'stream') as Clr, sliceOf(streamOf(o))),
   },
 });
 
@@ -258,22 +266,23 @@ interface Reader {
   isRead?: boolean;
 }
 const UTF8: Clr = { c: 'System.Text.Encoding', v: { key: 'UTF8' } };
-const UTF16: Clr = { c: 'System.Text.Encoding', v: { key: 'Unicode' } };
+const [UTF16, UTF16_BE, UTF32]: Clr[] = ['Unicode', 'BigEndianUnicode', 'UTF32'].map((key) => ({ c: 'System.Text.Encoding', v: { key } }));
 
 function readerOf(o: Clr, takesAll = false): Reader {
   const r = o.v as Reader;
   if (!r.isOpen) return fail('ObjectDisposedException', 'Cannot read from a closed TextReader.');
   if (r.stream && !r.isRead) {
     const s = streamOf(r.stream);
-    let list = s.bytes.slice(position(s));
+    let list = sliceOf(s, position(s));
     let encoding = r.encoding ?? UTF8;
     // A mark at the start tells the encoding.
     if (list[0] === 0xef && list[1] === 0xbb && list[2] === 0xbf) [list, encoding] = [list.slice(3), UTF8];
+    else if (list[0] === 0xff && list[1] === 0xfe && list.length > 3 && !list[2] && !list[3]) [list, encoding] = [list.slice(4), UTF32];
     else if (list[0] === 0xff && list[1] === 0xfe) [list, encoding] = [list.slice(2), UTF16];
-    else if (list[0] === 0xfe && list[1] === 0xff) unsupported('text in the encoding UTF-16 BE');
+    else if (list[0] === 0xfe && list[1] === 0xff) [list, encoding] = [list.slice(2), UTF16_BE];
     // .NET reads 1,024 bytes at once.
     if (list.length > 1024) s.isUnsure = true;
-    s.at = Math.max(s.at, s.bytes.length);
+    s.at = Math.max(s.at, sizeOf(s));
     Object.assign(r, { text: decode(list, encoding), at: 0, isRead: true });
   }
   if (takesAll && r.stream) (r.stream.v as Bytes).isUnsure = false;
@@ -356,7 +365,7 @@ function flush(w: Writer): void {
     w.text = '';
   }
   if (!w.stream) return;
-  const mark = w.isMarked || !w.encoding ? [] : ({ UTF8: [0xef, 0xbb, 0xbf], Unicode: [0xff, 0xfe] }[w.encoding.v.key as string] ?? []);
+  const mark = w.isMarked || !w.encoding ? [] : ({ UTF8: [0xef, 0xbb, 0xbf], Unicode: [0xff, 0xfe], BigEndianUnicode: [0xfe, 0xff], UTF32: [0xff, 0xfe, 0, 0] }[w.encoding.v.key as string] ?? []);
   w.isMarked = true;
   const list = [...mark, ...encode(w.text, w.encoding ?? UTF8)];
   w.text = '';
