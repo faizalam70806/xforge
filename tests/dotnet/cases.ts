@@ -22,9 +22,12 @@ const outside = (code: string, change: (part: string) => string): string => code
 
 /** 1.5 is a real in X++. 1.5d stands for a number that .NET takes as a double. */
 /** A text in quotes is a str of X++, so a member of System.String needs the help of a method. */
-const toXpp = (code: string): string => outside(code.replace(/("(?:[^"\\]|\\.)*")(?=\.)/g, 'NetCase::text($1)'), (c) => c.replace(/\b(\d+(?:\.\d+)?)d\b/g, '$1').replace(/\bout (\w+)/g, 'byref $1'));
+const toXpp = (code: string): string => outside(
+  code.split(/("(?:[^"\\]|\\.)*")/).map((part, i, all) => (i % 2 && all[i + 1].startsWith('.') ? `NetCase::text(${part})` : part)).join(''),
+  (c) => c.replace(/\b(\d+(?:\.\d+)?)d\b/g, '$1').replace(/\bout (\w+)/g, 'byref $1'),
+);
 const toCSharp = (code: string): string =>
-  outside(code, (c) => c.replaceAll('::', '.').replace(/(\d+\.\d+)(?![\dd])/g, '$1m').replace(/(new [\w.]+\[[-\d,]+\])\(\)/g, '$1').replace(/\bnew System\.Int32\[-1\]/, 'new System.Int32[int.Parse("-1")]'))
+  outside(code, (c) => c.replaceAll('::', '.').replaceAll(' mod ', ' % ').replaceAll(' div ', ' / ').replace(/(\d+\.\d+)(?![\dd])/g, '$1m').replace(/(new [\w.]+\[[-\d,]+\])\(\)/g, '$1').replace(/\bnew System\.Int32\[-1\]/, 'new System.Int32[int.Parse("-1")]'))
     .replaceAll('TryParse(null', 'TryParse((string)null')
     .replace(/\.get_(?:Item|Chars)\(((?:"[^"]*"|[^()])*)\)/g, '[$1]')
     .replace(/\.set_Item\(((?:"[^"]*"|[^(),])*), ((?:"[^"]*"|[^()])*)\)/g, '[$1] = $2');
